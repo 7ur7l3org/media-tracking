@@ -199,15 +199,40 @@ function renderBackendDetails(qid) {
     pills.push(`<span class="section-count">not tracked</span>`);
   }
 
-  // Keep open if user already had tracking expanded on this entity (e.g. after adding/deleting an entry)
+  // Keep history open if user already had it expanded on this entity (e.g. after deleting an entry)
   const wasOpen = document.getElementById('trackingDetails')?.open && window._lastTrackingQid === qid;
   window._lastTrackingQid = qid;
 
-  let html = `<div id="backendDetails">
-    <details id="trackingDetails" class="tracking-details"${wasOpen ? " open" : ""}>
+  let queueOptions = "";
+  if (backendData.meta && Array.isArray(backendData.meta.queues)) {
+    backendData.meta.queues.forEach(qName => {
+      queueOptions += `<option value="${qName}">${qName}</option>`;
+    });
+  }
+  queueOptions += `<option value="new">-- new queue --</option>`;
+
+  let html = `<div id="backendDetails" class="tracking-panel">
+    <div class="quick-log-bar">
+      <div class="quick-log-row">
+        <span class="quick-log-label">Consume</span>
+        <input type="text" id="newConsumptionInput" placeholder="optional note…">
+        <button type="button" id="addConsumptionBtn">+ Log</button>
+      </div>
+      <div class="quick-log-row">
+        <span class="quick-log-label">Queue</span>
+        <select id="newQueueSelector">${queueOptions}</select>
+        <span id="newQueueNameContainer" class="hidden">
+          <input type="text" id="newQueueName" placeholder="new queue name">
+          <button type="button" id="addNewQueueBtn">Add Queue</button>
+        </span>
+        <input type="text" id="newQueueNote" placeholder="optional note…">
+        <button type="button" id="addQueueVoteBtn">+ Vote</button>
+      </div>
+    </div>
+    <details id="trackingDetails" class="tracking-history-details"${wasOpen ? " open" : ""}>
       <summary>
         <span class="summary-left">
-          <span class="section-label">Tracking</span>
+          <span class="section-label">History</span>
           ${pills.join(' ')}
         </span>
         <span class="chevron">▼</span>
@@ -220,7 +245,7 @@ function renderBackendDetails(qid) {
                 <tr>
                   <th>Consumptions</th>
                   <th>Note</th>
-                  <th>Action</th>
+                  <th>Delete</th>
                 </tr>
               </thead>
               <tbody>`;
@@ -230,30 +255,26 @@ function renderBackendDetails(qid) {
       html += `<tr class="consumptionRow">
                  <td class="consumption-date-cell">${when}</td>
                  <td>${consumption.note}</td>
-                 <td><button class="deleteConsumptionBtn" data-index="${idx}">Delete</button></td>
+                 <td>
+                   <span class="delete-guard">
+                     <input type="checkbox" class="delete-unlock" title="Check to unlock delete">
+                     <button type="button" class="deleteConsumptionBtn delete-confirm-btn" data-index="${idx}" disabled>Delete</button>
+                   </span>
+                 </td>
                </tr>`;
     });
   } else {
     html += `<tr class="consumptionRow"><td colspan="3"><em>No consumptions recorded.</em></td></tr>`;
   }
-  html += `<tr class="addConsumptionRow">
-             <td colspan="3">
-               <div class="add-consumption-container">
-                 <strong>Add new consumption:</strong><br>
-                 <input type="text" id="newConsumptionInput" placeholder="Enter note">
-                 <button id="addConsumptionBtn">Add Consumption</button>
-               </div>
-             </td>
-           </tr>`;
   html += "</tbody></table>";
 
   // Queue Votes Table
-  html += `<table class="backend-table">
+  html += `<table class="backend-table queue-votes-table">
               <thead>
                 <tr>
                   <th>Queue Votes</th>
                   <th>Note</th>
-                  <th>Action</th>
+                  <th>Delete</th>
                 </tr>
               </thead>
               <tbody>`;
@@ -269,7 +290,12 @@ function renderBackendDetails(qid) {
           html += `<tr class="queueVoteRow">
                      <td>${when}</td>
                      <td>${vote.note}</td>
-                     <td><button class="deleteQueueVoteBtn" data-queue="${queueName}" data-index="${idx}">Delete</button></td>
+                     <td>
+                       <span class="delete-guard">
+                         <input type="checkbox" class="delete-unlock" title="Check to unlock delete">
+                         <button type="button" class="deleteQueueVoteBtn delete-confirm-btn" data-queue="${queueName}" data-index="${idx}" disabled>Delete</button>
+                       </span>
+                     </td>
                    </tr>`;
         });
       } else {
@@ -279,31 +305,6 @@ function renderBackendDetails(qid) {
   } else {
     html += `<tr class="queueVoteRow"><td colspan="3"><em>No queue votes recorded.</em></td></tr>`;
   }
-  let queueOptions = "";
-  if (backendData.meta && Array.isArray(backendData.meta.queues)) {
-    backendData.meta.queues.forEach(qName => {
-      queueOptions += `<option value="${qName}">${qName}</option>`;
-    });
-  }
-  queueOptions += `<option value="new">-- new queue --</option>`;
-  html += `<tr class="addQueueVoteRow">
-             <td colspan="3">
-               <div class="add-queue-vote-container">
-                 <strong>Add new queue vote:</strong><br>
-                 <label for="newQueueSelector">Queue:</label>
-                 <select id="newQueueSelector">
-                   ${queueOptions}
-                 </select>
-                 <span id="newQueueNameContainer" class="hidden">
-                   <input type="text" id="newQueueName" placeholder="Enter new queue name">
-                   <button id="addNewQueueBtn">Add Queue</button>
-                 </span><br>
-                 <label for="newQueueNote">Note:</label>
-                 <input type="text" id="newQueueNote" placeholder="">
-                 <button id="addQueueVoteBtn">Add Vote</button>
-               </div>
-             </td>
-           </tr>`;
   html += "</tbody></table>";
 
   html += "</div></details></div>";
@@ -315,24 +316,31 @@ function renderBackendDetails(qid) {
  * For each operation, a pending status row or update is inserted before refreshing the full view.
  */
 function attachAddEntryHandlers(qid) {
+  // 2-step delete unlock tickboxes
+  document.querySelectorAll(".delete-unlock").forEach(cb => {
+    cb.addEventListener("change", function() {
+      const btn = this.closest(".delete-guard")?.querySelector(".delete-confirm-btn");
+      if (btn) btn.disabled = !this.checked;
+    });
+  });
+
   // Add consumption handler.
   const consumptionBtn = document.getElementById("addConsumptionBtn");
   if (consumptionBtn) {
     consumptionBtn.addEventListener("click", async function() {
-      const note = document.getElementById("newConsumptionInput").value.trim();
-      const tbody = document.querySelector(".consumptions-table tbody");
-      const addRow = document.querySelector(".addConsumptionRow");
-      const pendingRow = document.createElement("tr");
-      pendingRow.innerHTML = `<td colspan="3"><em>New consumption: committing...</em></td>`;
-      tbody.insertBefore(pendingRow, addRow);
+      const input = document.getElementById("newConsumptionInput");
+      const note = input ? input.value.trim() : "";
+      consumptionBtn.disabled = true;
+      consumptionBtn.textContent = "Saving…";
+      updateGitSyncStatus("New consumption: committing & pushing…");
       try {
         await addNewConsumption(qid, note);
-        pendingRow.innerHTML = `<td colspan="3"><em>New consumption: pushing...</em></td>`;
         updateGitSyncStatus("New consumption added and synced.", false, "green");
         window.refreshEntity(qid);
       } catch (e) {
         console.error(e);
-        pendingRow.innerHTML = `<td colspan="3"><em>Error adding consumption.</em></td>`;
+        consumptionBtn.disabled = false;
+        consumptionBtn.textContent = "+ Log";
         updateGitSyncStatus("Error adding consumption: " + e.message, true);
       }
     });
@@ -399,19 +407,17 @@ function attachAddEntryHandlers(qid) {
         return;
       }
       const note = document.getElementById("newQueueNote").value.trim();
-      const tbody = document.querySelector(".backend-table:nth-of-type(2) tbody");
-      const addRow = document.querySelector(".addQueueVoteRow");
-      const pendingRow = document.createElement("tr");
-      pendingRow.innerHTML = `<td colspan="3"><em>New queue vote: committing...</em></td>`;
-      tbody.insertBefore(pendingRow, addRow);
+      queueVoteBtn.disabled = true;
+      queueVoteBtn.textContent = "Saving…";
+      updateGitSyncStatus("New queue vote: committing & pushing…");
       try {
         await addNewQueueVote(qid, selectedQueue, note);
-        pendingRow.innerHTML = `<td colspan="3"><em>New queue vote: pushing...</em></td>`;
         updateGitSyncStatus("New queue vote added and synced.", false, "green");
         window.refreshEntity(qid);
       } catch (e) {
         console.error(e);
-        pendingRow.innerHTML = `<td colspan="3"><em>Error adding queue vote.</em></td>`;
+        queueVoteBtn.disabled = false;
+        queueVoteBtn.textContent = "+ Vote";
         updateGitSyncStatus("Error adding queue vote: " + e.message, true);
       }
     });
