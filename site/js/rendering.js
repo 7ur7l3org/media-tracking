@@ -98,7 +98,7 @@ async function renderIdentifiers(entity, qid) {
     const count = rows.length;
     const hasMore = previewLimit > 0 && count > previewLimit;
     let refLinks = refQid
-      ? `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/${refQid}" target="_blank" rel="noopener">${refQid}</a>·<a href="https://sqid.toolforge.org/#/view?id=${refQid}" target="_blank" rel="noopener">sqid</a></sup>`
+      ? `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/${refQid}" target="_blank" rel="noopener">${refQid}</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=${refQid}" target="_blank" rel="noopener">sqid</a></span></sup>`
       : "";
     let sec = `<div class="prop-section">
         <details class="group-details${hasMore ? "" : " is-expanded"}"${defaultOpen ? " open" : ""}>
@@ -113,12 +113,12 @@ async function renderIdentifiers(entity, qid) {
     rows.forEach((row, idx) => {
       const propDef = propDefinitions[row.prop];
       const humanName = propDef ? propDef.label : row.prop;
-      const propSup = `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/Property:${row.prop}" target="_blank" rel="noopener">${row.prop}</a>·<a href="https://sqid.toolforge.org/#/view?id=${row.prop}" target="_blank" rel="noopener">sqid</a></sup>`;
+      const propSup = `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/Property:${row.prop}" target="_blank" rel="noopener">${row.prop}</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=${row.prop}" target="_blank" rel="noopener">sqid</a></span></sup>`;
       let cellContent = "";
       row.values.forEach(val => {
         if (val.type === "wikidata") {
           const itemLabel = itemLabels[val.qid] || val.qid;
-          const itemSup = `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/${val.qid}" target="_blank" rel="noopener">${val.qid}</a>·<a href="https://sqid.toolforge.org/#/view?id=${val.qid}" target="_blank" rel="noopener">sqid</a></sup>`;
+          const itemSup = `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/${val.qid}" target="_blank" rel="noopener">${val.qid}</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=${val.qid}" target="_blank" rel="noopener">sqid</a></span></sup>`;
           cellContent += `<a href="?id=${val.qid}">${itemLabel}</a>${itemSup}, `;
         } else {
           if (val.hyperlink) {
@@ -456,8 +456,7 @@ async function renderEntity(entity, qid, updateHistory = true) {
           <a href="https://www.wikidata.org/wiki/${qid}" target="_blank" rel="noopener">${qid}</a>
           <span>·</span>
           <a class="qid-ext" href="https://www.wikidata.org/wiki/${qid}" target="_blank" rel="noopener">wikidata</a>
-          <span>·</span>
-          <a class="qid-ext" href="https://sqid.toolforge.org/#/view?id=${qid}" target="_blank" rel="noopener">sqid</a>
+          <span class="sqid-link"><span>·</span> <a class="qid-ext" href="https://sqid.toolforge.org/#/view?id=${qid}" target="_blank" rel="noopener">sqid</a></span>
         </span>
         <h1><a href="?id=${qid}">${escHtml(label)}</a></h1>
         ${description ? `<p class="entity-hero-desc">${escHtml(description)}</p>` : ''}

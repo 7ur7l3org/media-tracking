@@ -875,6 +875,9 @@ body.has-entity .entity-hero-inner {
 :root[data-inline-ids="off"] .series-table .small-id:not(#seriesMetaBar) {
   display: none;
 }
+:root[data-sqid="off"] .sqid-link {
+  display: none;
+}
 
 /* ============================================================
    Editorial Full-Bleed Entity Hero + Cover Art

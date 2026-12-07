@@ -231,11 +231,13 @@ export function initDebugHud({ sparql, onEvent = null }) {
     const edgeOn = Boolean(window.yew?.getConfig?.().useEdgeCache);
     const savedTheme = (() => { try { return localStorage.getItem('theme') || ''; } catch { return ''; } })();
     const inlineIdsMode = (() => { try { return localStorage.getItem('ueue.inlineIds') === 'sup' ? 'sup' : 'off'; } catch { return 'off'; } })();
+    const sqidOn = (() => { try { return localStorage.getItem('ueue.sqid') === '1'; } catch { return false; } })();
     const tvdbKey = (() => { try { return localStorage.getItem('ueue.tvdbKey') || ''; } catch { return ''; } })();
     const toolsBar = `
       <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;">
         <label style="cursor:pointer;"><input type="checkbox" data-act="edge-cache" ${edgeOn ? 'checked' : ''}> Cloudflare edge cache</label>
         <label style="cursor:pointer;"><input type="checkbox" data-act="inline-debug" ${inlineDebug ? 'checked' : ''}> Show inline debug info</label>
+        <label style="cursor:pointer;"><input type="checkbox" data-act="sqid" ${sqidOn ? 'checked' : ''}> Show sqid links</label>
         <label style="cursor:pointer;"><input type="checkbox" data-act="eruda" ${erudaOn ? 'checked' : ''}> Eruda on load</label>
         <span style="display:inline-flex;align-items:center;gap:4px;">
           Theme:
@@ -244,7 +246,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
           <button type="button" data-act="theme" data-val="light" ${savedTheme === 'light' ? 'style="border-color:var(--accent);color:var(--accent);"' : ''}>Light</button>
         </span>
         <span style="display:inline-flex;align-items:center;gap:4px;">
-          IDs/sqid:
+          Inline IDs:
           <button type="button" data-act="inline-ids" data-val="off" ${inlineIdsMode === 'off' ? 'style="border-color:var(--accent);color:var(--accent);"' : ''}>Off</button>
           <button type="button" data-act="inline-ids" data-val="sup" ${inlineIdsMode === 'sup' ? 'style="border-color:var(--accent);color:var(--accent);"' : ''}>Sup</button>
         </span>
@@ -346,9 +348,14 @@ export function initDebugHud({ sparql, onEvent = null }) {
     container.querySelectorAll('[data-act="inline-ids"]').forEach(btn => btn.addEventListener('click', () => {
       const val = btn.getAttribute('data-val') || 'off';
       if (window.setInlineIdsMode) window.setInlineIdsMode(val);
-      lastNotice = `Inline IDs/sqid set to ${val}`;
+      lastNotice = `Inline IDs set to ${val}`;
       render();
     }));
+    container.querySelector('[data-act="sqid"]')?.addEventListener('change', (e) => {
+      if (window.setSqidMode) window.setSqidMode(e.target.checked);
+      lastNotice = `sqid links ${e.target.checked ? 'enabled' : 'hidden'}`;
+      render();
+    });
     container.querySelector('[data-act="tvdb-save"]')?.addEventListener('click', () => {
       const inp = container.querySelector('[data-act="tvdb-input"]');
       const val = (inp?.value || '').trim();
