@@ -39,13 +39,22 @@ async function fetchUnitSymbol(unitQid) {
   }
   
   async function formatTimeValue(value) {
-    let timeStr = value.time;
-    if (timeStr.startsWith("+")) timeStr = timeStr.slice(1);
-    let timezone = value.timezone;
-    let precision = value.precision;
-    let calendarModel = value.calendarmodel;
-    let calendarQid = calendarModel.split("/").pop();
-    return `${timeStr} <span class="small-id">(tz: ${timezone}, precision: ${precision}, calendar: <a href="https://www.wikidata.org/wiki/${calendarQid}" target="_blank">${calendarQid}</a>)</span>`;
+    let timeStr = String(value.time || "");
+    const isBce = timeStr.startsWith("-");
+    if (timeStr.startsWith("+") || timeStr.startsWith("-")) timeStr = timeStr.slice(1);
+    const precision = Number(value.precision ?? 11);
+    const calendarQid = String(value.calendarmodel || "").split("/").pop();
+    const m = timeStr.match(/^(\d{4,})-(\d{2})-(\d{2})/);
+    let display = timeStr;
+    if (m) {
+      const [, y, mo, da] = m;
+      const year = isBce ? `${Number(y)} BCE` : y;
+      if (precision >= 11 && da !== "00" && mo !== "00") display = `${year}-${mo}-${da}`;
+      else if (precision === 10 && mo !== "00") display = `${year}-${mo}`;
+      else display = year;
+    }
+    const rawDetail = `${value.time} (tz: ${value.timezone}, precision: ${precision}, calendar: ${calendarQid})`;
+    return `<span class="prop-time" title="${rawDetail}">${display}</span>`;
   }
   
   async function formatWikidataValue(value) {

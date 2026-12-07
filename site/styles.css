@@ -859,7 +859,13 @@ body.has-entity .entity-hero-inner {
 }
 .prop-section table td:last-child {
   font-size: 13px;
-  color: var(--text);
+  color: var(--muted);
+}
+:root[data-theme="dark"] .prop-section table td:last-child {
+  color: #b4b4be;
+}
+.prop-time {
+  font-variant-numeric: tabular-nums;
 }
 
 /* Quick-log tracking bar (always up-front) + collapsible history */
