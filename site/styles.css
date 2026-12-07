@@ -52,7 +52,7 @@
   --git-sync-status-margin: 0.75rem auto;
   --git-sync-status-border: 1px solid var(--border);
   --git-sync-status-error-color: #9e474c;
-  --git-sync-status-success-color: #466e54;
+  --git-sync-status-success-color: var(--muted);
   --git-sync-status-warning-color: #967236;
 
   --consumption-bg: rgba(139, 92, 246, 0.14);
@@ -89,7 +89,7 @@
   --accent2: #7c9cbc;
 
   --git-sync-status-error-color: #c9787d;
-  --git-sync-status-success-color: #7ea38a;
+  --git-sync-status-success-color: var(--muted);
   --git-sync-status-warning-color: #c9a96e;
 
   --consumption-bg: rgba(164, 108, 214, 0.24);
