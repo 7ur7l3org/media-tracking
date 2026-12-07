@@ -127,6 +127,7 @@ function renderHierarchyMetaBar(meta, qid) {
   const age = formatAge(meta?.ageMs);
   let src;
   if (rawSrc === 'cache-stale') src = `cached${age ? ` ${age}` : ''} · checking live…`;
+  else if (rawSrc === 'edge-stale') src = `edge-cached${age ? ` ${age}` : ''} · checking live…`;
   else if (rawSrc === 'cache-stale-err') src = `cached${age ? ` ${age}` : ''} · refresh failed`;
   else if (rawSrc === 'revalidated-same') src = 'live · up to date';
   else if (rawSrc === 'revalidated-updated') src = 'live · updated!';

@@ -65,8 +65,10 @@ export async function onRequestGet(context) {
         const data = await cached.json();
         const ageMs = data._meta?.edgeStoredAt ? Date.now() - data._meta.edgeStoredAt : 0;
         data._meta = { ...(data._meta || {}), edgeCache: 'hit', edgeAgeMs: ageMs };
-        // Edge SWR: refresh in background after responding immediately
-        context.waitUntil(fetchAndStore(cache, cacheKey, qid).catch(() => {}));
+        // Skip duplicate background refresh if caller will immediately send ?refresh=1
+        if (url.searchParams.get('nobg') !== '1') {
+          context.waitUntil(fetchAndStore(cache, cacheKey, qid).catch(() => {}));
+        }
         return jsonResponse(data, { edgeStatus: 'HIT' });
       } catch {
         // fall through to live fetch
