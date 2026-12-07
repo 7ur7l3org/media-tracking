@@ -252,9 +252,11 @@ function renderBackendDetails(qid) {
               <tbody>`;
   if (data.consumptions && data.consumptions.length > 0) {
     data.consumptions.forEach((consumption, idx) => {
-      const when = new Date(consumption.when).toLocaleString('en-US', { timeZoneName: 'short' });
+      const d = new Date(consumption.when);
+      const shortDate = typeof formatDateShort === 'function' ? formatDateShort(d) : d.toISOString().slice(0, 10);
+      const longDate = d.toLocaleString('en-US', { timeZoneName: 'short' });
       html += `<tr class="consumptionRow">
-                 <td class="consumption-date-cell">${when}</td>
+                 <td class="consumption-date-cell"><span class="pill-consumed toggle-date" data-short="${shortDate}" data-long="${longDate}" title="${longDate}" onclick="toggleDate(this)">${shortDate}</span></td>
                  <td>${consumption.note}</td>
                  <td>
                    <span class="delete-guard">
@@ -287,9 +289,11 @@ function renderBackendDetails(qid) {
                </tr>`;
       if (qVotes[queueName].length > 0) {
         qVotes[queueName].forEach((vote, idx) => {
-          const when = new Date(vote.when).toLocaleString('en-US', { timeZoneName: 'short' });
+          const d = new Date(vote.when);
+          const shortDate = typeof formatDateShort === 'function' ? formatDateShort(d) : d.toISOString().slice(0, 10);
+          const longDate = d.toLocaleString('en-US', { timeZoneName: 'short' });
           html += `<tr class="queueVoteRow">
-                     <td>${when}</td>
+                     <td><span class="pill-queued toggle-date" data-short="${shortDate}" data-long="${longDate}" title="${longDate}" onclick="toggleDate(this)">${shortDate}</span></td>
                      <td>${vote.note}</td>
                      <td>
                        <span class="delete-guard">

@@ -633,11 +633,12 @@ ul > details {
   cursor: var(--toggle-date-cursor);
 }
 .consumption-date-cell {
-  background-color: var(--consumption-bg);
-  font-style: italic;
+  background-color: transparent;
+  font-style: normal;
+  white-space: nowrap;
 }
 .queue-vote-row {
-  background-color: var(--queue-bg);
+  background-color: transparent;
 }
 .toggle-notes-btn {
   font-size: 0.85em;
