@@ -714,6 +714,7 @@ details.parts-tree[open] > summary {
 }
 
 /* Git Sync Status (shown standalone on home page; tucked into Tracking History summary on entity pages) */
+:root[data-has-entity="1"] #gitSyncStatus,
 body.has-entity #gitSyncStatus {
   display: none;
 }

@@ -567,9 +567,18 @@ function fetchEntity(qid, updateHistory = true) {
   const url = "https://www.wikidata.org/wiki/Special:EntityData/" + qid + ".json";
   const t0 = Date.now();
   window.yew?.debug?.recordSlot('entityData', { status: 'loading', detail: qid });
-  document.getElementById('infoDisplay').innerHTML = "<p>Loading...</p>";
+  // Only show a loading message if fetch takes >150ms (prevents ugly flash on cached ~10ms loads)
+  let done = false;
+  const loadTimer = setTimeout(() => {
+    if (!done) {
+      document.getElementById('infoDisplay').innerHTML =
+        `<p class="small-id" style="max-width:1100px;margin:0 auto;padding:0 var(--page-gutter);">Loading…</p>`;
+    }
+  }, 150);
   persistentCachedJSONFetch(url)
     .then(data => {
+      done = true;
+      clearTimeout(loadTimer);
       window.yew?.debug?.recordSlot('entityData', { status: 'ok', durationMs: Date.now() - t0, detail: qid });
       const keys = Object.keys(data.entities);
       if (keys.length === 0) {
@@ -586,6 +595,8 @@ function fetchEntity(qid, updateHistory = true) {
       renderEntity(entity, actualQid, updateHistory);
     })
     .catch(error => {
+      done = true;
+      clearTimeout(loadTimer);
       console.error("Error in fetchEntity:", error);
       document.getElementById('infoDisplay').innerHTML = "<p>Error fetching entity data.</p>";
     });
