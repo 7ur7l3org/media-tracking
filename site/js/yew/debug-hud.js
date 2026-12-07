@@ -72,16 +72,18 @@ export function initDebugHud({ sparql, onEvent = null }) {
   const opsLog = [];       // [{ ts, line }]
   let lastNotice = '';
   let codeFingerprint = '…';
+  let expectedFingerprint = '';
   let buildMeta = '';
 
   async function computeCodeFingerprint() {
-    // Load build-info.json (commit + timestamp)
+    // Load build-info.json (commit + timestamp + expected JS fingerprint)
     try {
       const biRes = await fetch('build-info.json', { cache: 'no-store' });
       if (biRes.ok) {
         const bi = await biRes.json();
         const shortTime = (bi.time || '').replace('T', ' ').slice(0, 16);
         buildMeta = [bi.commit, shortTime].filter(Boolean).join(' · ');
+        expectedFingerprint = bi.fingerprint || '';
       }
     } catch {}
 
@@ -132,13 +134,18 @@ export function initDebugHud({ sparql, onEvent = null }) {
 
   function render() {
     const ver = window.yew?.getConfig?.().versions?.hierarchy || 'v2';
+    const codeText = `code: ${codeFingerprint}${buildMeta ? ` · ${buildMeta}` : ''}`;
+    const staleWarn = expectedFingerprint && codeFingerprint.length === 8 && codeFingerprint !== expectedFingerprint
+      ? ` <span style="color:#e67e22;font-weight:bold;">(stale! expected ${expectedFingerprint})</span>`
+      : '';
     const controls = `
       <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
         <button type="button" data-act="toggle">${open ? '▼ Hide Debug HUD' : '▶ Debug HUD'}</button>
         <label style="cursor:pointer;"><input type="checkbox" data-act="eruda" ${erudaOn ? 'checked' : ''}> Eruda on load</label>
         <button type="button" data-act="nuke">Nuke Cache</button>
         <button type="button" data-act="reload-assets" title="Force browser to re-fetch all JS/HTML assets">↻ Reload Assets</button>
-        <span class="small-id" title="Live SHA-256 roll-up of loaded JS files + build stamp">code: <code>${codeFingerprint}</code>${buildMeta ? ` · ${buildMeta}` : ''}</span>
+        <span class="small-id" title="Live SHA-256 roll-up of loaded JS files + build stamp">code: <code>${codeFingerprint}</code>${buildMeta ? ` · ${buildMeta}` : ''}${staleWarn}</span>
+        <button type="button" data-act="copy-code" title="Copy code fingerprint">Copy</button>
         <a href="test.html" style="margin-left:auto;">[test.html]</a>
       </div>
     `;
@@ -214,6 +221,16 @@ export function initDebugHud({ sparql, onEvent = null }) {
       writeBool(ERUDA_KEY, erudaOn);
       if (erudaOn) loadEruda();
       lastNotice = erudaOn ? 'Eruda enabled (loaded)' : 'Eruda disabled (applies on reload)';
+      render();
+    });
+    container.querySelector('[data-act="copy-code"]')?.addEventListener('click', async () => {
+      const text = `code: ${codeFingerprint}${buildMeta ? ` · ${buildMeta}` : ''}`;
+      try {
+        await navigator.clipboard.writeText(text);
+        lastNotice = `Copied: ${text}`;
+      } catch {
+        lastNotice = text;
+      }
       render();
     });
     container.querySelector('[data-act="reload-assets"]')?.addEventListener('click', async () => {
