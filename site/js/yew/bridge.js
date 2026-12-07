@@ -5,6 +5,7 @@ import { getConfig, setVersionOverride } from './config.js';
 import { createTransport } from './transport.js';
 import { createSparqlClient } from './sparql.js';
 import { createHierarchyService, pickLabel } from './hierarchy.js';
+import { createCoverArtService } from './cover-art.js';
 import { initDebugHud, nukeAllCaches } from './debug-hud.js';
 
 function createIndexedDBSwrCache({ freshMs, maxStaleMs }) {
@@ -126,6 +127,7 @@ const hierarchyService = createHierarchyService({
   cache,
   getEdgeBase: () => getConfig().edgeApiBase,
 });
+const coverArt = createCoverArtService({ transport, cache });
 debug = initDebugHud({ sparql, onEvent: recordMetric });
 
 if (typeof window !== 'undefined') {
@@ -143,6 +145,7 @@ window.yew = {
   setVersionOverride,
   sparql,
   hierarchyV2: hierarchyService,
+  coverArt,
   pickLabel,
   debug,
   nukeAllCaches,

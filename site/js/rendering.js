@@ -403,12 +403,17 @@ async function renderEntity(entity, qid, updateHistory = true) {
   window.currentEntity = entity;
   const backendSection = renderBackendDetails(qid);
 
-  let headerHtml = `<h3><a href="index.html?id=${qid}">${label}</a> <span class="small-id">(${qid})</span>
-    <span class="extra-link">[<a href="https://sqid.toolforge.org/#/view?id=${qid}" target="_blank">sqid</a>][<a href="https://www.wikidata.org/wiki/${qid}" target="_blank">wikidata</a>]</span></h3>`;
-
-  if (description) {
-    headerHtml += `<p>${description}</p>`;
-  }
+  let headerHtml = `<div id="entityHero" class="entity-hero">
+    <div id="entityHeroBg" class="entity-hero-bg"></div>
+    <div class="entity-hero-inner">
+      <div class="entity-hero-text">
+        <h3><a href="index.html?id=${qid}">${label}</a> <span class="small-id">(${qid})</span>
+          <span class="extra-link">[<a href="https://sqid.toolforge.org/#/view?id=${qid}" target="_blank">sqid</a>][<a href="https://www.wikidata.org/wiki/${qid}" target="_blank">wikidata</a>]</span></h3>
+        ${description ? `<p>${description}</p>` : ''}
+      </div>
+      <div id="coverArtSlot" class="entity-hero-poster-slot"></div>
+    </div>
+  </div>`;
 
   if (updateHistory) {
     window.history.pushState({}, '', "?id=" + qid);
@@ -420,13 +425,39 @@ async function renderEntity(entity, qid, updateHistory = true) {
 
   document.getElementById("searchDetails").removeAttribute("open");
 
-  // Paint header + user tracking immediately (never blocked by SPARQL!)
+  // Paint header + user tracking immediately (never blocked by SPARQL or cover art!)
   document.getElementById('infoDisplay').innerHTML =
     headerHtml +
     `<div id="backendDetailsContainer">${backendSection}</div>` +
     `<div id="propertiesSlot"><p class="small-id">Loading properties…</p></div>` +
     `<div id="seriesSlot"><p class="small-id">Loading series/sequencing…</p></div>`;
   window.backendModule.attachAddEntryHandlers(qid);
+
+  // Independent Slot 0: Cover art (Wikipedia pageimages -> Commons P18/P154)
+  if (window.yew?.coverArt) {
+    const artT0 = Date.now();
+    window.yew.coverArt.resolveCover(entity)
+      .then(cover => {
+        if (token !== activeRenderToken || !cover?.thumbUrl) return;
+        const hero = document.getElementById('entityHero');
+        const bg = document.getElementById('entityHeroBg');
+        const slot = document.getElementById('coverArtSlot');
+        if (!hero || !bg || !slot) return;
+        bg.style.backgroundImage = `url("${cover.thumbUrl.replace(/"/g, '\\"')}")`;
+        hero.classList.add('has-cover');
+        slot.innerHTML = `<a href="${cover.fullUrl || cover.thumbUrl}" target="_blank" title="Cover art (${cover.source})">` +
+          `<img class="entity-hero-poster" src="${cover.thumbUrl}" alt="${label.replace(/"/g, '&quot;')}" loading="eager"></a>`;
+        window.yew?.debug?.recordSlot('coverArt', {
+          status: 'ok',
+          qid,
+          source: cover.source,
+          durationMs: Date.now() - artT0,
+        });
+      })
+      .catch(err => {
+        console.warn("Cover art fetch failed:", err);
+      });
+  }
 
   // Independent Slot A: entity properties table
   const propsT0 = Date.now();

@@ -140,6 +140,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
       const yewFiles = [
         'js/yew/bridge.js',
         'js/yew/config.js',
+        'js/yew/cover-art.js',
         'js/yew/debug-hud.js',
         'js/yew/hierarchy.js',
         'js/yew/sparql.js',
@@ -350,7 +351,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
       render();
       try {
         const yewFiles = [
-          'js/yew/bridge.js', 'js/yew/config.js', 'js/yew/debug-hud.js',
+          'js/yew/bridge.js', 'js/yew/config.js', 'js/yew/cover-art.js', 'js/yew/debug-hud.js',
           'js/yew/hierarchy.js', 'js/yew/sparql.js', 'js/yew/transport.js',
         ];
         const scriptSrcs = Array.from(document.querySelectorAll('script[src]'))

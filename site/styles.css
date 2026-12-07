@@ -378,3 +378,81 @@ ul > details {
 .branch-error {
   color: var(--branch-error-color);
 }
+
+/* Entity Hero + Cover Art (Phase 2) */
+.entity-hero {
+  position: relative;
+  overflow: hidden;
+  border-radius: 8px;
+  margin-bottom: 12px;
+  transition: padding 0.2s ease, border-color 0.2s ease;
+}
+
+.entity-hero.has-cover {
+  padding: 14px 16px;
+  border: 1px solid var(--border-color);
+  min-height: 120px;
+}
+
+.entity-hero-bg {
+  position: absolute;
+  inset: -24px;
+  background-size: cover;
+  background-position: center;
+  filter: blur(22px) saturate(1.25);
+  opacity: 0;
+  transition: opacity 0.35s ease;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.entity-hero.has-cover .entity-hero-bg {
+  opacity: 0.22;
+}
+
+:root[data-theme="dark"] .entity-hero.has-cover .entity-hero-bg {
+  opacity: 0.32;
+}
+
+.entity-hero.has-cover::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, var(--result-bg) 0%, transparent 100%);
+  opacity: 0.55;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.entity-hero-inner {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.entity-hero-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.entity-hero-text h3 {
+  margin-top: 0;
+}
+
+.entity-hero-poster-slot {
+  flex: 0 0 auto;
+}
+
+.entity-hero-poster {
+  display: block;
+  max-height: 150px;
+  max-width: 110px;
+  width: auto;
+  height: auto;
+  border-radius: 6px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  object-fit: cover;
+}
