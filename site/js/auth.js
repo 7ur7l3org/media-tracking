@@ -144,16 +144,26 @@ async function updateAuthUI() {
   if (login && login.token && login.token.trim() !== "") {
     // Update the global login variable.
     window.currentLogin = login;
+    const maskedTok = login.token.length > 18
+      ? `${login.token.slice(0, 12)}…${login.token.slice(-4)}`
+      : '••••••••';
     container.innerHTML = `
       You are logged in to sync queue/consumption data with the following repo/token:</br>
       <p>
         <b>Repository URL:</b> <a href="${login.repo}" target="_blank">${login.repo}</a><br/>
-        <b>Token</b> (<a href="https://github.com/settings/personal-access-tokens" target="_blank">Manage PATs</a>)<b>:</b> ${login.token}<br/>
+        <b>Token</b> (<a href="https://github.com/settings/personal-access-tokens" target="_blank">Manage PATs</a>)<b>:</b> <span id="patDisplay">${maskedTok}</span> <button type="button" id="togglePatBtn" class="btn-ghost">show</button><br/>
         <b>CORS Proxy</b> (see <a href="https://github.com/isomorphic-git/isomorphic-git#cors-support" target="_blank">isomorphic-git</a> cors support)<b>:</b> <a href="${login.corsProxy}" target="_blank">${login.corsProxy}</a><br/>
         <b>Stored in:</b> ${login.storage}<br/>
       </p>
       <button id="logoutButton">Logout</button>
     `;
+    let patShown = false;
+    document.getElementById("togglePatBtn")?.addEventListener("click", (e) => {
+      patShown = !patShown;
+      const el = document.getElementById("patDisplay");
+      if (el) el.textContent = patShown ? login.token : maskedTok;
+      e.target.textContent = patShown ? "hide" : "show";
+    });
     document.getElementById("logoutButton").addEventListener("click", () => {
       clearAllLogin();
       updateAuthUI();

@@ -422,9 +422,9 @@ async function renderEntity(entity, qid, updateHistory = true) {
   const label = pick(entity.labels, qid);
   const description = pick(entity.descriptions, "");
 
-  // Update meta if not set
-  if (!backend.media[key] || !backend.media[key].meta.title) {
-    ensureMediaEntry(qid);
+  // Only backfill meta.title/description if this entity is already tracked (never dirty git just from browsing!)
+  if (backend.media[key] && !backend.media[key].meta?.title) {
+    backend.media[key].meta = backend.media[key].meta || {};
     backend.media[key].meta.title = label;
     backend.media[key].meta.description = description;
     saveBackendData();
