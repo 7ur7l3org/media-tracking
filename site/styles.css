@@ -503,8 +503,8 @@ ul.parts-tree,
 }
 .tree-gutter {
   position: absolute;
-  top: -0.35rem;
-  bottom: 0.15rem;
+  top: -0.55rem;
+  bottom: 0.25rem;
   left: 0;
   width: 1rem;
   padding: 0;
@@ -611,6 +611,9 @@ ul > details {
   cursor: pointer;
   padding: 0.3rem 0;
   border-bottom: 1px solid rgba(128, 128, 140, 0.12);
+}
+details.parts-tree[open] > summary {
+  border-bottom-color: transparent;
 }
 .parts-tree > summary::-webkit-details-marker {
   display: none;
