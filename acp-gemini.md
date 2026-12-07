@@ -7,6 +7,7 @@ In-place evolution of `media-tracking` (`mattress` branch). Reference prototypes
 - **Public `yew` vs. user `ueue` split**: public entity/hierarchy/art/search data has zero user state.
 - **Swappable, versioned seams**: carve one clean ES-module seam at a time (`v1` legacy fallback vs. `v2` new impl via config / `?v.*` URL params) so `ueue.7ur.it` never breaks.
 - **No framework bloat**: zero build step, native ES modules, independent async page slots.
+- **High-priority mission — upstream Wikidata contribution**: make it frictionless to contribute missing media info (descriptions, seasons/episodes, partonomy links, authority IDs) back to Wikidata off-site (pre-filled Wikidata create/edit links, QuickStatements, gap surfacing against IMDB/TVDB/MAL) for the good of Wikidata.
 
 ## Real-world bug genres (from `readme`)
 1. **SPARQL & rendering fragility**: `descriptions.en` null crash (`Q131329005`), 26–60s WDQS hangs/503s blocking the entire page (`Q28856068`, `Q50650165`, `Q120382889`), no progress/timing visibility, duped series (`Q662`).
