@@ -30,6 +30,40 @@ export function loadEruda() {
   document.head.appendChild(s);
 }
 
+function inspectObjectStore(dbName, storeName) {
+  return new Promise((resolve) => {
+    if (typeof indexedDB === 'undefined') return resolve({ dbName, count: 0, bytes: 0 });
+    const req = indexedDB.open(dbName);
+    req.onerror = () => resolve({ dbName, count: 0, bytes: 0, err: true });
+    req.onsuccess = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(storeName)) {
+        db.close();
+        return resolve({ dbName, count: 0, bytes: 0 });
+      }
+      const tx = db.transaction(storeName, 'readonly');
+      const getAll = tx.objectStore(storeName).getAll();
+      getAll.onsuccess = () => {
+        const rows = getAll.result || [];
+        let bytes = 0;
+        for (const r of rows) {
+          try { bytes += JSON.stringify(r).length; } catch {}
+        }
+        db.close();
+        resolve({ dbName, count: rows.length, bytes });
+      };
+      getAll.onerror = () => { db.close(); resolve({ dbName, count: 0, bytes: 0, err: true }); };
+    };
+  });
+}
+
+function formatBytes(b) {
+  if (!b) return '0 B';
+  if (b < 1024) return `${b} B`;
+  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+  return `${(b / (1024 * 1024)).toFixed(2)} MB`;
+}
+
 function clearObjectStore(dbName, storeName) {
   return new Promise((resolve) => {
     const req = indexedDB.open(dbName);
@@ -73,10 +107,20 @@ export function initDebugHud({ sparql, onEvent = null }) {
   const slots = new Map(); // name -> { status, durationMs, source, endpoints, detail, at }
   const opsLog = [];       // [{ ts, line }]
   let lastNotice = '';
+  let cacheStats = null;
   let codeFingerprint = '…';
   let expectedFingerprint = '';
   let buildTime = '';
   let buildCommit = '';
+
+  async function refreshCacheStats() {
+    const [wd, swr] = await Promise.all([
+      inspectObjectStore('wikidataCache', 'cache'),
+      inspectObjectStore('yewSwrCache', 'entries'),
+    ]);
+    cacheStats = { wd, swr };
+    render();
+  }
 
   async function computeCodeFingerprint() {
     // Load build-info.json (commit + timestamp + expected JS fingerprint)
@@ -143,6 +187,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
     if (authFooter && authFooter.parentNode !== hudExtra) hudExtra.append(authFooter);
     render();
     computeCodeFingerprint();
+    if (open) refreshCacheStats();
   }
 
   function render() {
@@ -176,11 +221,32 @@ export function initDebugHud({ sparql, onEvent = null }) {
       <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;">
         <label style="cursor:pointer;"><input type="checkbox" data-act="inline-debug" ${inlineDebug ? 'checked' : ''}> Show inline debug info</label>
         <label style="cursor:pointer;"><input type="checkbox" data-act="eruda" ${erudaOn ? 'checked' : ''}> Eruda on load</label>
-        <button type="button" data-act="nuke">Nuke Cache</button>
         <button type="button" data-act="reload-assets" title="Force browser to re-fetch all JS/HTML assets">↻ Reload Assets</button>
         <a href="test.html" style="margin-left:auto;">[test.html]</a>
       </div>
     `;
+
+    const cacheSection = cacheStats
+      ? `<div style="margin-top:6px;">
+          <strong>Caches</strong> <span class="small-id">(safe — does not touch login or git repo)</span>:
+          <table style="width:100%;border-collapse:collapse;margin-top:2px;">
+            <tr>
+              <td>wikidataCache (EntityData &amp; API)</td>
+              <td>${cacheStats.wd.count} entries (${formatBytes(cacheStats.wd.bytes)})</td>
+              <td><button type="button" data-act="clear-wd">Clear</button></td>
+            </tr>
+            <tr>
+              <td>yewSwrCache (hierarchy &amp; closures)</td>
+              <td>${cacheStats.swr.count} entries (${formatBytes(cacheStats.swr.bytes)})</td>
+              <td><button type="button" data-act="clear-swr">Clear</button></td>
+            </tr>
+          </table>
+          <div style="margin-top:4px;display:flex;gap:6px;">
+            <button type="button" data-act="nuke">Nuke All Caches</button>
+            <button type="button" data-act="refresh-caches">↻ Refresh Stats</button>
+          </div>
+        </div>`
+      : `<div style="margin-top:6px;"><strong>Caches:</strong> <span class="small-id">inspecting…</span></div>`;
 
     const healthRows = (sparql?.getHealth?.() || []).map(h => {
       const state = h.coolingMs > 0
@@ -201,6 +267,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
       ${headerBar}
       ${toolsBar}
       ${lastNotice ? `<div style="margin-top:6px;color:#0a0;">${lastNotice}</div>` : ''}
+      ${cacheSection}
       <div style="margin-top:8px;">
         <strong>Config:</strong> hierarchy=${ver} · online=${navigator.onLine}
       </div>
@@ -233,6 +300,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
     container.querySelector('[data-act="toggle"]')?.addEventListener('click', () => {
       open = !open;
       writeBool(DEBUG_KEY, open);
+      if (open) refreshCacheStats();
       // Clear ?debug=... from URL so refreshing respects the saved toggle
       try {
         const u = new URL(location.href);
@@ -287,12 +355,26 @@ export function initDebugHud({ sparql, onEvent = null }) {
       } catch {}
       location.reload();
     });
+    container.querySelector('[data-act="clear-wd"]')?.addEventListener('click', async () => {
+      const r = await clearObjectStore('wikidataCache', 'cache');
+      lastNotice = `Cleared: ${r}`;
+      await refreshCacheStats();
+    });
+    container.querySelector('[data-act="clear-swr"]')?.addEventListener('click', async () => {
+      const r = await clearObjectStore('yewSwrCache', 'entries');
+      if (window.SeriesDataAPI?.clearHierarchyCache) window.SeriesDataAPI.clearHierarchyCache();
+      lastNotice = `Cleared: ${r}, mem:cleared`;
+      await refreshCacheStats();
+    });
+    container.querySelector('[data-act="refresh-caches"]')?.addEventListener('click', () => {
+      refreshCacheStats();
+    });
     container.querySelector('[data-act="nuke"]')?.addEventListener('click', async () => {
       lastNotice = 'Nuking caches…';
       render();
       const res = await nukeAllCaches();
       lastNotice = `Caches cleared: ${res.join(', ')}`;
-      render();
+      await refreshCacheStats();
     });
   }
 
