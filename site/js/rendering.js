@@ -119,6 +119,7 @@ function formatAge(ms) {
  * Formats subtle hierarchy provenance metadata + v1/v2 version switch.
  */
 function renderHierarchyMetaBar(meta, qid) {
+  if (!window.yew?.debug?.isInlineDebugEnabled?.()) return '';
   const ver = meta?.version || ((window.yew && window.yew.getConfig().versions.hierarchy) || 'v1');
   const altVer = ver === 'v2' ? 'v1' : 'v2';
   const ep = meta?.endpoints?.length ? meta.endpoints.join(',') : (ver === 'v1' ? 'wdqs' : 'yew');

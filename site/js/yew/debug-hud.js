@@ -2,6 +2,7 @@
 // Lightweight mobile-friendly Debug HUD: slot timings, endpoint health, cache nuke, Eruda toggle.
 
 const DEBUG_KEY = 'ueue.debug';
+const INLINE_DEBUG_KEY = 'ueue.debug.inline';
 const WDLOG_KEY = 'ueue.debug.wdlog';
 const ERUDA_KEY = 'ueue.eruda';
 
@@ -64,6 +65,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
   if (typeof document === 'undefined') return { recordSlot() {}, render() {} };
 
   let open = readBool(DEBUG_KEY, 'debug');
+  let inlineDebug = readBool(INLINE_DEBUG_KEY, 'inlineDebug');
   let wdLogOpen = localStorage.getItem(WDLOG_KEY) !== '0';
   let erudaOn = readBool(ERUDA_KEY, 'eruda');
   if (erudaOn) loadEruda();
@@ -73,7 +75,8 @@ export function initDebugHud({ sparql, onEvent = null }) {
   let lastNotice = '';
   let codeFingerprint = '…';
   let expectedFingerprint = '';
-  let buildMeta = '';
+  let buildTime = '';
+  let buildCommit = '';
 
   async function computeCodeFingerprint() {
     // Load build-info.json (commit + timestamp + expected JS fingerprint)
@@ -81,8 +84,8 @@ export function initDebugHud({ sparql, onEvent = null }) {
       const biRes = await fetch('build-info.json', { cache: 'no-store' });
       if (biRes.ok) {
         const bi = await biRes.json();
-        const shortTime = (bi.time || '').replace('T', ' ').slice(0, 16);
-        buildMeta = [bi.commit, shortTime].filter(Boolean).join(' · ');
+        buildTime = (bi.time || '').replace('T', ' ').slice(0, 16);
+        buildCommit = bi.commit || '';
         expectedFingerprint = bi.fingerprint || '';
       }
     } catch {}
@@ -144,29 +147,40 @@ export function initDebugHud({ sparql, onEvent = null }) {
 
   function render() {
     const ver = window.yew?.getConfig?.().versions?.hierarchy || 'v2';
-    const codeText = `code: ${codeFingerprint}${buildMeta ? ` · ${buildMeta}` : ''}`;
-    const staleWarn = expectedFingerprint && codeFingerprint.length === 8 && codeFingerprint !== expectedFingerprint
-      ? ` <span style="color:#e67e22;font-weight:bold;">(stale! expected ${expectedFingerprint})</span>`
+    const isStale = Boolean(expectedFingerprint && codeFingerprint.length === 8 && codeFingerprint !== expectedFingerprint);
+    const versionParts = [
+      buildTime ? `version: ${buildTime}` : '',
+      `sha: ${codeFingerprint}`,
+      buildCommit ? `commit: ${buildCommit}` : '',
+    ].filter(Boolean).join(' · ');
+    const staleWarn = isStale
+      ? ` <span style="color:#e67e22;font-weight:bold;">(stale! expected ${expectedFingerprint})</span> <button type="button" data-act="reload-assets">↻ Reload</button>`
       : '';
-    const controls = `
+    const headerBar = `
       <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
-        <button type="button" data-act="toggle">${open ? '▼ Hide Debug HUD' : '▶ Debug HUD'}</button>
-        <label style="cursor:pointer;"><input type="checkbox" data-act="eruda" ${erudaOn ? 'checked' : ''}> Eruda on load</label>
-        <button type="button" data-act="nuke">Nuke Cache</button>
-        <button type="button" data-act="reload-assets" title="Force browser to re-fetch all JS/HTML assets">↻ Reload Assets</button>
-        <span class="small-id" title="Live SHA-256 roll-up of loaded JS files + build stamp">code: <code>${codeFingerprint}</code>${buildMeta ? ` · ${buildMeta}` : ''}${staleWarn}</span>
-        <button type="button" data-act="copy-code" title="Copy code fingerprint">Copy</button>
-        <a href="test.html" style="margin-left:auto;">[test.html]</a>
+        <button type="button" data-act="toggle">${open ? '▼ Settings' : '▶ Settings'}</button>
+        <span class="small-id" title="Build timestamp, live JS SHA-256 roll-up, and git commit">${versionParts}${staleWarn}</span>
+        <button type="button" data-act="copy-code" title="Copy version info">Copy</button>
       </div>
     `;
 
     hudExtra.style.display = open ? 'block' : 'none';
 
     if (!open) {
-      hudTop.innerHTML = controls + (lastNotice ? `<div style="margin-top:4px;opacity:0.8;">${lastNotice}</div>` : '');
+      hudTop.innerHTML = headerBar + (lastNotice ? `<div style="margin-top:4px;opacity:0.8;">${lastNotice}</div>` : '');
       bindEvents();
       return;
     }
+
+    const toolsBar = `
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;">
+        <label style="cursor:pointer;"><input type="checkbox" data-act="inline-debug" ${inlineDebug ? 'checked' : ''}> Show inline debug info</label>
+        <label style="cursor:pointer;"><input type="checkbox" data-act="eruda" ${erudaOn ? 'checked' : ''}> Eruda on load</label>
+        <button type="button" data-act="nuke">Nuke Cache</button>
+        <button type="button" data-act="reload-assets" title="Force browser to re-fetch all JS/HTML assets">↻ Reload Assets</button>
+        <a href="test.html" style="margin-left:auto;">[test.html]</a>
+      </div>
+    `;
 
     const healthRows = (sparql?.getHealth?.() || []).map(h => {
       const state = h.coolingMs > 0
@@ -184,7 +198,8 @@ export function initDebugHud({ sparql, onEvent = null }) {
     }).join('') || '<tr><td colspan="2">(no entity loaded yet)</td></tr>';
 
     hudTop.innerHTML = `
-      ${controls}
+      ${headerBar}
+      ${toolsBar}
       ${lastNotice ? `<div style="margin-top:6px;color:#0a0;">${lastNotice}</div>` : ''}
       <div style="margin-top:8px;">
         <strong>Config:</strong> hierarchy=${ver} · online=${navigator.onLine}
@@ -235,8 +250,19 @@ export function initDebugHud({ sparql, onEvent = null }) {
       lastNotice = erudaOn ? 'Eruda enabled (loaded)' : 'Eruda disabled (applies on reload)';
       render();
     });
+    container.querySelector('[data-act="inline-debug"]')?.addEventListener('change', (e) => {
+      inlineDebug = e.target.checked;
+      writeBool(INLINE_DEBUG_KEY, inlineDebug);
+      const qid = new URLSearchParams(location.search).get('id');
+      if (qid && window.reloadSeriesSlot) window.reloadSeriesSlot(qid, false);
+      render();
+    });
     container.querySelector('[data-act="copy-code"]')?.addEventListener('click', async () => {
-      const text = `code: ${codeFingerprint}${buildMeta ? ` · ${buildMeta}` : ''}`;
+      const text = [
+        buildTime ? `version: ${buildTime}` : '',
+        `sha: ${codeFingerprint}`,
+        buildCommit ? `commit: ${buildCommit}` : '',
+      ].filter(Boolean).join(' · ');
       try {
         await navigator.clipboard.writeText(text);
         lastNotice = `Copied: ${text}`;
@@ -286,6 +312,9 @@ export function initDebugHud({ sparql, onEvent = null }) {
       opsLog.push({ ts: tsNow(), line });
       if (opsLog.length > 60) opsLog.shift();
       render();
+    },
+    isInlineDebugEnabled() {
+      return inlineDebug;
     },
     render,
   };
