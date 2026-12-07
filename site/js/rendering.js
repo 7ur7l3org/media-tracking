@@ -324,7 +324,12 @@ async function loadSeriesSlot(entity, qid, token, opts = {}) {
   const slot = document.getElementById('seriesSlot');
   if (!slot) return;
   const ver = opts.version || ((window.yew && window.yew.getConfig().versions.hierarchy) || 'v1');
-  slot.innerHTML = `<p class="small-id">Loading series/sequencing (${ver})…</p>`;
+  let seriesDone = false;
+  const seriesLoadTimer = setTimeout(() => {
+    if (!seriesDone && token === activeRenderToken && slot && !slot.innerHTML) {
+      slot.innerHTML = `<p class="small-id">Loading series/sequencing (${ver})…</p>`;
+    }
+  }, 150);
   window.yew?.debug?.recordSlot('hierarchy', { status: 'loading', detail: ver });
   const t0 = Date.now();
 
@@ -368,6 +373,8 @@ async function loadSeriesSlot(entity, qid, token, opts = {}) {
         }
       },
     });
+    seriesDone = true;
+    clearTimeout(seriesLoadTimer);
     lastHierarchy = hierarchy;
     if (token !== activeRenderToken) return;
     const html = await buildSeriesTableHtml(entity, qid, hierarchy);
@@ -382,6 +389,8 @@ async function loadSeriesSlot(entity, qid, token, opts = {}) {
       durationMs: Date.now() - t0,
     });
   } catch (err) {
+    seriesDone = true;
+    clearTimeout(seriesLoadTimer);
     console.error("Series/hierarchy load failed:", err);
     if (token !== activeRenderToken) return;
     window.yew?.debug?.recordSlot('hierarchy', { status: 'error', durationMs: Date.now() - t0, detail: err.message || String(err) });
@@ -486,14 +495,14 @@ async function renderEntity(entity, qid, updateHistory = true) {
     document.body.classList.add('has-entity');
     document.getElementById('infoDisplay').innerHTML =
       `<div id="backendDetailsContainer">${backendSection}</div>` +
-      `<div id="propertiesSlot"><p class="small-id">Loading properties…</p></div>` +
-      `<div id="seriesSlot"><p class="small-id">Loading series/sequencing…</p></div>`;
+      `<div id="propertiesSlot"></div>` +
+      `<div id="seriesSlot"></div>`;
   } else {
     document.getElementById('infoDisplay').innerHTML =
       headerHtml +
       `<div id="backendDetailsContainer">${backendSection}</div>` +
-      `<div id="propertiesSlot"><p class="small-id">Loading properties…</p></div>` +
-      `<div id="seriesSlot"><p class="small-id">Loading series/sequencing…</p></div>`;
+      `<div id="propertiesSlot"></div>` +
+      `<div id="seriesSlot"></div>`;
   }
   window.backendModule.attachAddEntryHandlers(qid);
 
@@ -539,8 +548,17 @@ async function renderEntity(entity, qid, updateHistory = true) {
   // Independent Slot A: entity properties table
   const propsT0 = Date.now();
   window.yew?.debug?.recordSlot('properties', { status: 'loading' });
+  let propsDone = false;
+  const propsLoadTimer = setTimeout(() => {
+    const slot = document.getElementById('propertiesSlot');
+    if (!propsDone && token === activeRenderToken && slot && !slot.innerHTML) {
+      slot.innerHTML = `<p class="small-id">Loading properties…</p>`;
+    }
+  }, 150);
   renderIdentifiers(entity, qid)
     .then(propertiesHtml => {
+      propsDone = true;
+      clearTimeout(propsLoadTimer);
       const slot = document.getElementById('propertiesSlot');
       if (token === activeRenderToken && slot) {
         slot.innerHTML = propertiesHtml;
@@ -548,6 +566,8 @@ async function renderEntity(entity, qid, updateHistory = true) {
       }
     })
     .catch(err => {
+      propsDone = true;
+      clearTimeout(propsLoadTimer);
       console.error("Error rendering properties:", err);
       const slot = document.getElementById('propertiesSlot');
       if (token === activeRenderToken && slot) {
