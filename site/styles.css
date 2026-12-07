@@ -831,7 +831,7 @@ body.has-entity .site-nav a.active {
   color: #c9a96e;
 }
 :root[data-has-entity="1"] #heroSlot:empty {
-  min-height: 340px;
+  min-height: 170px;
   background: linear-gradient(135deg, #1a1a2e 0%, #0d0d0f 100%);
   border-bottom: 1px solid var(--border);
   margin-bottom: 1.5rem;
@@ -867,6 +867,7 @@ body.has-entity #searchDetails {
 body.has-entity #searchDetails:focus-within {
   border-color: var(--accent);
 }
+:root[data-has-entity="1"] #searchDetails > summary,
 body.has-entity #searchDetails > summary {
   padding: 0.15rem 0.3rem 0.15rem 0.45rem;
   gap: 0.25rem;
@@ -874,6 +875,7 @@ body.has-entity #searchDetails > summary {
   background: transparent;
   font-size: 0; /* hide literal "Search:" text */
 }
+:root[data-has-entity="1"] #searchDetails #searchInput,
 body.has-entity #searchDetails #searchInput {
   flex: 1 1 auto;
   min-width: 0;
@@ -883,9 +885,11 @@ body.has-entity #searchDetails #searchInput {
   border: none;
   color: #e8e8ec;
 }
+:root[data-has-entity="1"] #searchDetails #searchInput::placeholder,
 body.has-entity #searchDetails #searchInput::placeholder {
   color: rgba(232, 232, 236, 0.5);
 }
+:root[data-has-entity="1"] #searchDetails #searchButton,
 body.has-entity #searchDetails #searchButton {
   flex-shrink: 0;
   display: inline-flex;
@@ -1336,6 +1340,12 @@ body.has-entity #searchDetails[open] #searchSection {
   color: #888890;
   font-style: italic;
   margin: 0;
+}
+
+/* Hide raw #gitLog / #authFooter until debug-hud.js tucks them inside Settings (prevents flash) */
+footer.git-info > #gitLog,
+footer.git-info > #authFooter {
+  display: none;
 }
 
 /* Footer */
