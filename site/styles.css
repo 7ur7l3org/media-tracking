@@ -494,16 +494,18 @@ ul.parts-tree,
   padding-left: 0;
   margin: 0.25rem 0;
 }
-.tree-children {
+details.parts-tree {
   position: relative;
-  padding-left: 1.25rem;
+}
+.tree-children {
+  padding-left: 1.85rem;
 }
 .tree-children > ul.parts-tree {
   margin-top: 0;
 }
 .tree-gutter {
   position: absolute;
-  top: -0.55rem;
+  top: 1.3rem;
   bottom: 0.25rem;
   left: 0;
   width: 1rem;
