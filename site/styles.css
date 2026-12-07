@@ -1405,8 +1405,9 @@ footer.git-info {
     gap: 1rem;
     align-items: flex-end;
   }
+  :root[data-has-entity="1"] #searchDetails,
   body.has-entity #searchDetails {
-    top: 3.15rem;
+    top: 3.35rem;
     width: 138px;
   }
   #searchDetails > summary {
