@@ -3,6 +3,7 @@
 
 const DEBUG_KEY = 'ueue.debug';
 const INLINE_DEBUG_KEY = 'ueue.debug.inline';
+const EDGE_CACHE_KEY = 'ueue.edgeCache';
 const WDLOG_KEY = 'ueue.debug.wdlog';
 const ERUDA_KEY = 'ueue.eruda';
 
@@ -217,8 +218,10 @@ export function initDebugHud({ sparql, onEvent = null }) {
       return;
     }
 
+    const edgeOn = Boolean(window.yew?.getConfig?.().useEdgeCache);
     const toolsBar = `
       <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;">
+        <label style="cursor:pointer;"><input type="checkbox" data-act="edge-cache" ${edgeOn ? 'checked' : ''}> Cloudflare edge cache</label>
         <label style="cursor:pointer;"><input type="checkbox" data-act="inline-debug" ${inlineDebug ? 'checked' : ''}> Show inline debug info</label>
         <label style="cursor:pointer;"><input type="checkbox" data-act="eruda" ${erudaOn ? 'checked' : ''}> Eruda on load</label>
         <button type="button" data-act="reload-assets" title="Force browser to re-fetch all JS/HTML assets">↻ Reload Assets</button>
@@ -316,6 +319,11 @@ export function initDebugHud({ sparql, onEvent = null }) {
       writeBool(ERUDA_KEY, erudaOn);
       if (erudaOn) loadEruda();
       lastNotice = erudaOn ? 'Eruda enabled (loaded)' : 'Eruda disabled (applies on reload)';
+      render();
+    });
+    container.querySelector('[data-act="edge-cache"]')?.addEventListener('change', (e) => {
+      writeBool(EDGE_CACHE_KEY, e.target.checked);
+      lastNotice = `Cloudflare edge cache ${e.target.checked ? 'enabled' : 'disabled (direct SPARQL)'}`;
       render();
     });
     container.querySelector('[data-act="inline-debug"]')?.addEventListener('change', (e) => {

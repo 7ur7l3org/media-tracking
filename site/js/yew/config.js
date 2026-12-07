@@ -76,12 +76,31 @@ export function getConfig(searchStr) {
     if (preferred.length) merged.sparqlEndpoints = [...preferred, ...rest];
   }
 
+  const isLocal = typeof location !== 'undefined' &&
+    (location.hostname === '127.0.0.1' || location.hostname === 'localhost');
+
   // Auto-enable local dev telemetry when served from localhost/127.0.0.1
-  if (!merged.telemetryEndpoint && typeof location !== 'undefined') {
-    if (location.hostname === '127.0.0.1' || location.hostname === 'localhost') {
-      merged.telemetryEndpoint = '/__telemetry';
-    }
+  if (!merged.telemetryEndpoint && isLocal) {
+    merged.telemetryEndpoint = '/__telemetry';
   }
+
+  // Cloudflare Pages Function edge SWR cache: on by default in prod, off on localhost
+  if (typeof merged.useEdgeCache !== 'boolean') {
+    merged.useEdgeCache = !isLocal;
+  }
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const savedEdge = localStorage.getItem('ueue.edgeCache');
+      if (savedEdge === '0') merged.useEdgeCache = false;
+      else if (savedEdge === '1') merged.useEdgeCache = true;
+    }
+    const raw = searchStr ?? (typeof location !== 'undefined' ? location.search : '');
+    if (raw) {
+      const p = new URLSearchParams(raw);
+      if (p.has('edge')) merged.useEdgeCache = p.get('edge') !== '0' && p.get('edge') !== 'false';
+    }
+  } catch {}
+  merged.edgeApiBase = merged.useEdgeCache ? '/api/yew' : null;
 
   return merged;
 }

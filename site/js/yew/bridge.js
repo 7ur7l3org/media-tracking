@@ -108,7 +108,12 @@ const cache = typeof indexedDB !== 'undefined'
     })
   : null;
 
-const hierarchyService = createHierarchyService({ sparql, transport, cache });
+const hierarchyService = createHierarchyService({
+  sparql,
+  transport,
+  cache,
+  getEdgeBase: () => getConfig().edgeApiBase,
+});
 debug = initDebugHud({ sparql, onEvent: recordMetric });
 
 if (typeof window !== 'undefined') {

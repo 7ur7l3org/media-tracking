@@ -349,10 +349,11 @@ const SeriesDataAPI = {
   },
 
   /**
-   * Get backend consumption/stats for an entity
+   * Get backend consumption/stats for an entity (accepts pre-loaded backendData to avoid N redundant reads)
    */
-  async getBackendStatsForQid(qid) {
-      return loadBackendData().then(backendData => {
+  async getBackendStatsForQid(qid, preloadedBackend = null) {
+    const p = preloadedBackend ? Promise.resolve(preloadedBackend) : loadBackendData();
+    return p.then(backendData => {
       const key = "http://www.wikidata.org/entity/" + qid;
       const entry = backendData.media ? backendData.media[key] : null;
       let consumptionHTML = "";
@@ -488,12 +489,14 @@ async function aggregateDescendantConsumptionStats(rootQid,
  * @param {string} currentQid – the “current page” entity (for bolding)
  * @param {object|null} hierarchy – (internal) pre-fetched hierarchy
  */
-async function renderPartsTree(qid, currentQid, hierarchy = null) {
+async function renderPartsTree(qid, currentQid, hierarchy = null, backend = null) {
 
-  // Only the very first call for this root touches the API
+  // Only the very first call for this root touches the API / backend store
   if (!hierarchy) {
-    console.log("renderPartsTree qid", qid, "currentQid", currentQid, "grabbing hierarchy of qid", qid, "and recursing over complete tree")
     hierarchy = await SeriesDataAPI.getHierarchyForEntity(qid);
+  }
+  if (!backend) {
+    backend = await loadBackendData();
   }
 
   const adjacency = hierarchy._adjacency;    // already built by memoiser
@@ -521,14 +524,14 @@ async function renderPartsTree(qid, currentQid, hierarchy = null) {
         const mainLink  = `<a href="index.html?id=${child.childId}">${child.child}</a>
                            <span class="small-id">(${child.childId})</span>`;
 
-        const statsObj  = await SeriesDataAPI.getBackendStatsForQid(child.childId);
+        const statsObj  = await SeriesDataAPI.getBackendStatsForQid(child.childId, backend);
         const lineBody  = statsObj.isQueued
                           ? `<span class="queued-line">${mainLink}${statsObj.statsHTML}</span>`
                           : mainLink + statsObj.statsHTML;
 
         const lineText  = `${ordinal}${isCurrent ? "<strong class='current-entry'>" : ""}${lineBody}${isCurrent ? " ⟵</strong>" : ""}`;
 
-        const childHtml = await renderPartsTree(child.childId, currentQid, hierarchy);
+        const childHtml = await renderPartsTree(child.childId, currentQid, hierarchy, backend);
 
         let aggText = "";
         if (childHtml) {                     // node has descendants
@@ -536,7 +539,7 @@ async function renderPartsTree(qid, currentQid, hierarchy = null) {
           const agg = await aggregateDescendantConsumptionStats(
                         child.childId,
                         new Set(), new Set(),
-                        null, hierarchy, adjacency);
+                        backend, hierarchy, adjacency);
           if (agg.total > 0) {
             const pct = ((agg.consumed / agg.total) * 100).toFixed(1);
             aggText = `<span class="consumption-agg">consumed ${agg.consumed}/${agg.total} (${pct}%)</span>`;
