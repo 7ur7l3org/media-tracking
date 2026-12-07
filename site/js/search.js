@@ -180,6 +180,23 @@ function performSearch(term, cont) {
     });
 }
 
-document.getElementById('searchButton').addEventListener('click', function() {
+document.getElementById('searchButton').addEventListener('click', function(e) {
+  e.preventDefault();
+  e.stopPropagation();
   performSearch(document.getElementById('searchInput').value.trim(), 0);
 });
+
+document.getElementById('searchCloseButton')?.addEventListener('click', function(e) {
+  e.preventDefault();
+  e.stopPropagation();
+  document.getElementById('searchDetails')?.removeAttribute('open');
+});
+
+// Keep #searchInput always editable without clicks or spacebar toggling <details>
+const _searchInputEl = document.getElementById('searchInput');
+if (_searchInputEl) {
+  _searchInputEl.addEventListener('click', (e) => e.stopPropagation());
+  _searchInputEl.addEventListener('keyup', (e) => {
+    if (e.key === ' ') e.preventDefault();
+  });
+}

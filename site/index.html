@@ -11,7 +11,7 @@
   <!-- Load theme.js synchronously to set data-theme before CSS loads -->
   <meta name="color-scheme" content="set-by-theme-js">
   <script src="js/theme.js"></script>
-  <link rel="stylesheet" href="styles.css?v=33">
+  <link rel="stylesheet" href="styles.css?v=34">
   <!-- External libraries for Git operations -->
   <script src="external/@isomorphic-git_lightning-fs@4.6.1_dist_lightning-fs.min.js" defer></script>
   <script src="external/isomorphic-git@1.30.1_index.umd.min.js" defer></script>
@@ -59,6 +59,7 @@
       Search:
       <input type="text" id="searchInput" placeholder="Search…">
       <button type="button" id="searchButton" title="Search" aria-label="Search">→</button>
+      <button type="button" id="searchCloseButton" title="Collapse results" aria-label="Collapse results">×</button>
     </summary>
     <section id="searchSection" class="result">
       <div id="paginationControls"></div>

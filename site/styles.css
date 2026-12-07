@@ -833,15 +833,16 @@ body.has-entity .entity-hero-inner {
   padding: 5.1rem var(--page-gutter) 1.5rem;
 }
 
-/* Minimal thin-outlined search box tucked under top-right nav on entity pages;
-   expands straight left as a solid obsidian results panel when [open] */
+/* Minimal thin-outlined search box tucked under top-left title on entity pages;
+   expands straight right as a solid obsidian results panel when [open] */
 body.has-entity #searchDetails {
   position: absolute;
-  top: 2.55rem;
-  right: max(var(--page-gutter), calc((100% - 1100px) / 2 + var(--page-gutter)));
+  top: 2.65rem;
+  left: max(var(--page-gutter), calc((100% - 1100px) / 2 + var(--page-gutter)));
+  right: auto;
   z-index: 30;
   margin: 0;
-  width: 175px;
+  width: 185px;
   max-width: calc(100% - (var(--page-gutter) * 2));
   border: 1px solid rgba(255, 255, 255, 0.22);
   border-radius: 3px;
@@ -900,6 +901,22 @@ body.has-entity #searchDetails[open] #searchInput::placeholder {
 }
 body.has-entity #searchDetails[open] #searchButton {
   color: var(--muted);
+}
+#searchCloseButton {
+  display: none;
+  flex-shrink: 0;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0.1rem 0.35rem;
+  background: transparent;
+  border: none;
+  color: var(--muted);
+}
+#searchCloseButton:hover {
+  color: var(--accent);
+}
+#searchDetails[open] #searchCloseButton {
+  display: inline-block;
 }
 body.has-entity #searchDetails[open] #searchSection {
   max-height: 70vh;
@@ -1362,7 +1379,7 @@ footer.git-info {
   }
   body.has-entity #searchDetails {
     top: 3.7rem;
-    width: 155px;
+    width: 165px;
   }
   #searchDetails > summary {
     flex-wrap: nowrap;
