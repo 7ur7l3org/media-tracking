@@ -842,7 +842,7 @@ body.has-entity #searchDetails {
   right: auto;
   z-index: 30;
   margin: 0;
-  width: 185px;
+  width: 130px;
   max-width: calc(100% - (var(--page-gutter) * 2));
   border: 1px solid rgba(255, 255, 255, 0.22);
   border-radius: 3px;
@@ -870,6 +870,9 @@ body.has-entity #searchDetails #searchInput {
 }
 body.has-entity #searchDetails #searchInput::placeholder {
   color: rgba(232, 232, 236, 0.5);
+}
+body.has-entity #searchDetails #searchInput:placeholder-shown + #searchButton {
+  display: none;
 }
 body.has-entity #searchDetails #searchButton {
   flex-shrink: 0;
@@ -1379,7 +1382,7 @@ footer.git-info {
   }
   body.has-entity #searchDetails {
     top: 3.15rem;
-    width: 165px;
+    width: 110px;
   }
   #searchDetails > summary {
     flex-wrap: nowrap;
