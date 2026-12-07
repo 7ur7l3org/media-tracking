@@ -359,18 +359,43 @@ const SeriesDataAPI = {
       let consumptionHTML = "";
       let queueHTML = "";
       let isQueued = false;
+      const formatDateSummary = (label, rawItems) => {
+        const sorted = [...rawItems].sort((a, b) => a.short.localeCompare(b.short));
+        if (sorted.length === 1) {
+          const d = sorted[0];
+          return `${label} <span class="toggle-date" data-short="${d.short}" data-long="${d.long}" title="${d.long}" onclick="toggleDate(this)">${d.short}</span>`;
+        }
+        const first = sorted[0].short;
+        const last = sorted[sorted.length - 1].short;
+        let range;
+        if (first === last) {
+          range = first;
+        } else if (first.slice(0, 7) === last.slice(0, 7)) {
+          range = first.slice(0, 7);
+        } else if (first.slice(0, 4) === last.slice(0, 4)) {
+          range = `${first.slice(0, 7)}–${last.slice(5, 7)}`;
+        } else {
+          range = `${first.slice(0, 4)}–${last.slice(0, 4)}`;
+        }
+        const counts = new Map();
+        for (const item of sorted) {
+          counts.set(item.short, (counts.get(item.short) || 0) + 1);
+        }
+        const grouped = Array.from(counts.entries())
+          .map(([dt, n]) => (n > 1 ? `${dt} ×${n}` : dt))
+          .join(", ");
+        const compactText = `${label}×${sorted.length} · ${range}`;
+        const expandedText = `${label}×${sorted.length} (${grouped})`;
+        return `<span class="toggle-date" data-short="${compactText}" data-long="${expandedText}" title="${grouped}" onclick="toggleDate(this)">${compactText}</span>`;
+      };
+
       if (entry) {
         if (entry.consumptions && entry.consumptions.length > 0) {
           const consumptions = entry.consumptions.map(c => {
             const d = new Date(c.when);
             return { short: formatDateShort(d), long: formatDateLong(d) };
           });
-          if (consumptions.length === 1) {
-            consumptionHTML = `consumed <span class="toggle-date" data-short="${consumptions[0].short}" data-long="${consumptions[0].long}" title="${consumptions[0].long}" onclick="toggleDate(this)">${consumptions[0].short}</span>`;
-          } else {
-            const datesHTML = consumptions.map(d => `<span class="toggle-date" data-short="${d.short}" data-long="${d.long}" title="${d.long}" onclick="toggleDate(this)">${d.short}</span>`).join(", ");
-            consumptionHTML = `consumed x${consumptions.length} (${datesHTML})`;
-          }
+          consumptionHTML = formatDateSummary("", consumptions).trim();
         }
         if (entry["queue-votes"] && Object.keys(entry["queue-votes"]).length > 0) {
           isQueued = true;
@@ -382,12 +407,7 @@ const SeriesDataAPI = {
                 const d = new Date(v.when);
                 return { short: formatDateShort(d), long: formatDateLong(d) };
               });
-              if (voteDates.length === 1) {
-                categoriesHTML.push(`${category} <span class="toggle-date" data-short="${voteDates[0].short}" data-long="${voteDates[0].long}" title="${voteDates[0].long}" onclick="toggleDate(this)">${voteDates[0].short}</span>`);
-              } else {
-                const datesHTML = voteDates.map(d => `<span class="toggle-date" data-short="${d.short}" data-long="${d.long}" title="${d.long}" onclick="toggleDate(this)">${d.short}</span>`).join(", ");
-                categoriesHTML.push(`${category} x${voteDates.length} (${datesHTML})`);
-              }
+              categoriesHTML.push(formatDateSummary(`${category} `, voteDates));
             }
           }
           if (categoriesHTML.length > 0) {
