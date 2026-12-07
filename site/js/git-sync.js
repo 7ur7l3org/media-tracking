@@ -57,19 +57,19 @@ function updateGitLogDisplay() {
 }
 
 function updateGitSyncStatus(message, isError = false, color = null) {
-  const statusElem = document.getElementById("gitSyncStatus");
-  if (statusElem) {
-    statusElem.innerHTML = message;
-    // Remove previous status classes
-    statusElem.classList.remove("error", "warning", "success");
-    // Determine new class based on provided color or error flag.
-    if (color === "green" || (!color && !isError)) {
-      statusElem.classList.add("success");
-    } else if (color === "red" || isError) {
-      statusElem.classList.add("error");
-    } else {
-      statusElem.classList.add("warning");
-    }
+  let cls = "warning";
+  if (color === "green" || (!color && !isError)) {
+    cls = "success";
+  } else if (color === "red" || isError) {
+    cls = "error";
+  }
+  window._lastGitSyncStatus = { message, cls };
+  for (const id of ["gitSyncStatus", "trackingSyncStatus"]) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    el.innerHTML = message;
+    el.classList.remove("error", "warning", "success");
+    el.classList.add(cls);
   }
   console.log("GitSyncStatus:", message);
   logGitOperation(message);
