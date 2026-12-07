@@ -235,6 +235,7 @@ function renderBackendDetails(qid) {
           <span class="section-label">History</span>
           ${pills.join(' ')}
         </span>
+        <span id="trackingSyncStatus" class="tracking-sync-status ${window._lastGitSyncStatus?.cls || ''}">${window._lastGitSyncStatus?.message || ''}</span>
         <span class="chevron">▼</span>
       </summary>
       <div class="tracking-body">`;
