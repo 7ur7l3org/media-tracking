@@ -539,13 +539,13 @@ async function renderPartsTree(qid, currentQid, hierarchy = null, backend = null
       console.log("getting backend consumption stats for", children.length, "children of", qid);
       for (const child of children) {
         const isCurrent = child.childId === currentQid;
-        const ordinal   = child.ordinal ? `${child.ordinal}. ` : "";
+        const ordinal   = child.ordinal ? `<span class="part-num">${child.ordinal}.</span>` : "";
 
         const qSup      = `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/${child.childId}" target="_blank" rel="noopener">${child.childId}</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=${child.childId}" target="_blank" rel="noopener">sqid</a></span></sup>`;
         const mainLink  = `<a href="?id=${child.childId}">${child.child}</a>${qSup}`;
 
         const statsObj  = await SeriesDataAPI.getBackendStatsForQid(child.childId, backend);
-        const titleHtml = `${ordinal}${isCurrent ? "<strong class='current-entry'>" : ""}${mainLink}${isCurrent ? "</strong>" : ""}`;
+        const titleHtml = `${ordinal}<span class="part-label">${isCurrent ? "<strong class='current-entry'>" : ""}${mainLink}${isCurrent ? "</strong>" : ""}</span>`;
         const statsHtml = statsObj.statsHTML || "";
 
         const childHtml = await renderPartsTree(child.childId, currentQid, hierarchy, backend);
@@ -563,7 +563,7 @@ async function renderPartsTree(qid, currentQid, hierarchy = null, backend = null
           }
           const rightSide = (statsHtml || aggText) ? `<span class="parts-row-badges">${statsHtml}${aggText}</span>` : "";
           html += `<details class="parts-tree"${openAttr}>
-                    <summary><span class="parts-row-title">${titleHtml}</span>${rightSide}</summary>${childHtml}
+                    <summary><span class="tree-caret">▸</span><span class="parts-row-title">${titleHtml}</span>${rightSide}</summary>${childHtml}
                   </details>`;
         } else {
           const rightSide = statsHtml ? `<span class="parts-row-badges">${statsHtml}</span>` : "";
