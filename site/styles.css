@@ -842,7 +842,7 @@ body.has-entity #searchDetails {
   right: auto;
   z-index: 30;
   margin: 0;
-  width: 130px;
+  width: 195px;
   max-width: calc(100% - (var(--page-gutter) * 2));
   border: 1px solid rgba(255, 255, 255, 0.22);
   border-radius: 3px;
@@ -1382,7 +1382,7 @@ footer.git-info {
   }
   body.has-entity #searchDetails {
     top: 3.15rem;
-    width: 110px;
+    width: 165px;
   }
   #searchDetails > summary {
     flex-wrap: nowrap;
