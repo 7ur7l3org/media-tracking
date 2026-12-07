@@ -561,11 +561,11 @@ ul > details {
   color: var(--muted);
 }
 
-/* Git Sync Status (subtle centered whisper between hero and sections) */
+/* Git Sync Status (subtle centered whisper between search and tracking) */
 .git-sync-status {
   font-family: var(--git-sync-status-font-family);
   padding: 0 1rem;
-  margin: -0.75rem auto 0.75rem;
+  margin: -0.55rem auto 0.7rem;
   border: none;
   background: transparent;
   font-size: 11px;
@@ -1093,7 +1093,7 @@ footer.git-info {
   }
   .git-sync-status {
     font-size: 10.5px;
-    margin: -0.45rem auto 0.6rem;
+    margin: -0.5rem auto 0.6rem;
     padding: 0 0.75rem;
   }
   .entity-hero {
