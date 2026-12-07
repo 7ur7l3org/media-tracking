@@ -74,7 +74,7 @@ function chunkArray(arr, chunkSize) {
   }
   
   function fetchPropertyDefinitions(propIDs) {
-    const chunks = chunkArray(propIDs, 20);
+    const chunks = chunkArray(propIDs, 50);
     const requests = chunks.map(chunk => {
       const url = "https://www.wikidata.org/w/api.php?action=wbgetentities&ids=" +
                   chunk.join("|") + "&languages=en&props=labels|claims&format=json&origin=*";
