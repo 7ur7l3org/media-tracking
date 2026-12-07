@@ -46,7 +46,7 @@
   --result-margin-bottom: 1.25rem;
 
   --site-margin: 1.25rem;
-  --page-gutter: 2.5rem;
+  --page-gutter: 1.75rem;
 
   --git-sync-status-font-family: var(--font-family);
   --git-sync-status-padding: 0.65rem 1rem;
@@ -690,7 +690,7 @@ body.has-entity .entity-hero.has-cover {
   min-height: 340px;
 }
 body.has-entity .entity-hero-inner {
-  padding: 4.25rem var(--page-gutter) 1.85rem;
+  padding: 4.25rem var(--page-gutter) 1.5rem;
 }
 
 /* Separated property section cards (matching qid-page.js) */
@@ -1096,7 +1096,7 @@ footer.git-info {
 /* Mobile responsiveness */
 @media (max-width: 640px) {
   :root {
-    --page-gutter: 1.15rem;
+    --page-gutter: 0.9rem;
   }
   html, body {
     font-size: 12px;
@@ -1138,7 +1138,7 @@ footer.git-info {
   }
   .entity-hero-inner,
   body.has-entity .entity-hero-inner {
-    padding: 3.6rem var(--page-gutter) 0.95rem;
+    padding: 3.5rem var(--page-gutter) 0.75rem;
     gap: 1rem;
     align-items: flex-end;
   }
