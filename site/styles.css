@@ -494,10 +494,46 @@ ul.parts-tree,
   padding-left: 0;
   margin: 0.25rem 0;
 }
-details.parts-tree > ul.parts-tree {
-  margin-left: 0.4rem;
-  padding-left: 0.9rem;
-  border-left: 1px solid var(--border);
+.tree-children {
+  position: relative;
+  padding-left: 1.25rem;
+}
+.tree-children > ul.parts-tree {
+  margin-top: 0;
+}
+.tree-gutter {
+  position: absolute;
+  top: -0.45rem;
+  bottom: 0.15rem;
+  left: -0.15rem;
+  width: 1.1rem;
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  z-index: 1;
+}
+.tree-gutter::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  background: var(--border);
+  transition: background-color 0.15s ease, width 0.15s ease;
+}
+.tree-gutter:hover,
+.tree-gutter:focus-visible {
+  border-color: transparent;
+  color: inherit;
+  outline: none;
+}
+.tree-gutter:hover::after,
+.tree-gutter:active::after {
+  background: var(--accent);
+  width: 2px;
 }
 .parts-tree li {
   padding: 0.26rem 0;

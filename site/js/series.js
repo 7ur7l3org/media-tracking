@@ -563,7 +563,11 @@ async function renderPartsTree(qid, currentQid, hierarchy = null, backend = null
           }
           const rightSide = (statsHtml || aggText) ? `<span class="parts-row-badges">${statsHtml}${aggText}</span>` : "";
           html += `<details class="parts-tree"${openAttr}>
-                    <summary><span class="tree-caret">▸</span><span class="parts-row-title">${titleHtml}</span>${rightSide}</summary>${childHtml}
+                    <summary><span class="tree-caret">▸</span><span class="parts-row-title">${titleHtml}</span>${rightSide}</summary>
+                    <div class="tree-children">
+                      <button type="button" class="tree-gutter" title="Collapse" aria-label="Collapse branch" onclick="this.closest('details').open = false"></button>
+                      ${childHtml}
+                    </div>
                   </details>`;
         } else {
           const rightSide = statsHtml ? `<span class="parts-row-badges">${statsHtml}</span>` : "";
