@@ -69,6 +69,13 @@ function setSqidMode(on) {
 }
 applySqidMode(localStorage.getItem("ueue.sqid") === "1");
 
+// Synchronously mark entity pages before first paint so header/search never flash or shift
+try {
+  if (new URLSearchParams(location.search).has("id")) {
+    document.documentElement.setAttribute("data-has-entity", "1");
+  }
+} catch {}
+
 // Ensure updateSystemThemeListener() is called at least once on load (e.g. if using system theme preference, watch it if it changes)
 updateSystemThemeListener();
 

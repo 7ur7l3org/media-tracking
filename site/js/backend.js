@@ -211,7 +211,11 @@ function renderBackendDetails(qid) {
   }
   queueOptions += `<option value="new">-- new queue --</option>`;
 
-  let html = `<div id="backendDetails" class="tracking-panel">
+  let html = `<div id="backendDetails">
+    <div class="properties-toolbar">
+      <span class="section-label">Tracking</span>
+    </div>
+    <div class="tracking-panel">
     <div class="quick-log-bar">
       <div class="quick-log-row">
         <span class="quick-log-label">Consume</span>
@@ -325,7 +329,7 @@ function renderBackendDetails(qid) {
   }
   html += "</tbody></table>";
 
-  html += "</div></details></div>";
+  html += "</div></details></div></div>";
   return html;
 }
 
