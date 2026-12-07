@@ -31,14 +31,17 @@ In-place evolution of `media-tracking` (`mattress` branch). Reference prototypes
 - [x] Client SWR awareness UX (`cached X ago · checking live…` → `live · up to date` / `live · updated!` / `refresh failed`) + `qid`/`cold` telemetry + `dev-server.py` (`no-store` + `/__telemetry`)
 - [x] Commit & deploy Phase 1 (client SWR + telemetry) to `mattress` & `mistress` (`ueue.7ur.it`)
 
-### Phase 1b — Cloudflare Worker SWR + Prod Telemetry (next after Phase 1 deploy)
-- [ ] Tiny Cloudflare Worker SWR cache for `hierarchy` + `propertyClosure` (reusing `site/js/yew/`) with edge-cache UX awareness
+### Phase 1b — Cloudflare Worker SWR + Prod Telemetry (in progress)
+- [x] Cloudflare Pages Functions edge SWR cache (`functions/api/yew/hierarchy.js` + `property-closure.js`) with edge-HIT → live `?refresh=1` convergence & Settings toggle
 - [ ] Prod telemetry collector endpoint (track cold-load frequency & latency in practice)
+- [ ] Optional CF edge SWR for `properties` / `wbgetentities` if cold properties loads stay sluggish
 
 ### Phase 2 — Search, cover art & `yew`/`ueue` UX
-- [ ] Pluggable `search` seam (`v1` mwapi vs. `v2` Google/Serper / direct MediaWiki API) + fix spacebar `<details>` bug + strip `/index.html` from internal links
+- [ ] **Explore Wikimedia Vector Search API + Wikibase GraphQL API** (high excitement! semantic/typo-tolerant search without Google API keys + cleaner entity graph fetches)
+- [ ] Pluggable `search` seam (`v1` mwapi vs. `v2` Wikidata Vector Search / Google/Serper / direct MediaWiki API) + fix spacebar `<details>` bug + strip `/index.html` from internal links
 - [ ] Pluggable `coverArt` async slot (Wikipedia `pageimages` zero-token default + optional TVDB/TMDB)
 - [ ] Clean `yew` (logged-out) vs. `ueue` (logged-in) UI separation + series descriptions + copy buttons
+- [ ] Evaluate utility of adding `[reasonator]` / `[scholia]` links alongside `[sqid][wikidata]`
 - [ ] Search regression test list (`selfie`, `spy game`, `dr stone`, `"nathan for you"`, `"chasing secrets"`, `i am sam`, `seinfelt`, `monagatari`, etc.)
 
 ### Phase 3 — Git sync reliability, config repo & zero-trust transport
