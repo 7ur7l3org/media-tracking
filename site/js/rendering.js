@@ -237,8 +237,8 @@ async function buildSeriesTableHtml(entity, qid, hierarchy) {
   const seriesRows = await Promise.all(seriesQids.map(async seriesQid => {
     const seriesData = await fetchWikidataEntities([seriesQid]).then(data => data[seriesQid] || { label: seriesQid });
 
-    const leftText = `Part of the series <span class="small-id">(P179<span class="extra-link small-extra">[<a href="https://sqid.toolforge.org/#/view?id=P179" target="_blank">sqid</a>][<a href="https://www.wikidata.org/wiki/P179" target="_blank">wikidata</a>]</span>)</span>`;
-    const rightText = `<a href="index.html?id=${seriesQid}">${seriesData.label}</a> <span class="small-id">(${seriesQid}<span class="extra-link small-extra">[<a href="https://sqid.toolforge.org/#/view?id=${seriesQid}" target="_blank">sqid</a>][<a href="https://www.wikidata.org/wiki/${seriesQid}" target="_blank">wikidata</a>]</span>)</span>`;
+    const leftText = `Part of the series<sup class="id-sup"><a href="https://www.wikidata.org/wiki/Property:P179" target="_blank" rel="noopener">P179</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=P179" target="_blank" rel="noopener">sqid</a></span></sup>`;
+    const rightText = `<a href="?id=${seriesQid}">${seriesData.label}</a><sup class="id-sup"><a href="https://www.wikidata.org/wiki/${seriesQid}" target="_blank" rel="noopener">${seriesQid}</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=${seriesQid}" target="_blank" rel="noopener">sqid</a></span></sup>`;
 
     const agg = await aggregateDescendantConsumptionStats(
       seriesQid,
