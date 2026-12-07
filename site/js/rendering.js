@@ -3,57 +3,71 @@
 /**
  * Renders the identifiers (properties) table for a Wikidata entity.
  */
-function renderIdentifiers(entity, qid) {
-  const propIDs = Object.keys(entity.claims);
-  return fetchPropertyDefinitions(propIDs).then(async propDefinitions => {
-    const propertyRows = [];
-    const wikidataItemIds = new Set();
-    for (const prop in entity.claims) {
-      const row = { prop, values: [] };
-      for (const claim of entity.claims[prop]) {
-        if (claim.mainsnak && claim.mainsnak.datavalue) {
-          let rawValue = claim.mainsnak.datavalue.value;
-          const valueData = {};
-          if (typeof rawValue === "object" && rawValue["entity-type"] === "item" && rawValue.id) {
-            valueData.type = "wikidata";
-            valueData.qid = rawValue.id;
-            wikidataItemIds.add(rawValue.id);
-            valueData.display = rawValue.id;
-            valueData.hyperlink = rawValue.id;
-          } else {
-            valueData.type = "text";
-            valueData.display = (typeof rawValue === "string") ? rawValue : await formatWikidataValue(rawValue);
-            valueData.hyperlink = null;
-          }
-          const propDef = propDefinitions[prop];
-          if (propDef && propDef.formatter) {
-            valueData.hyperlink = propDef.formatter.replace("$1", valueData.display);
-          }
-          if (valueData.type === "text" && !valueData.hyperlink && typeof rawValue === "string" &&
-              rawValue.match(/^https?:\/\//)) {
-            valueData.hyperlink = rawValue;
-          }
-          row.values.push(valueData);
-        }
-      }
-      if (row.values.length) {
-        propertyRows.push(row);
+async function renderIdentifiers(entity, qid) {
+  const propIDs = Object.keys(entity.claims || {});
+  const wikidataItemIds = new Set();
+  for (const prop of propIDs) {
+    for (const claim of entity.claims[prop]) {
+      const rawValue = claim.mainsnak?.datavalue?.value;
+      if (typeof rawValue === "object" && rawValue?.["entity-type"] === "item" && rawValue.id) {
+        wikidataItemIds.add(rawValue.id);
       }
     }
-    const closureMapping = await getPropertyClosure(propertyRows.map(r => r.prop));
-    const grouped = { creative: [], authority: [], misc: [] };
-    propertyRows.forEach(row => {
-      const closure = closureMapping[row.prop] || [];
-      let group = "misc";
-      if (closure.includes("Q18614948")) {
-        group = "authority";
-      } else if (closure.includes("Q18618644")) {
-        group = "creative";
+  }
+
+  // Run all 3 independent network lookups in parallel instead of a 3-stage serial waterfall
+  const [propDefinitions, closureMapping, itemLabels] = await Promise.all([
+    fetchPropertyDefinitions(propIDs),
+    getPropertyClosure(propIDs),
+    fetchWikidataItemLabels(Array.from(wikidataItemIds)),
+  ]);
+
+  const propertyRows = [];
+  for (const prop of propIDs) {
+    const row = { prop, values: [] };
+    for (const claim of entity.claims[prop]) {
+      if (claim.mainsnak && claim.mainsnak.datavalue) {
+        let rawValue = claim.mainsnak.datavalue.value;
+        const valueData = {};
+        if (typeof rawValue === "object" && rawValue["entity-type"] === "item" && rawValue.id) {
+          valueData.type = "wikidata";
+          valueData.qid = rawValue.id;
+          valueData.display = rawValue.id;
+          valueData.hyperlink = rawValue.id;
+        } else {
+          valueData.type = "text";
+          valueData.display = (typeof rawValue === "string") ? rawValue : await formatWikidataValue(rawValue);
+          valueData.hyperlink = null;
+        }
+        const propDef = propDefinitions[prop];
+        if (propDef && propDef.formatter) {
+          valueData.hyperlink = propDef.formatter.replace("$1", valueData.display);
+        }
+        if (valueData.type === "text" && !valueData.hyperlink && typeof rawValue === "string" &&
+            rawValue.match(/^https?:\/\//)) {
+          valueData.hyperlink = rawValue;
+        }
+        row.values.push(valueData);
       }
-      grouped[group].push(row);
-    });
-    const itemLabels = await fetchWikidataItemLabels(Array.from(wikidataItemIds));
-    let tableHtml = `<table class="properties-table" id="propertiesContainer">
+    }
+    if (row.values.length) {
+      propertyRows.push(row);
+    }
+  }
+
+  const grouped = { creative: [], authority: [], misc: [] };
+  propertyRows.forEach(row => {
+    const closure = closureMapping[row.prop] || [];
+    let group = "misc";
+    if (closure.includes("Q18614948")) {
+      group = "authority";
+    } else if (closure.includes("Q18618644")) {
+      group = "creative";
+    }
+    grouped[group].push(row);
+  });
+
+  let tableHtml = `<table class="properties-table" id="propertiesContainer">
       <thead>
         <tr>
           <th>
@@ -102,7 +116,6 @@ function renderIdentifiers(entity, qid) {
     tableHtml += renderGroup("misc", "Miscellaneous Properties");
     tableHtml += `</tbody></table>`;
     return tableHtml;
-  });
 }
 
 let activeRenderToken = 0;

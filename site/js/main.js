@@ -30,7 +30,7 @@ window.addEventListener('popstate', function(event) {
   }
 });
 
-window.addEventListener('load', function() {
+function initFromUrl() {
   const params = new URLSearchParams(window.location.search);
   if (!params.has("id")) {
     document.getElementById("searchDetails").setAttribute("open", "");
@@ -49,7 +49,13 @@ window.addEventListener('load', function() {
     const qid = params.get("id");
     fetchEntity(qid, false);
   }
-});
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initFromUrl);
+} else {
+  initFromUrl();
+}
 
 // Listen for backend updates to refresh user tracking details without re-fetching Wikidata/SPARQL
 document.addEventListener("backendUpdated", () => {
