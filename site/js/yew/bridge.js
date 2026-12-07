@@ -74,10 +74,22 @@ let debug = null;
 function recordMetric(metric) {
   const entry = { at: new Date().toISOString(), ...metric };
   if (debug?.logOp) {
-    const att = (metric.attempts || [])
-      .map(a => `${a.endpoint}:${a.ok ? `${a.durationMs}ms` : a.error}`)
-      .join(' → ');
-    debug.logOp(`SPARQL ${metric.ok ? 'OK' : 'FAIL'} ${metric.durationMs}ms [${att}]`);
+    if (metric.type === 'sparql') {
+      const att = (metric.attempts || [])
+        .map(a => `${a.endpoint}:${a.ok ? `${a.durationMs}ms` : a.error}`)
+        .join(' → ');
+      debug.logOp(`SPARQL ${metric.ok ? 'OK' : 'FAIL'} ${metric.durationMs}ms [${att}]`);
+    } else if (metric.type === 'slot') {
+      const bits = [
+        metric.name,
+        metric.status,
+        typeof metric.durationMs === 'number' ? `${metric.durationMs}ms` : '',
+        metric.endpoints || metric.detail || '',
+      ].filter(Boolean).join(' · ');
+      debug.logOp(`SLOT ${bits}`);
+    } else if (metric.type === 'error' || metric.type === 'unhandledrejection') {
+      debug.logOp(`ERR ${metric.detail || ''}`);
+    }
   }
   try {
     const raw = localStorage.getItem(METRICS_KEY);
