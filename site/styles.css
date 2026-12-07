@@ -233,6 +233,15 @@ button:hover {
   color: var(--text);
   letter-spacing: 0.01em;
 }
+.site-title a {
+  font-family: inherit;
+  color: inherit;
+  text-decoration: none;
+}
+.site-title a:hover {
+  color: var(--accent);
+  text-decoration: none;
+}
 
 .site-header-right {
   display: flex;
