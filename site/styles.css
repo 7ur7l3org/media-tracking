@@ -536,9 +536,13 @@ ul > details {
   vertical-align: baseline;
 }
 .backend-stat.consumed {
-  border-color: rgba(201, 169, 110, 0.38);
-  background: rgba(201, 169, 110, 0.09);
-  color: var(--accent);
+  border-color: rgba(168, 134, 198, 0.35);
+  background: rgba(168, 134, 198, 0.08);
+  color: #6f4e8c;
+}
+:root[data-theme="dark"] .backend-stat.consumed,
+:root[data-theme="dark"] .pill-consumed {
+  color: #b89fd0;
 }
 .backend-stat.queued {
   border-color: rgba(124, 156, 188, 0.38);
@@ -551,7 +555,10 @@ ul > details {
   padding: 0;
 }
 .current-entry > a {
-  color: var(--accent);
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--muted);
 }
 .toggle-date {
   cursor: var(--toggle-date-cursor);
@@ -872,9 +879,9 @@ body.has-entity .entity-hero-inner {
   font-size: 10.5px;
   padding: 0 7px;
   border-radius: 999px;
-  border: 1px solid rgba(201, 169, 110, 0.38);
-  background: rgba(201, 169, 110, 0.09);
-  color: var(--accent);
+  border: 1px solid rgba(168, 134, 198, 0.35);
+  background: rgba(168, 134, 198, 0.08);
+  color: #6f4e8c;
 }
 .pill-queued {
   font-size: 10.5px;
