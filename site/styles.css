@@ -188,6 +188,12 @@ textarea {
   border-radius: 3px;
   outline: none;
 }
+select {
+  color: var(--muted);
+}
+select:focus {
+  color: var(--text);
+}
 input:focus, select:focus, textarea:focus {
   border-color: var(--accent);
 }
@@ -403,6 +409,13 @@ table.backend-table td:first-child {
   gap: 0.5rem;
   user-select: none;
   border-bottom: 1px solid transparent;
+}
+.series-details > summary .summary-left {
+  color: var(--muted);
+  font-size: 12px;
+}
+.series-details > summary .summary-left a {
+  font-size: 13px;
 }
 .group-details > summary::-webkit-details-marker,
 .series-details > summary::-webkit-details-marker {
