@@ -127,7 +127,13 @@ const hierarchyService = createHierarchyService({
   cache,
   getEdgeBase: () => getConfig().edgeApiBase,
 });
-const coverArt = createCoverArtService({ transport, cache });
+const coverArt = createCoverArtService({
+  transport,
+  cache,
+  getTvdbKey: () => {
+    try { return localStorage.getItem('ueue.tvdbKey') || ''; } catch { return ''; }
+  },
+});
 debug = initDebugHud({ sparql, onEvent: recordMetric });
 
 if (typeof window !== 'undefined') {

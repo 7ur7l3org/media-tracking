@@ -1,6 +1,7 @@
 // site/js/yew/cover-art.js
-// Pluggable cover art provider seam (zero-token default: enwiki pageimages -> other wiki -> Commons P18/P154).
-// Future token-backed providers (TVDB / TMDB / Fanart.tv) slot in right ahead of or alongside these.
+// Pluggable cover art provider seam:
+// 1. Optional zero-trust client-side TVDB v4 (when user sets a local TVDB API key) -> poster + crisp widescreen background
+// 2. Zero-token default: enwiki pageimages -> other *wiki pageimages -> Wikimedia Commons P18/P154.
 
 function commonsFileUrl(fileName, width = 600) {
   const clean = fileName.replace(/^File:/i, '').replace(/ /g, '_');
@@ -32,6 +33,7 @@ async function fetchWikiPageImage(lang, title, transport) {
       return {
         thumbUrl: thumb || orig,
         fullUrl: orig || thumb,
+        backgroundUrl: null,
         width: p?.thumbnail?.width || p?.original?.width || null,
         height: p?.thumbnail?.height || p?.original?.height || null,
         source: `${lang}wiki`,
@@ -42,9 +44,71 @@ async function fetchWikiPageImage(lang, title, transport) {
   return null;
 }
 
-export function createCoverArtService({ transport, cache = null } = {}) {
-  async function resolveFresh(entity) {
+export function createCoverArtService({ transport, cache = null, getTvdbKey = null } = {}) {
+  // In-memory TVDB JWT cache keyed by apiKey (valid ~1 month, refresh every 12h)
+  const tvdbTokens = new Map(); // apiKey -> { token, expiresAt }
+
+  async function getTvdbToken(apiKey) {
+    const cached = tvdbTokens.get(apiKey);
+    if (cached && cached.expiresAt > Date.now()) return cached.token;
+    const res = await transport('https://api4.thetvdb.com/v4/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ apikey: apiKey }),
+      timeoutMs: 8000,
+    });
+    if (!res.ok) throw new Error(`TVDB login HTTP ${res.status}`);
+    const json = await res.json();
+    const token = json?.data?.token;
+    if (!token) throw new Error('TVDB login returned no token');
+    tvdbTokens.set(apiKey, { token, expiresAt: Date.now() + 12 * 3600_000 });
+    return token;
+  }
+
+  async function fetchTvdbArtwork(entity, apiKey) {
+    const movieId = firstStringClaim(entity, 'P12196');
+    const seriesId = firstStringClaim(entity, 'P4835');
+    if (!movieId && !seriesId) return null;
+
+    const kind = movieId ? 'movies' : 'series';
+    const id = movieId || seriesId;
+    const bgType = movieId ? 15 : 3; // TVDB artwork type: 15 = movie background, 3 = series background
+
+    const token = await getTvdbToken(apiKey);
+    const res = await transport(`https://api4.thetvdb.com/v4/${kind}/${encodeURIComponent(id)}/extended`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+      timeoutMs: 8000,
+    });
+    if (!res.ok) return null;
+    const json = await res.json();
+    const rec = json?.data;
+    if (!rec) return null;
+
+    const poster = rec.image || null;
+    const artworks = Array.isArray(rec.artworks) ? rec.artworks : [];
+    const bg = artworks
+      .filter(a => a && a.type === bgType && a.image)
+      .sort((a, b) => (b.score || 0) - (a.score || 0))[0]?.image || null;
+
+    if (!poster && !bg) return null;
+    return {
+      thumbUrl: poster,
+      fullUrl: poster || bg,
+      backgroundUrl: bg,
+      source: movieId ? 'tvdb-movie' : 'tvdb-series',
+    };
+  }
+
+  async function resolveFresh(entity, tvdbKey) {
     if (!entity) return null;
+
+    // 0. Optional TVDB v4 (high-res poster + dedicated widescreen backdrop)
+    if (tvdbKey && transport) {
+      try {
+        const hit = await fetchTvdbArtwork(entity, tvdbKey);
+        if (hit) return hit;
+      } catch {}
+    }
 
     // 1. English Wikipedia pageimage (includes fair-use theatrical posters)
     const enTitle = entity.sitelinks?.enwiki?.title;
@@ -75,6 +139,7 @@ export function createCoverArtService({ transport, cache = null } = {}) {
       return {
         thumbUrl: commonsFileUrl(p18, 600),
         fullUrl: commonsFileUrl(p18, null),
+        backgroundUrl: null,
         source: 'commons-P18',
       };
     }
@@ -83,6 +148,7 @@ export function createCoverArtService({ transport, cache = null } = {}) {
       return {
         thumbUrl: commonsFileUrl(p154, 600),
         fullUrl: commonsFileUrl(p154, null),
+        backgroundUrl: null,
         source: 'commons-P154',
       };
     }
@@ -92,18 +158,18 @@ export function createCoverArtService({ transport, cache = null } = {}) {
 
   async function resolveCover(entity) {
     const qid = entity?.id;
-    const cacheKey = qid ? `yew:cover:v1:${qid}` : null;
+    const tvdbKey = (typeof getTvdbKey === 'function' ? getTvdbKey() : '')?.trim() || '';
+    const cacheKey = qid ? `yew:cover:v2:${tvdbKey ? 'tvdb:' : ''}${qid}` : null;
     if (cache && cacheKey) {
       const hit = await cache.get(cacheKey);
       if (hit && (hit.fresh || hit.stale)) {
-        // Revalidate in background if stale
         if (hit.stale) {
-          resolveFresh(entity).then(fresh => cache.set(cacheKey, fresh)).catch(() => {});
+          resolveFresh(entity, tvdbKey).then(fresh => cache.set(cacheKey, fresh)).catch(() => {});
         }
         return hit.data;
       }
     }
-    const fresh = await resolveFresh(entity);
+    const fresh = await resolveFresh(entity, tvdbKey);
     if (cache && cacheKey) await cache.set(cacheKey, fresh);
     return fresh;
   }

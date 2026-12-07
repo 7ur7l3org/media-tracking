@@ -173,7 +173,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
   const container = document.createElement('details');
   container.id = 'yewDebugHud';
   container.open = open;
-  container.style.cssText = 'margin:12px 0;padding:8px;border:1px solid #666;border-radius:6px;font-family:monospace;font-size:12px;';
+  container.style.cssText = 'margin:1rem 0;padding:0.75rem 1rem;border:1px solid var(--border);border-radius:4px;background:var(--surface);font-family:var(--font-family);font-size:12px;';
 
   const summaryEl = document.createElement('summary');
   summaryEl.style.cssText = 'cursor:pointer;';
@@ -229,13 +229,28 @@ export function initDebugHud({ sparql, onEvent = null }) {
     }
 
     const edgeOn = Boolean(window.yew?.getConfig?.().useEdgeCache);
+    const savedTheme = (() => { try { return localStorage.getItem('theme') || ''; } catch { return ''; } })();
+    const tvdbKey = (() => { try { return localStorage.getItem('ueue.tvdbKey') || ''; } catch { return ''; } })();
     const toolsBar = `
       <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;">
         <label style="cursor:pointer;"><input type="checkbox" data-act="edge-cache" ${edgeOn ? 'checked' : ''}> Cloudflare edge cache</label>
         <label style="cursor:pointer;"><input type="checkbox" data-act="inline-debug" ${inlineDebug ? 'checked' : ''}> Show inline debug info</label>
         <label style="cursor:pointer;"><input type="checkbox" data-act="eruda" ${erudaOn ? 'checked' : ''}> Eruda on load</label>
+        <span style="display:inline-flex;align-items:center;gap:4px;">
+          Theme:
+          <button type="button" data-act="theme" data-val="" ${savedTheme === '' ? 'style="border-color:var(--accent);color:var(--accent);"' : ''}>Auto</button>
+          <button type="button" data-act="theme" data-val="dark" ${savedTheme === 'dark' ? 'style="border-color:var(--accent);color:var(--accent);"' : ''}>Dark</button>
+          <button type="button" data-act="theme" data-val="light" ${savedTheme === 'light' ? 'style="border-color:var(--accent);color:var(--accent);"' : ''}>Light</button>
+        </span>
         <button type="button" data-act="reload-assets" title="Force browser to re-fetch all JS/HTML assets">↻ Reload Assets</button>
         <a href="test.html" style="margin-left:auto;">[test.html]</a>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;padding:6px 8px;border:1px solid var(--border);border-radius:4px;">
+        <span class="small-id" style="text-transform:uppercase;letter-spacing:0.08em;">TVDB v4 key (local)</span>
+        <input type="password" data-act="tvdb-input" placeholder="paste v4 project api key" value="${tvdbKey.replace(/"/g, '&quot;')}" style="flex:1;min-width:180px;">
+        <button type="button" data-act="tvdb-save">Save</button>
+        ${tvdbKey ? '<button type="button" data-act="tvdb-clear">Clear</button>' : ''}
+        <span class="small-id" style="color:${tvdbKey ? 'var(--accent)' : 'var(--muted)'};">${tvdbKey ? '● active' : '○ none (using enwiki)'}</span>
       </div>
     `;
 
@@ -315,6 +330,33 @@ export function initDebugHud({ sparql, onEvent = null }) {
       if (erudaOn) loadEruda();
       lastNotice = erudaOn ? 'Eruda enabled (loaded)' : 'Eruda disabled (applies on reload)';
       render();
+    });
+    container.querySelectorAll('[data-act="theme"]').forEach(btn => btn.addEventListener('click', () => {
+      const val = btn.getAttribute('data-val') || '';
+      if (window.setTheme) window.setTheme(val);
+      lastNotice = `Theme set to ${val || 'auto (system)'}`;
+      render();
+    }));
+    container.querySelector('[data-act="tvdb-save"]')?.addEventListener('click', () => {
+      const inp = container.querySelector('[data-act="tvdb-input"]');
+      const val = (inp?.value || '').trim();
+      try {
+        if (val) localStorage.setItem('ueue.tvdbKey', val);
+        else localStorage.removeItem('ueue.tvdbKey');
+      } catch {}
+      lastNotice = val ? 'TVDB v4 key saved locally (refreshing artwork…)' : 'TVDB key cleared';
+      render();
+      if (window.currentEntity && window.renderEntity) {
+        window.renderEntity(window.currentEntity, window.currentEntity.id, false);
+      }
+    });
+    container.querySelector('[data-act="tvdb-clear"]')?.addEventListener('click', () => {
+      try { localStorage.removeItem('ueue.tvdbKey'); } catch {}
+      lastNotice = 'TVDB key cleared (falling back to enwiki/Commons)';
+      render();
+      if (window.currentEntity && window.renderEntity) {
+        window.renderEntity(window.currentEntity, window.currentEntity.id, false);
+      }
     });
     container.querySelector('[data-act="edge-cache"]')?.addEventListener('change', (e) => {
       writeBool(EDGE_CACHE_KEY, e.target.checked);

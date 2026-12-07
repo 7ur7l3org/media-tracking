@@ -78,14 +78,21 @@ async function renderIdentifiers(entity, qid) {
         </tr>
       </thead>
       <tbody>`;
-    function renderGroup(groupId, groupTitle, refQid) {
+    function renderGroup(groupId, groupTitle, refQid, defaultOpen = false) {
       if (!grouped[groupId] || grouped[groupId].length === 0) return "";
-      let headerLine = refQid
-        ? `${groupTitle} <span class="small-id">(${refQid}<span class="extra-link">[<a href="https://sqid.toolforge.org/#/view?id=${refQid}" target="_blank">sqid</a>][<a href="https://www.wikidata.org/wiki/${refQid}" target="_blank">wikidata</a>]</span>)</span>`
-        : groupTitle;
+      const count = grouped[groupId].length;
+      let refLinks = refQid
+        ? ` <span class="small-id">(${refQid}<span class="extra-link">[<a href="https://sqid.toolforge.org/#/view?id=${refQid}" target="_blank">sqid</a>][<a href="https://www.wikidata.org/wiki/${refQid}" target="_blank">wikidata</a>]</span>)</span>`
+        : "";
       let html = `<tr class="group-header"><td colspan="2">
-          <details class="group-details">
-            <summary>${headerLine}</summary>`;
+          <details class="group-details"${defaultOpen ? " open" : ""}>
+            <summary>
+              <span class="summary-left">
+                <span class="section-label">${groupTitle}</span>
+                <span class="section-count">${count}</span>${refLinks}
+              </span>
+              <span class="chevron">▼</span>
+            </summary>`;
       html += `<table>`;
       grouped[groupId].forEach(row => {
         const propDef = propDefinitions[row.prop];
@@ -111,9 +118,9 @@ async function renderIdentifiers(entity, qid) {
       html += `</table></details></td></tr>`;
       return html;
     }
-    tableHtml += renderGroup("creative", "Wikidata property related to creative works", "Q18618644");
-    tableHtml += renderGroup("authority", "Authority control properties", "Q18614948");
-    tableHtml += renderGroup("misc", "Miscellaneous Properties");
+    tableHtml += renderGroup("creative", "Creative work", "Q18618644", true);
+    tableHtml += renderGroup("authority", "Authority control", "Q18614948", false);
+    tableHtml += renderGroup("misc", "Other", null, false);
     tableHtml += `</tbody></table>`;
     return tableHtml;
 }
@@ -403,15 +410,34 @@ async function renderEntity(entity, qid, updateHistory = true) {
   window.currentEntity = entity;
   const backendSection = renderBackendDetails(qid);
 
+  const aliasList = [];
+  const rawAliases = entity.aliases?.en || entity.aliases?.mul || [];
+  for (const a of rawAliases) {
+    if (a?.value && a.value.toLowerCase() !== label.toLowerCase() && !aliasList.includes(a.value)) {
+      aliasList.push(a.value);
+      if (aliasList.length >= 6) break;
+    }
+  }
+  const escHtml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
   let headerHtml = `<div id="entityHero" class="entity-hero">
     <div id="entityHeroBg" class="entity-hero-bg"></div>
     <div class="entity-hero-inner">
-      <div class="entity-hero-text">
-        <h3><a href="index.html?id=${qid}">${label}</a> <span class="small-id">(${qid})</span>
-          <span class="extra-link">[<a href="https://sqid.toolforge.org/#/view?id=${qid}" target="_blank">sqid</a>][<a href="https://www.wikidata.org/wiki/${qid}" target="_blank">wikidata</a>]</span></h3>
-        ${description ? `<p>${description}</p>` : ''}
+      <div id="coverArtSlot" class="entity-hero-poster-slot">
+        <div class="poster-placeholder">…</div>
       </div>
-      <div id="coverArtSlot" class="entity-hero-poster-slot"></div>
+      <div class="entity-hero-text">
+        <span class="qid-badge">
+          <a href="https://www.wikidata.org/wiki/${qid}" target="_blank" rel="noopener">${qid}</a>
+          <span>·</span>
+          <a class="qid-ext" href="https://www.wikidata.org/wiki/${qid}" target="_blank" rel="noopener">wikidata</a>
+          <span>·</span>
+          <a class="qid-ext" href="https://sqid.toolforge.org/#/view?id=${qid}" target="_blank" rel="noopener">sqid</a>
+        </span>
+        <h1><a href="?id=${qid}">${escHtml(label)}</a></h1>
+        ${description ? `<p class="entity-hero-desc">${escHtml(description)}</p>` : ''}
+        ${aliasList.length ? `<p class="entity-hero-aliases">also known as: ${aliasList.map(escHtml).join(', ')}</p>` : ''}
+      </div>
     </div>
   </div>`;
 
@@ -433,20 +459,31 @@ async function renderEntity(entity, qid, updateHistory = true) {
     `<div id="seriesSlot"><p class="small-id">Loading series/sequencing…</p></div>`;
   window.backendModule.attachAddEntryHandlers(qid);
 
-  // Independent Slot 0: Cover art (Wikipedia pageimages -> Commons P18/P154)
+  // Independent Slot 0: Cover art (optional TVDB v4 -> enwiki pageimages -> other wiki -> Commons P18/P154)
   if (window.yew?.coverArt) {
     const artT0 = Date.now();
     window.yew.coverArt.resolveCover(entity)
       .then(cover => {
-        if (token !== activeRenderToken || !cover?.thumbUrl) return;
+        if (token !== activeRenderToken) return;
         const hero = document.getElementById('entityHero');
         const bg = document.getElementById('entityHeroBg');
         const slot = document.getElementById('coverArtSlot');
         if (!hero || !bg || !slot) return;
-        bg.style.backgroundImage = `url("${cover.thumbUrl.replace(/"/g, '\\"')}")`;
+        if (!cover?.thumbUrl && !cover?.backgroundUrl) {
+          slot.innerHTML = `<div class="poster-placeholder">no art</div>`;
+          window.yew?.debug?.recordSlot('coverArt', { status: 'empty', qid, durationMs: Date.now() - artT0 });
+          return;
+        }
+        const bgUrl = cover.backgroundUrl || cover.thumbUrl;
+        bg.style.backgroundImage = `url("${bgUrl.replace(/"/g, '\\"')}")`;
         hero.classList.add('has-cover');
-        slot.innerHTML = `<a href="${cover.fullUrl || cover.thumbUrl}" target="_blank" title="Cover art (${cover.source})">` +
-          `<img class="entity-hero-poster" src="${cover.thumbUrl}" alt="${label.replace(/"/g, '&quot;')}" loading="eager"></a>`;
+        if (!cover.backgroundUrl) hero.classList.add('poster-only-bg');
+        if (cover.thumbUrl) {
+          slot.innerHTML = `<div class="entity-hero-poster-wrap"><a href="${cover.fullUrl || cover.thumbUrl}" target="_blank" rel="noopener" title="Cover art (${cover.source})">` +
+            `<img class="entity-hero-poster" src="${cover.thumbUrl}" alt="${escHtml(label)}" loading="eager"></a></div>`;
+        } else {
+          slot.innerHTML = `<div class="poster-placeholder">no poster</div>`;
+        }
         window.yew?.debug?.recordSlot('coverArt', {
           status: 'ok',
           qid,
@@ -456,6 +493,8 @@ async function renderEntity(entity, qid, updateHistory = true) {
       })
       .catch(err => {
         console.warn("Cover art fetch failed:", err);
+        const slot = document.getElementById('coverArtSlot');
+        if (token === activeRenderToken && slot) slot.innerHTML = `<div class="poster-placeholder">no art</div>`;
       });
   }
 
