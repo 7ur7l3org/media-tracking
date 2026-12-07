@@ -55,6 +55,12 @@ Deno.test('hierarchy service deduplicates edges and uses SWR cache', async () =>
 
   const h2 = await svc.exploreHierarchy('Q4174738');
   assert(h2._meta.source === 'cache-fresh', 'second call should hit fresh cache');
+
+  // Another episode in the same House tree (Q4174748 Autopsy) should immediately hit shared-tree cache!
+  const hSibling = await svc.exploreHierarchy('Q4174748');
+  assert(hSibling._meta.cold === false, 'sibling episode should not be cold');
+  assert(hSibling._meta.endpoints.includes('shared-tree'), 'sibling episode should hit shared-tree cache');
+  assert(hSibling.structure.trees.length >= 1, 'sibling episode should immediately have full tree');
 });
 
 Deno.test('regression QIDs resolve cleanly (Q131329005, Q28856068, Q662)', async () => {

@@ -325,6 +325,60 @@ export function createHierarchyService({ sparql, transport = null, cache = null,
     }
   }
 
+  async function indexTreeMembers(cacheObj, data) {
+    if (!cacheObj || !data?.structure?.trees?.length) return;
+    // Store each tree once by its root/container ID, and point every member node to its tree keys
+    const nodeToTrees = new Map(); // qid -> Set<treeKey>
+    const writes = [];
+    for (const t of data.structure.trees) {
+      const treeId = t.type === 'hierarchy' ? t.root : t.container;
+      if (!treeId) continue;
+      const treeKey = `yew:tree:v2:${treeId}`;
+      writes.push(cacheObj.set(treeKey, t));
+      const members = new Set([treeId]);
+      if (t.type === 'hierarchy') {
+        for (const e of t.edges || []) {
+          if (e.parentId) members.add(e.parentId);
+          if (e.childId) members.add(e.childId);
+        }
+      } else if (t.type === 'flat-collection') {
+        for (const m of t.members || []) {
+          if (m.id) members.add(m.id);
+        }
+      }
+      for (const id of members) {
+        if (!nodeToTrees.has(id)) nodeToTrees.set(id, new Set());
+        nodeToTrees.get(id).add(treeKey);
+      }
+    }
+    for (const [id, keys] of nodeToTrees.entries()) {
+      writes.push(cacheObj.set(`yew:member:v2:${id}`, Array.from(keys)));
+    }
+    await Promise.all(writes);
+  }
+
+  async function lookupSharedTreeHit(cacheObj, entityId) {
+    if (!cacheObj) return null;
+    const ptr = await cacheObj.get(`yew:member:v2:${entityId}`);
+    if (!ptr?.data?.length) return null;
+    const trees = [];
+    for (const treeKey of ptr.data) {
+      const tHit = await cacheObj.get(treeKey);
+      if (tHit?.data) trees.push(tHit.data);
+    }
+    if (trees.length === 0) return null;
+    return {
+      ageMs: ptr.ageMs || 0,
+      data: {
+        entity: entityId,
+        sequence: {},
+        ancestry: [],
+        structure: { trees },
+        _meta: { version: 'v2', source: 'cache-stale', endpoints: ['shared-tree'], ageMs: ptr.ageMs || 0, cold: false },
+      },
+    };
+  }
+
   function scheduleLiveRevalidate(entityId, cacheKey, prevData, onRevalidate, onRevalidateError) {
     const prevSig = JSON.stringify({
       sequence: prevData.sequence,
@@ -333,7 +387,10 @@ export function createHierarchyService({ sparql, transport = null, cache = null,
     });
     fetchFreshHierarchy(entityId, { forceRefresh: true })
       .then(fresh => {
-        if (cache) cache.set(cacheKey, fresh);
+        if (cache) {
+          cache.set(cacheKey, fresh);
+          indexTreeMembers(cache, fresh).catch(() => {});
+        }
         const nextSig = JSON.stringify({
           sequence: fresh.sequence,
           ancestry: fresh.ancestry,
@@ -369,10 +426,20 @@ export function createHierarchyService({ sparql, transport = null, cache = null,
           _meta: { ...(hit.data._meta || {}), source: 'cache-stale', ageMs: hit.ageMs, cold: false },
         };
       }
+
+      // Shared-tree cache hit: another episode/sequel in this same tree was already loaded!
+      const sharedHit = await lookupSharedTreeHit(cache, entityId);
+      if (sharedHit) {
+        scheduleLiveRevalidate(entityId, cacheKey, sharedHit.data, onRevalidate, onRevalidateError);
+        return sharedHit.data;
+      }
     }
 
     const fresh = await fetchFreshHierarchy(entityId, { forceRefresh: false });
-    if (cache) await cache.set(cacheKey, fresh);
+    if (cache) {
+      await cache.set(cacheKey, fresh);
+      await indexTreeMembers(cache, fresh);
+    }
 
     // If this came from Cloudflare Edge cache (HIT), immediately revalidate live via ?refresh=1
     // so the user never gets stuck with silently-stale edge data!
