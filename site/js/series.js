@@ -541,8 +541,8 @@ async function renderPartsTree(qid, currentQid, hierarchy = null, backend = null
         const isCurrent = child.childId === currentQid;
         const ordinal   = child.ordinal ? `${child.ordinal}. ` : "";
 
-        const mainLink  = `<a href="index.html?id=${child.childId}">${child.child}</a>
-                           <span class="small-id">(${child.childId})</span>`;
+        const qSup      = `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/${child.childId}" target="_blank" rel="noopener">${child.childId}</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=${child.childId}" target="_blank" rel="noopener">sqid</a></span></sup>`;
+        const mainLink  = `<a href="?id=${child.childId}">${child.child}</a>${qSup}`;
 
         const statsObj  = await SeriesDataAPI.getBackendStatsForQid(child.childId, backend);
         const lineBody  = statsObj.isQueued

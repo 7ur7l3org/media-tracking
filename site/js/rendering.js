@@ -275,7 +275,8 @@ async function buildSeriesTableHtml(entity, qid, hierarchy) {
           const childId = child.childId || child.id;
           const childLabel = safeLabel(child, child.id);
           const ordinal = child.ordinal ? `${child.ordinal}. ` : '';
-          partsContent += `<li>${ordinal}<a href="index.html?id=${childId}">${childLabel}</a> <span class="small-id">(${childId})</span></li>`;
+          const qSup = `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/${childId}" target="_blank" rel="noopener">${childId}</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=${childId}" target="_blank" rel="noopener">sqid</a></span></sup>`;
+          partsContent += `<li>${ordinal}<a href="?id=${childId}">${childLabel}</a>${qSup}</li>`;
         });
         partsContent += "</ul>";
       }
@@ -288,13 +289,15 @@ async function buildSeriesTableHtml(entity, qid, hierarchy) {
     if (sequencing.follows.length > 0) {
       directSeqHtml += `<p>Follows: ${sequencing.follows.map(id => {
         const ent = seqEntities[id] || { label: id };
-        return `<a href="index.html?id=${id}">${ent.label}</a> <span class="small-id">(${id})</span>`;
+        const qSup = `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/${id}" target="_blank" rel="noopener">${id}</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=${id}" target="_blank" rel="noopener">sqid</a></span></sup>`;
+        return `<a href="?id=${id}">${ent.label}</a>${qSup}`;
       }).join(", ")}</p>`;
     }
     if (sequencing.followedBy.length > 0) {
       directSeqHtml += `<p>Followed by: ${sequencing.followedBy.map(id => {
         const ent = seqEntities[id] || { label: id };
-        return `<a href="index.html?id=${id}">${ent.label}</a> <span class="small-id">(${id})</span>`;
+        const qSup = `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/${id}" target="_blank" rel="noopener">${id}</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=${id}" target="_blank" rel="noopener">sqid</a></span></sup>`;
+        return `<a href="?id=${id}">${ent.label}</a>${qSup}`;
       }).join(", ")}</p>`;
     }
 
@@ -310,7 +313,7 @@ async function buildSeriesTableHtml(entity, qid, hierarchy) {
   const metaBar = renderHierarchyMetaBar(hierarchy._meta, qid);
   return `<div class="series-sections" id="seriesContainer">
     <div class="properties-toolbar">
-      <span class="section-label">Series &amp; Parts${metaBar}</span>
+      <span class="section-label">Series / Sequencing / Parts${metaBar}</span>
       <button type="button" class="btn-ghost" onclick="toggleDetails('seriesContainer', this)">collapse all</button>
     </div>
     ${seriesRows.join('')}

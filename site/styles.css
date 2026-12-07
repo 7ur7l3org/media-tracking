@@ -520,27 +520,38 @@ ul > details {
   flex: 1;
 }
 
-/* Tracking badges & highlights */
+/* Tracking badges & highlights — minimal hairline pills */
 .backend-stat {
-  margin-left: 5px;
-  font-style: italic;
-  color: var(--text);
+  margin-left: 6px;
+  font-style: normal;
+  color: var(--muted);
   cursor: default;
-  border-radius: 3px;
-  padding: 1px 5px;
-  font-size: 12px;
+  border-radius: 999px;
+  padding: 0 7px;
+  font-size: 10.5px;
+  line-height: 1.55;
+  display: inline-block;
+  border: 1px solid var(--border);
+  background: var(--surface2);
+  vertical-align: baseline;
 }
 .backend-stat.consumed {
-  background-color: var(--consumption-bg);
+  border-color: rgba(201, 169, 110, 0.38);
+  background: rgba(201, 169, 110, 0.09);
+  color: var(--accent);
 }
 .backend-stat.queued {
-  background-color: var(--queue-bg);
+  border-color: rgba(124, 156, 188, 0.38);
+  background: rgba(124, 156, 188, 0.09);
+  color: var(--accent2);
 }
 .queued-line {
-  background-color: var(--queue-bg);
-  display: inline-block;
-  border-radius: 3px;
-  padding: 1px 6px;
+  background-color: transparent;
+  display: inline;
+  padding: 0;
+}
+.current-entry > a {
+  color: var(--accent);
 }
 .toggle-date {
   cursor: var(--toggle-date-cursor);
@@ -858,18 +869,20 @@ body.has-entity .entity-hero-inner {
   margin-bottom: 0;
 }
 .pill-consumed {
-  font-size: 11px;
-  padding: 1px 7px;
-  border-radius: 10px;
-  background: var(--consumption-bg);
-  color: var(--text);
+  font-size: 10.5px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(201, 169, 110, 0.38);
+  background: rgba(201, 169, 110, 0.09);
+  color: var(--accent);
 }
 .pill-queued {
-  font-size: 11px;
-  padding: 1px 7px;
-  border-radius: 10px;
-  background: var(--queue-bg);
-  color: var(--text);
+  font-size: 10.5px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(124, 156, 188, 0.38);
+  background: rgba(124, 156, 188, 0.09);
+  color: var(--accent2);
 }
 
 /* Preview rows inside open property groups */
