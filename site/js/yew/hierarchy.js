@@ -24,7 +24,7 @@ export function pickLabel(labelsObj, fallbackQid = '') {
     .join(' / ');
 }
 
-export function createHierarchyService({ sparql, transport = null, cache = null } = {}) {
+export function createHierarchyService({ sparql, transport = null, cache = null, getEdgeBase = null } = {}) {
   async function getSequence(id) {
     const query = `
       SELECT ?rel ?item ?itemLabel WHERE {
@@ -184,6 +184,31 @@ export function createHierarchyService({ sparql, transport = null, cache = null 
 
   async function fetchFreshHierarchy(entityId) {
     const t0 = Date.now();
+    const edgeBase = typeof getEdgeBase === 'function' ? getEdgeBase() : null;
+    if (edgeBase && transport) {
+      try {
+        const res = await transport(`${edgeBase}/hierarchy?id=${encodeURIComponent(entityId)}`, { timeoutMs: 15000 });
+        if (res.ok) {
+          const data = await res.json();
+          if (data && data.entity === entityId && data.structure) {
+            const edgeStatus = res.headers.get('X-Yew-Edge-Cache') || data._meta?.edgeCache || 'hit';
+            data._meta = {
+              ...(data._meta || {}),
+              version: 'v2',
+              source: 'live',
+              via: 'cf-edge',
+              edgeCache: edgeStatus.toLowerCase(),
+              endpoints: [`cf-edge(${edgeStatus.toLowerCase()})`, ...(data._meta?.endpoints || [])],
+              durationMs: Date.now() - t0,
+            };
+            return data;
+          }
+        }
+      } catch {
+        // Automatic fallback to direct browser SPARQL
+      }
+    }
+
     const [seqRes, ancRes, rootsRes, flatRes] = await Promise.all([
       getSequence(entityId),
       getAncestry(entityId),
@@ -366,6 +391,18 @@ export function createHierarchyService({ sparql, transport = null, cache = null 
   }
 
   async function fetchPropertyClosure(propertyIds) {
+    const edgeBase = typeof getEdgeBase === 'function' ? getEdgeBase() : null;
+    if (edgeBase && transport) {
+      try {
+        const res = await transport(`${edgeBase}/property-closure?ids=${encodeURIComponent(propertyIds.join(','))}`, { timeoutMs: 10000 });
+        if (res.ok) {
+          const data = await res.json();
+          if (data && typeof data === 'object' && !data.error) return data;
+        }
+      } catch {
+        // Fallback to direct SPARQL
+      }
+    }
     const valuesStr = propertyIds.map(id => `wd:${id}`).join(' ');
     const query = `
       SELECT DISTINCT ?property ?parent WHERE {
