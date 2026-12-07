@@ -537,9 +537,12 @@ async function renderPartsTree(qid, currentQid, hierarchy = null, backend = null
 
       html += "<ul class='parts-tree'>";
       console.log("getting backend consumption stats for", children.length, "children of", qid);
+      const anyOrdinal = children.some(c => c.ordinal);
       for (const child of children) {
         const isCurrent = child.childId === currentQid;
-        const ordinal   = child.ordinal ? `<span class="part-num">${child.ordinal}.</span>` : "";
+        const ordinal   = child.ordinal
+          ? `<span class="part-num">${child.ordinal}.</span>`
+          : (anyOrdinal ? `<span class="part-num">·</span>` : "");
 
         const qSup      = `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/${child.childId}" target="_blank" rel="noopener">${child.childId}</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=${child.childId}" target="_blank" rel="noopener">sqid</a></span></sup>`;
         const mainLink  = `<a href="?id=${child.childId}">${child.child}</a>${qSup}`;
