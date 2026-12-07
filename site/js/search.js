@@ -154,7 +154,7 @@ function performSearch(term, cont) {
                     <span>
                       <a href="index.html?id=${item.id}">${labelHtml} <span class="small-id">(${item.id})</span></a>
                       <span class="extra-link">
-                        [<a href="https://sqid.toolforge.org/#/view?id=${item.id}" target="_blank">sqid</a>]
+                        <span class="sqid-link">[<a href="https://sqid.toolforge.org/#/view?id=${item.id}" target="_blank">sqid</a>]</span>
                         [<a href="https://www.wikidata.org/wiki/${item.id}" target="_blank">wikidata</a>]
                       </span>
                       – ${item.description || ""}${p31Html}
