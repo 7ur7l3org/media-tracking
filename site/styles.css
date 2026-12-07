@@ -871,17 +871,15 @@ body.has-entity #searchDetails #searchInput {
 body.has-entity #searchDetails #searchInput::placeholder {
   color: rgba(232, 232, 236, 0.5);
 }
-body.has-entity #searchDetails #searchInput:placeholder-shown + #searchButton {
-  display: none;
-}
 body.has-entity #searchDetails #searchButton {
   flex-shrink: 0;
-  font-size: 13px;
-  line-height: 1;
-  padding: 0.15rem 0.3rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.2rem 0.28rem;
   background: transparent;
   border: none;
-  color: rgba(232, 232, 236, 0.65);
+  color: rgba(232, 232, 236, 0.55);
 }
 body.has-entity #searchDetails #searchButton:hover {
   color: var(--accent);
