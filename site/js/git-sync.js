@@ -502,7 +502,15 @@ async function updateDivergedBranchNotice() {
  *   4. Calls pushOrDivergeAndPush() to push local changes.
  *   5. Updates the branch indicator.
  */
-async function syncRepo() {
+// Serialize all git operations through a single promise queue to prevent concurrent LightningFS / branch races.
+let gitOpQueue = Promise.resolve();
+function withGitLock(fn) {
+  const next = gitOpQueue.then(fn, fn);
+  gitOpQueue = next.catch(() => {});
+  return next;
+}
+
+async function syncRepoUnlocked() {
   updateGitSyncStatus("syncing repo");
   // Pre-sync: commit any uncommitted changes.
   await commitChanges("Auto-commit pre-sync");
@@ -517,9 +525,21 @@ async function syncRepo() {
   await updateDivergedBranchNotice();
 }
 
+async function syncRepo() {
+  return withGitLock(() => syncRepoUnlocked());
+}
+
+async function commitAndSync(message = "Auto-commit") {
+  return withGitLock(async () => {
+    await commitChanges(message);
+    await syncRepoUnlocked();
+  });
+}
+
 // ----- Unified Sync Export -----
 window.gitSync = {
-  syncRepo,             // Unified sync function.
+  syncRepo,             // Unified sync function (serialized).
+  commitAndSync,        // Commit with descriptive message + sync (serialized).
   commitChanges,
   pushOrDivergeAndPush, // Renamed function.
   cloneOrFetchUpdates,  // Renamed function.
