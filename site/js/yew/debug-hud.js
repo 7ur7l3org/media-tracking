@@ -71,6 +71,40 @@ export function initDebugHud({ sparql, onEvent = null }) {
   const slots = new Map(); // name -> { status, durationMs, source, endpoints, detail, at }
   const opsLog = [];       // [{ ts, line }]
   let lastNotice = '';
+  let codeFingerprint = '…';
+  let codeFilesCount = 0;
+
+  async function computeCodeFingerprint() {
+    if (!crypto?.subtle) { codeFingerprint = 'n/a'; return; }
+    try {
+      const yewFiles = [
+        'js/yew/bridge.js',
+        'js/yew/config.js',
+        'js/yew/debug-hud.js',
+        'js/yew/hierarchy.js',
+        'js/yew/sparql.js',
+        'js/yew/transport.js',
+      ];
+      const scriptSrcs = Array.from(document.querySelectorAll('script[src]'))
+        .map(s => s.getAttribute('src'))
+        .filter(s => s && s.startsWith('js/'));
+      const files = Array.from(new Set([...scriptSrcs, ...yewFiles])).sort();
+      const parts = await Promise.all(files.map(async (f) => {
+        const res = await fetch(f, { cache: 'force-cache' });
+        const txt = res.ok ? await res.text() : `ERR:${res.status}`;
+        return `${f}\n${txt}\n`;
+      }));
+      const bytes = new TextEncoder().encode(parts.join(''));
+      const digest = await crypto.subtle.digest('SHA-256', bytes);
+      const hex = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
+      codeFingerprint = hex.slice(0, 8);
+      codeFilesCount = files.length;
+      render();
+    } catch {
+      codeFingerprint = 'err';
+      render();
+    }
+  }
 
   function tsNow() {
     return new Date().toLocaleTimeString();
@@ -84,6 +118,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
     const footer = document.querySelector('footer.git-info') || document.body;
     if (!container.parentNode) footer.prepend(container);
     render();
+    computeCodeFingerprint();
   }
 
   function render() {
@@ -93,6 +128,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
         <button type="button" data-act="toggle">${open ? '▼ Hide Debug HUD' : '▶ Debug HUD'}</button>
         <label style="cursor:pointer;"><input type="checkbox" data-act="eruda" ${erudaOn ? 'checked' : ''}> Eruda on load</label>
         <button type="button" data-act="nuke">Nuke Cache</button>
+        <span class="small-id" title="Live SHA-256 roll-up of loaded JS files">code: <code>${codeFingerprint}</code>${codeFilesCount ? ` (${codeFilesCount})` : ''}</span>
         <a href="test.html" style="margin-left:auto;">[test.html]</a>
       </div>
     `;
