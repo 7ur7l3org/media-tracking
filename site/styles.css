@@ -38,7 +38,7 @@
 
   --table-border: 1px solid var(--border);
   --table-header-bg: var(--surface2);
-  --table-padding: 0.55rem 0.9rem;
+  --table-padding: 0.4rem 0.75rem;
 
   --result-bg: var(--surface);
   --result-padding: 1.25rem;
@@ -104,8 +104,8 @@ html, body {
   background-color: var(--bg);
   color: var(--text);
   font-family: var(--font-family);
-  font-size: 14px;
-  line-height: 1.6;
+  font-size: 13px;
+  line-height: 1.5;
   min-height: 100vh;
 }
 
@@ -376,12 +376,12 @@ table.backend-table td:first-child {
 .series-details > summary {
   list-style: none;
   cursor: pointer;
-  padding: 0.72rem 1rem;
+  padding: 0.5rem 0.85rem;
   background: var(--surface);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.6rem;
+  gap: 0.5rem;
   user-select: none;
   border-bottom: 1px solid transparent;
 }
@@ -626,12 +626,12 @@ ul > details {
 .tracking-details > summary {
   list-style: none;
   cursor: pointer;
-  padding: 0.7rem 1rem;
+  padding: 0.5rem 0.85rem;
   background: var(--surface);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.6rem;
+  gap: 0.5rem;
   user-select: none;
   border-bottom: 1px solid transparent;
 }
@@ -642,10 +642,16 @@ ul > details {
   border-bottom-color: var(--border);
 }
 .tracking-body {
-  padding: 0.85rem 1rem;
+  padding: 0.6rem 0.75rem;
+  overflow-x: auto;
 }
 .tracking-body .backend-table {
-  margin-bottom: 1rem;
+  margin-bottom: 0.75rem;
+  font-size: 12px;
+}
+.tracking-body .backend-table td:last-child {
+  white-space: nowrap;
+  width: 1%;
 }
 .tracking-body .backend-table:last-child {
   margin-bottom: 0;
@@ -881,8 +887,20 @@ footer.git-info {
 
 /* Mobile responsiveness */
 @media (max-width: 640px) {
+  html, body {
+    font-size: 12px;
+    line-height: 1.45;
+  }
   body {
-    padding: 0 0 2.5rem;
+    padding: 0 0 2rem;
+  }
+  .site-header {
+    padding-top: 0.65rem;
+    padding-bottom: 0.5rem;
+    margin-bottom: 0.6rem;
+  }
+  .site-title {
+    font-size: 1.15rem;
   }
   .site-header,
   #backendDetailsContainer,
@@ -891,39 +909,50 @@ footer.git-info {
   #queuesDisplay,
   #consumptionsDisplay,
   body > h1 {
-    padding-left: 0.9rem;
-    padding-right: 0.9rem;
+    padding-left: 0.75rem;
+    padding-right: 0.75rem;
   }
   #searchDetails,
   .git-sync-status,
   footer.git-info {
-    margin-left: 0.9rem;
-    margin-right: 0.9rem;
+    margin-left: 0.75rem;
+    margin-right: 0.75rem;
   }
   .entity-hero {
-    min-height: 210px;
+    min-height: 185px;
+    margin-bottom: 1rem;
   }
   .entity-hero.has-cover {
-    min-height: 280px;
+    min-height: 245px;
   }
   .entity-hero-inner {
-    padding: 1.4rem 0.9rem 1.15rem;
-    gap: 1rem;
+    padding: 1.15rem 0.75rem 0.95rem;
+    gap: 0.85rem;
     align-items: flex-end;
   }
   .entity-hero-poster-wrap,
   .poster-placeholder {
-    width: 96px;
+    width: 86px;
   }
   .poster-placeholder {
-    height: 144px;
+    height: 129px;
   }
-  .properties-table table td:first-child,
+  .properties-table table td:first-child {
+    width: 112px;
+    font-size: 11px;
+  }
+  .properties-table table td:last-child {
+    font-size: 12px;
+  }
   table.backend-table th:first-child,
   table.backend-table td:first-child {
-    width: 135px;
+    width: auto;
   }
   th, td {
-    padding: 0.45rem 0.6rem;
+    padding: 0.32rem 0.5rem;
+  }
+  button {
+    font-size: 11px;
+    padding: 0.25rem 0.55rem;
   }
 }
