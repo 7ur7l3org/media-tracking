@@ -483,6 +483,10 @@ details[open] > summary .chevron {
   color: var(--accent);
 }
 
+.series-body {
+  padding: 0.45rem 0.95rem 0.65rem;
+}
+
 /* Series parts tree */
 ul.parts-tree,
 .parts-tree ul {

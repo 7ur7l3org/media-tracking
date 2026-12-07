@@ -299,27 +299,22 @@ async function buildSeriesTableHtml(entity, qid, hierarchy) {
     }
 
     const detailsContent = partsContent + directSeqHtml;
-    return `<tr><td>
+    return `<div class="prop-section">
               <details class="series-details" open>
-                <summary>${summaryText}</summary>
-                ${detailsContent}
+                <summary>${summaryText}<span class="chevron">▼</span></summary>
+                <div class="series-body">${detailsContent}</div>
               </details>
-            </td></tr>`;
+            </div>`;
   }));
 
   const metaBar = renderHierarchyMetaBar(hierarchy._meta, qid);
-  return `<table class="series-table" id="seriesContainer">
-    <thead>
-      <tr>
-        <th>
-          <div class="section-header-flex">
-            <span>Series / Sequencing${metaBar}</span>
-            <button type="button" class="btn-ghost" onclick="toggleDetails('seriesContainer', this)">collapse all</button>
-          </div>
-        </th>
-      </tr>
-    </thead>
-    <tbody>${seriesRows.join('')}</tbody></table>`;
+  return `<div class="series-sections" id="seriesContainer">
+    <div class="properties-toolbar">
+      <span class="section-label">Series &amp; Parts${metaBar}</span>
+      <button type="button" class="btn-ghost" onclick="toggleDetails('seriesContainer', this)">collapse all</button>
+    </div>
+    ${seriesRows.join('')}
+  </div>`;
 }
 
 async function loadSeriesSlot(entity, qid, token, opts = {}) {
