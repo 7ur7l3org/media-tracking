@@ -1,0 +1,201 @@
+// site/js/yew/debug-hud.js
+// Lightweight mobile-friendly Debug HUD: slot timings, endpoint health, cache nuke, Eruda toggle.
+
+const DEBUG_KEY = 'ueue.debug';
+const WDLOG_KEY = 'ueue.debug.wdlog';
+const ERUDA_KEY = 'ueue.eruda';
+
+function readBool(key, paramName) {
+  try {
+    const params = new URLSearchParams(location.search);
+    if (params.has(paramName)) return params.get(paramName) !== '0' && params.get(paramName) !== 'false';
+    return localStorage.getItem(key) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeBool(key, val) {
+  try { localStorage.setItem(key, val ? '1' : '0'); } catch {}
+}
+
+let erudaLoaded = false;
+export function loadEruda() {
+  if (erudaLoaded || typeof document === 'undefined') return;
+  erudaLoaded = true;
+  const s = document.createElement('script');
+  s.src = 'https://cdn.jsdelivr.net/npm/eruda';
+  s.onload = () => { if (window.eruda) window.eruda.init(); };
+  document.head.appendChild(s);
+}
+
+function clearObjectStore(dbName, storeName) {
+  return new Promise((resolve) => {
+    const req = indexedDB.open(dbName);
+    req.onerror = () => resolve(`${dbName}:err`);
+    req.onsuccess = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(storeName)) {
+        db.close();
+        return resolve(`${dbName}:empty`);
+      }
+      const tx = db.transaction(storeName, 'readwrite');
+      tx.objectStore(storeName).clear();
+      tx.oncomplete = () => { db.close(); resolve(`${dbName}:cleared`); };
+      tx.onerror = () => { db.close(); resolve(`${dbName}:err`); };
+    };
+  });
+}
+
+export async function nukeAllCaches() {
+  const results = [];
+  if (typeof indexedDB !== 'undefined') {
+    results.push(await clearObjectStore('wikidataCache', 'cache'));
+    results.push(await clearObjectStore('yewSwrCache', 'entries'));
+  }
+  if (window.SeriesDataAPI?.clearHierarchyCache) {
+    window.SeriesDataAPI.clearHierarchyCache();
+    results.push('mem:cleared');
+  }
+  return results;
+}
+
+export function initDebugHud({ sparql, onEvent = null }) {
+  if (typeof document === 'undefined') return { recordSlot() {}, render() {} };
+
+  let open = readBool(DEBUG_KEY, 'debug');
+  let wdLogOpen = localStorage.getItem(WDLOG_KEY) !== '0';
+  let erudaOn = readBool(ERUDA_KEY, 'eruda');
+  if (erudaOn) loadEruda();
+
+  const slots = new Map(); // name -> { status, durationMs, source, endpoints, detail, at }
+  const opsLog = [];       // [{ ts, line }]
+  let lastNotice = '';
+
+  function tsNow() {
+    return new Date().toLocaleTimeString();
+  }
+
+  const container = document.createElement('div');
+  container.id = 'yewDebugHud';
+  container.style.cssText = 'margin:12px 0;padding:8px;border:1px solid #666;border-radius:6px;font-family:monospace;font-size:12px;';
+
+  function mount() {
+    const footer = document.querySelector('footer.git-info') || document.body;
+    if (!container.parentNode) footer.prepend(container);
+    render();
+  }
+
+  function render() {
+    const ver = window.yew?.getConfig?.().versions?.hierarchy || 'v2';
+    const controls = `
+      <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+        <button type="button" data-act="toggle">${open ? '▼ Hide Debug HUD' : '▶ Debug HUD'}</button>
+        <label style="cursor:pointer;"><input type="checkbox" data-act="eruda" ${erudaOn ? 'checked' : ''}> Eruda on load</label>
+        <button type="button" data-act="nuke">Nuke Cache</button>
+        <a href="test.html" style="margin-left:auto;">[test.html]</a>
+      </div>
+    `;
+
+    if (!open) {
+      container.innerHTML = controls + (lastNotice ? `<div style="margin-top:4px;opacity:0.8;">${lastNotice}</div>` : '');
+      bindEvents();
+      return;
+    }
+
+    const healthRows = (sparql?.getHealth?.() || []).map(h => {
+      const state = h.coolingMs > 0
+        ? `COOLING (${Math.ceil(h.coolingMs / 1000)}s) — ${h.last?.error || ''}`
+        : h.last
+          ? (h.last.ok ? `OK (${h.last.durationMs}ms)` : `ERR (${h.last.error})`)
+          : 'idle';
+      return `<tr><td>${h.id}</td><td>${state}</td></tr>`;
+    }).join('');
+
+    const slotRows = Array.from(slots.entries()).map(([name, s]) => {
+      const info = [s.status, s.source, s.endpoints, typeof s.durationMs === 'number' ? `${s.durationMs}ms` : '', s.detail]
+        .filter(Boolean).join(' · ');
+      return `<tr><td>${name}</td><td>${info}</td></tr>`;
+    }).join('') || '<tr><td colspan="2">(no entity loaded yet)</td></tr>';
+
+    container.innerHTML = `
+      ${controls}
+      ${lastNotice ? `<div style="margin-top:6px;color:#0a0;">${lastNotice}</div>` : ''}
+      <div style="margin-top:8px;">
+        <strong>Config:</strong> hierarchy=${ver} · online=${navigator.onLine}
+      </div>
+      <div style="margin-top:6px;">
+        <strong>Page Slots:</strong>
+        <table style="width:100%;border-collapse:collapse;margin-top:2px;">${slotRows}</table>
+      </div>
+      <div style="margin-top:6px;">
+        <strong>SPARQL Endpoints:</strong>
+        <table style="width:100%;border-collapse:collapse;margin-top:2px;">${healthRows}</table>
+      </div>
+      <details data-act="wdlog" style="margin-top:6px;" ${wdLogOpen ? 'open' : ''}>
+        <summary><strong>Wikidata Operations Log (${opsLog.length})</strong> <button type="button" data-act="clear-log">Clear</button></summary>
+        <pre style="max-height:180px;overflow:auto;margin:4px 0 0;white-space:pre-wrap;font-size:11px;">${opsLog.map(o => `[${o.ts}] ${o.line}`).join('\n') || '(no ops yet)'}</pre>
+      </details>
+    `;
+    bindEvents();
+  }
+
+  function bindEvents() {
+    container.querySelector('[data-act="wdlog"]')?.addEventListener('toggle', (e) => {
+      wdLogOpen = e.target.open;
+      writeBool(WDLOG_KEY, wdLogOpen);
+    });
+    container.querySelector('[data-act="clear-log"]')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      opsLog.length = 0;
+      render();
+    });
+    container.querySelector('[data-act="toggle"]')?.addEventListener('click', () => {
+      open = !open;
+      writeBool(DEBUG_KEY, open);
+      // Clear ?debug=... from URL so refreshing respects the saved toggle
+      try {
+        const u = new URL(location.href);
+        if (u.searchParams.has('debug')) {
+          u.searchParams.delete('debug');
+          history.replaceState({}, '', u.pathname + u.search + u.hash);
+        }
+      } catch {}
+      render();
+    });
+    container.querySelector('[data-act="eruda"]')?.addEventListener('change', (e) => {
+      erudaOn = e.target.checked;
+      writeBool(ERUDA_KEY, erudaOn);
+      if (erudaOn) loadEruda();
+      lastNotice = erudaOn ? 'Eruda enabled (loaded)' : 'Eruda disabled (applies on reload)';
+      render();
+    });
+    container.querySelector('[data-act="nuke"]')?.addEventListener('click', async () => {
+      lastNotice = 'Nuking caches…';
+      render();
+      const res = await nukeAllCaches();
+      lastNotice = `Caches cleared: ${res.join(', ')}`;
+      render();
+    });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', mount, { once: true });
+  } else {
+    mount();
+  }
+
+  return {
+    recordSlot(name, info) {
+      slots.set(name, { ...info, at: Date.now() });
+      if (onEvent) onEvent({ type: 'slot', name, ...info, url: location.pathname + location.search });
+      render();
+    },
+    logOp(line) {
+      opsLog.push({ ts: tsNow(), line });
+      if (opsLog.length > 60) opsLog.shift();
+      render();
+    },
+    render,
+  };
+}

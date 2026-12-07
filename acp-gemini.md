@@ -1,0 +1,52 @@
+# ueue — ACP Gemini Working Notes
+
+In-place evolution of `media-tracking` (`mattress` branch). Reference prototypes live in `scratch-prototyping/` (including `u3ue` submodule).
+
+## North Star (broad strokes)
+- **Client-first, zero-trust `ueue`**: user git repo + tokens stay in browser by default; keep data/render modules DOM-free and actions clean so authenticated SSR / No-JS stays possible later without rewrites.
+- **Public `yew` vs. user `ueue` split**: public entity/hierarchy/art/search data has zero user state.
+- **Swappable, versioned seams**: carve one clean ES-module seam at a time (`v1` legacy fallback vs. `v2` new impl via config / `?v.*` URL params) so `ueue.7ur.it` never breaks.
+- **No framework bloat**: zero build step, native ES modules, independent async page slots.
+
+## Real-world bug genres (from `readme`)
+1. **SPARQL & rendering fragility**: `descriptions.en` null crash (`Q131329005`), 26–60s WDQS hangs/503s blocking the entire page (`Q28856068`, `Q50650165`, `Q120382889`), no progress/timing visibility, duped series (`Q662`).
+2. **Git sync & multi-tab corruption**: `lightning-fs` mutex timeouts, concurrent sync races creating orphan `mistress-session-*` branches (`422 no history in common`), CORS proxy `429`s, logout not nuking local repo, JSON parse errors overwriting repo with empty init.
+3. **Search & UX friction**: slow/poor `wikibase:mwapi` search (quotes, typos, ranking), spacebar toggling `<details>`, `/index.html` polluting omnibox history, missing cover art & series descriptions.
+4. **Auth & zero-trust transport**: PAT login UX, messy `localStorage` tokens, plaintext CORS proxy (`ueue-cors-proxy.7ur.workers.dev`) vs. Wisp/Epoxy TLS-in-WASM.
+
+---
+
+## Phased Task Board
+
+### Phase 1 — Responsiveness, availability & first clean seams (done locally, ready to test/commit)
+- [x] Fix `entity.descriptions.en` null crash in `site/js/rendering.js` (`Q131329005`)
+- [x] Add layered `site/js/yew/config.js` (defaults → `localStorage` → `?v.*` URL params) + `site/js/yew/transport.js` (`fetch` seam)
+- [x] Extract pure, DOM-free `site/js/yew/sparql.js` (portable `rdfs:label`, failover `query-next` → `qlever.dev` → `query.wikidata.org`, 60s unhealthy cooldown, timing/status metadata)
+- [x] Extract `site/js/yew/hierarchy.js` (uses `sparql.js` + IndexedDB SWR cache + single-query `getP527Roots` + edge deduplication) alongside `v1` (`series.js`) toggle (`?v.hierarchy=v1|v2`)
+- [x] Decouple `site/js/rendering.js` into independent async slots (header + local user tracking paint immediately; properties & hierarchy load non-blocking with status/retry/v1-v2 toggle)
+- [x] Verify against test QIDs (`Q23558`, `Q4174738`, `Q886`, `Q462`, `Q131329005`, `Q28856068`, `Q662`) from Termux via Deno
+- [x] Add `mul` label fallback + 5xx retry backoff in `site/js/yew/sparql.js` & `hierarchy.js`
+- [x] Add mobile Debug HUD (`site/js/yew/debug-hud.js`: slot timings, endpoint health, Nuke Cache, Eruda on-load toggle)
+- [x] Add single-page `site/test.html` (inline data checks + sequential/on-demand iframe preview) + `test/yew.test.js` (`deno test`)
+- [x] Client SWR awareness UX (`cached X ago · checking live…` → `live · up to date` / `live · updated!` / `refresh failed`) + `qid`/`cold` telemetry + `dev-server.py` (`no-store` + `/__telemetry`)
+- [x] Commit & deploy Phase 1 (client SWR + telemetry) to `mattress` & `mistress` (`ueue.7ur.it`)
+
+### Phase 1b — Cloudflare Worker SWR + Prod Telemetry (next after Phase 1 deploy)
+- [ ] Tiny Cloudflare Worker SWR cache for `hierarchy` + `propertyClosure` (reusing `site/js/yew/`) with edge-cache UX awareness
+- [ ] Prod telemetry collector endpoint (track cold-load frequency & latency in practice)
+
+### Phase 2 — Search, cover art & `yew`/`ueue` UX
+- [ ] Pluggable `search` seam (`v1` mwapi vs. `v2` Google/Serper / direct MediaWiki API) + fix spacebar `<details>` bug + strip `/index.html` from internal links
+- [ ] Pluggable `coverArt` async slot (Wikipedia `pageimages` zero-token default + optional TVDB/TMDB)
+- [ ] Clean `yew` (logged-out) vs. `ueue` (logged-in) UI separation + series descriptions + copy buttons
+- [ ] Search regression test list (`selfie`, `spy game`, `dr stone`, `"nathan for you"`, `"chasing secrets"`, `i am sam`, `seinfelt`, `monagatari`, etc.)
+
+### Phase 3 — Git sync reliability, config repo & zero-trust transport
+- [ ] Serialize git sync operations (fix `lightning-fs` mutex timeouts & concurrent `cannot lock ref` / orphan branch creation)
+- [ ] Never nuke/re-init repo on JSON syntax error; nuke local repo cleanly on logout; add "reset to mistress" button
+- [ ] Repo-backed `config.json` + private extension/plugin loading
+- [ ] Explore GitHub App / Device Flow auth + Wisp/Epoxy TLS-in-WASM transport
+
+### Phase 4 — Optional SSR & public edge caching
+- [ ] Reuse pure `site/js/yew/` modules in Cloudflare Worker for public SSR / SEO / Discord OpenGraph previews
+- [ ] Evaluate optional public edge cache (CF Worker KV/D1 or phone-VPS) if client-side QLever + SWR isn't fast enough

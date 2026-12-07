@@ -48,12 +48,17 @@ window.addEventListener('load', function() {
   }
 });
 
-// Listen for backend updates to refresh the current entity view (if any)
+// Listen for backend updates to refresh user tracking details without re-fetching Wikidata/SPARQL
 document.addEventListener("backendUpdated", () => {
   const params = new URLSearchParams(window.location.search);
   if (params.has("id")) {
     const qid = params.get("id");
-    // Refresh the entity view using the latest data.
-    fetchEntity(qid, false);
+    const container = document.getElementById("backendDetailsContainer");
+    if (container && window.currentEntity && window.currentEntity.id === qid && typeof renderBackendDetails === "function") {
+      container.innerHTML = renderBackendDetails(qid);
+      window.backendModule?.attachAddEntryHandlers?.(qid);
+    } else if (!window.currentEntity || window.currentEntity.id !== qid) {
+      fetchEntity(qid, false);
+    }
   }
 });

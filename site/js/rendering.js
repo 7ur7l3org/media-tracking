@@ -105,65 +105,62 @@ function renderIdentifiers(entity, qid) {
   });
 }
 
+let activeRenderToken = 0;
+
+function formatAge(ms) {
+  if (typeof ms !== 'number' || ms < 0) return '';
+  if (ms < 60_000) return `${Math.round(ms / 1000)}s ago`;
+  if (ms < 3600_000) return `${Math.round(ms / 60_000)}m ago`;
+  if (ms < 86400_000) return `${Math.round(ms / 3600_000)}h ago`;
+  return `${Math.round(ms / 86400_000)}d ago`;
+}
+
 /**
- * Renders the full entity view using the new data API.
+ * Formats subtle hierarchy provenance metadata + v1/v2 version switch.
  */
-async function renderEntity(entity, qid, updateHistory = true) {
-  const backend = await loadBackendData();
-  const key = "http://www.wikidata.org/entity/" + qid;
-  
-  // Update meta if not set
-  if (!backend.media[key] || !backend.media[key].meta.title) {
-    ensureMediaEntry(qid);
-    backend.media[key].meta.title = (entity.labels && entity.labels.en) ? entity.labels.en.value : qid;
-    backend.media[key].meta.description = (entity.descriptions && entity.descriptions.en) ? entity.descriptions.en.value : "";
-    saveBackendData();
-  }
+function renderHierarchyMetaBar(meta, qid) {
+  const ver = meta?.version || ((window.yew && window.yew.getConfig().versions.hierarchy) || 'v1');
+  const altVer = ver === 'v2' ? 'v1' : 'v2';
+  const ep = meta?.endpoints?.length ? meta.endpoints.join(',') : (ver === 'v1' ? 'wdqs' : 'yew');
+  const rawSrc = meta?.source || 'live';
+  const age = formatAge(meta?.ageMs);
+  let src;
+  if (rawSrc === 'cache-stale') src = `cached${age ? ` ${age}` : ''} · checking live…`;
+  else if (rawSrc === 'cache-stale-err') src = `cached${age ? ` ${age}` : ''} · refresh failed`;
+  else if (rawSrc === 'revalidated-same') src = 'live · up to date';
+  else if (rawSrc === 'revalidated-updated') src = 'live · updated!';
+  else if (rawSrc === 'live' && meta?.cold) src = 'live (cold)';
+  else src = rawSrc;
+  const dur = typeof meta?.durationMs === 'number' ? `${meta.durationMs}ms` : '';
+  const info = [ver, ep, src, dur].filter(Boolean).join(' · ');
+  return `<span id="seriesMetaBar" class="small-id" style="margin-left:0.5em;font-weight:normal;">(${info}) ` +
+    `<button type="button" class="small-id" onclick="window.switchHierarchyVersion('${qid}', '${altVer}')">use ${altVer}</button> ` +
+    `<button type="button" class="small-id" onclick="window.reloadSeriesSlot('${qid}', true)">↻</button></span>`;
+}
 
-  window.currentEntity = entity;
-  const backendSection = renderBackendDetails(qid);
-  const label = (entity.labels && entity.labels.en) ? entity.labels.en.value : qid;
-  
-  let headerHtml = `<h3><a href="index.html?id=${qid}">${label}</a> <span class="small-id">(${qid})</span>
-    <span class="extra-link">[<a href="https://sqid.toolforge.org/#/view?id=${qid}" target="_blank">sqid</a>][<a href="https://www.wikidata.org/wiki/${qid}" target="_blank">wikidata</a>]</span></h3>`;
-  
-  if (entity.descriptions && entity.descriptions.en) {
-    headerHtml += `<p>${entity.descriptions.en.value}</p>`;
-  }
-
-  if (updateHistory) {
-    window.history.pushState({}, '', "?id=" + qid);
-  }
-  var pageTitle = label + " - " + entity.descriptions.en.value + " - ueue🫵";
-  pageTitle = pageTitle.normalize('NFKD')                   // Decompose accented letters
-                       .replace(/[\u0300-\u036f]/g, '');    // Remove diacritics
-  document.title = pageTitle;
-
-  // Get sequencing info from hierarchy API instead of extractSequencingInfo
-  console.log("getHierarchyForEntity qid", qid, "for renderEntity");
-  const hierarchy = await SeriesDataAPI.getHierarchyForEntity(qid);
+/**
+ * Builds the series/sequencing HTML table for a resolved hierarchy object.
+ */
+async function buildSeriesTableHtml(entity, qid, hierarchy) {
   const sequencing = {
     follows: hierarchy.sequence.previous ? [hierarchy.sequence.previous.id] : [],
     followedBy: hierarchy.sequence.next ? [hierarchy.sequence.next.id] : [],
     hasParts: hierarchy.structure.trees.flatMap(tree =>
-      tree.type === "hierarchy" ? 
-        tree.edges.filter(e => e.parentId === qid).map(e => e.childId) : 
+      tree.type === "hierarchy" ?
+        tree.edges.filter(e => e.parentId === qid).map(e => e.childId) :
         []
     )
   };
 
-  // Determine series QIDs from hierarchy instead of claims
   let seriesQids = [];
-  const hasHierarchy = hierarchy.structure.trees.some(tree => 
+  const hasHierarchy = hierarchy.structure.trees.some(tree =>
     tree.type === "hierarchy" && tree.edges.some(e => e.parentId === qid)
   );
-  
-  if (hasHierarchy) { // TODO where is the rendering of the non-hierarchy trees (flat-collection)
-    // Current entity is a container (has parts)
+
+  if (hasHierarchy) {
     seriesQids.push(qid);
   } else {
-    // Check if part of any hierarchies
-    const parentTrees = hierarchy.structure.trees.filter(tree => 
+    const parentTrees = hierarchy.structure.trees.filter(tree =>
       tree.type === "hierarchy" && tree.edges.some(e => e.childId === qid)
     );
     seriesQids = [...new Set(parentTrees.map(tree => tree.root))];
@@ -171,136 +168,273 @@ async function renderEntity(entity, qid, updateHistory = true) {
 
   if (seriesQids.length === 0) {
     const fc = hierarchy.structure.trees.find(
-                t => t.type === "flat-collection" &&
-                    t.members.some(m => m.id === qid));
+      t => t.type === "flat-collection" && t.members.some(m => m.id === qid)
+    );
     if (fc) seriesQids.push(fc.container);
   }
 
-  // Check instance types as fallback
   if (seriesQids.length === 0 && entity.claims && entity.claims.P31) {
     const instanceIds = entity.claims.P31
       .map(claim => claim.mainsnak.datavalue?.value.id)
       .filter(Boolean);
-    
-    if (instanceIds.includes("Q7725310") || instanceIds.includes("Q24856")) { // TODO what the fuck is this
+    if (instanceIds.includes("Q7725310") || instanceIds.includes("Q24856")) {
       seriesQids.push(qid);
     }
   }
 
-  async function continueRendering() {
-    document.getElementById("searchDetails").removeAttribute("open");
-    console.log("series qids are: ", seriesQids)
-    const seriesRows = await Promise.all(seriesQids.map(async seriesQid => {
-      const seriesData = await fetchWikidataEntities([seriesQid]).then(data => data[seriesQid]);
-      
-      const leftText = `Part of the series <span class="small-id">(P179<span class="extra-link small-extra">[<a href="https://sqid.toolforge.org/#/view?id=P179" target="_blank">sqid</a>][<a href="https://www.wikidata.org/wiki/P179" target="_blank">wikidata</a>]</span>)</span>`;
-      const rightText = `<a href="index.html?id=${seriesQid}">${seriesData.label}</a> <span class="small-id">(${seriesQid}<span class="extra-link small-extra">[<a href="https://sqid.toolforge.org/#/view?id=${seriesQid}" target="_blank">sqid</a>][<a href="https://www.wikidata.org/wiki/${seriesQid}" target="_blank">wikidata</a>]</span>)</span>`;
-      
-      // const agg = await aggregateDescendantConsumptionStats(seriesQid);
-      const agg = await aggregateDescendantConsumptionStats(
-                    seriesQid,
-                    new Set(), new Set(),
-                    null,              // backend (let the helper fetch once)
-                    hierarchy,         // ← pass the film’s hierarchy
-                    hierarchy._adjacency);
-      let aggText = "";
-      if (agg.total > 0) {
-        const pct = ((agg.consumed / agg.total) * 100).toFixed(1);
-        aggText = `<span class="consumption-agg">consumed ${agg.consumed}/${agg.total} (${pct}%)</span>`;
-      }
-      
-      const summaryText = `<span class="summary-left">${leftText} : ${rightText}</span>${aggText}`;
-      const partsTreeHtml = await renderPartsTree(seriesQid, qid, hierarchy);
-      
-      let partsContent = partsTreeHtml;
-      if (!partsTreeHtml.trim()) {
-        // Fallback - get direct children if no tree rendered
-        console.log("getHierarchyForEntity seriesQid", seriesQid, "for renderEntity (continueRendering)");
-        const hierarchy = await SeriesDataAPI.getHierarchyForEntity(seriesQid);
-        const children = hierarchy.structure.trees.flatMap(tree => {
-          if (tree.type === "hierarchy" && tree.root === seriesQid) {
-            return tree.edges.filter(e => e.parentId === seriesQid);
-          }
-          if (tree.type === "flat-collection" && (tree.container === qid || tree.members.some(m => m.id === qid))) {
-            return tree.members;
-          }
-          return [];
-        });
-        
-        if (children.length > 0) {
-          partsContent = "<ul class='parts-tree'>";
-          children.forEach(child => {
-            const childId = child.childId || child.id;
-            const childLabel = safeLabel(child, child.id);
-            const ordinal = child.ordinal ? `${child.ordinal}. ` : '';
-            partsContent += `<li>${ordinal}<a href="index.html?id=${childId}">${childLabel}</a> <span class="small-id">(${childId})</span></li>`;
-          });
-          partsContent += "</ul>";
-        }
-      }
-
-      // Get direct sequencing info
-      const directIds = [...sequencing.follows, ...sequencing.followedBy, ...sequencing.hasParts];
-      const seqEntities = await fetchWikidataEntities(directIds);
-      
-      let directSeqHtml = "";
-      if (sequencing.follows.length > 0) {
-        directSeqHtml += `<p>Follows: ${sequencing.follows.map(id => {
-          const ent = seqEntities[id] || { label: id };
-          return `<a href="index.html?id=${id}">${ent.label}</a> <span class="small-id">(${id})</span>`;
-        }).join(", ")}</p>`;
-      }
-      if (sequencing.followedBy.length > 0) {
-        directSeqHtml += `<p>Followed by: ${sequencing.followedBy.map(id => {
-          const ent = seqEntities[id] || { label: id };
-          return `<a href="index.html?id=${id}">${ent.label}</a> <span class="small-id">(${id})</span>`;
-        }).join(", ")}</p>`;
-      }
-
-      const detailsContent = partsContent + directSeqHtml;
-      return `<tr><td>
-                <details class="series-details" open>
-                  <summary>${summaryText}</summary>
-                  ${detailsContent}
-                </details>
-              </td></tr>`;
-    }));
-
-    let seriesTableHtml = '';
-    if (seriesRows.length > 0) {
-      seriesTableHtml = `<table class="series-table" id="seriesContainer">
-        <thead>
-          <tr>
-            <th>
-              <button onclick="toggleDetails('seriesContainer', this)">[+]</button>
-              Series/Sequencing Information
-            </th>
-          </tr>
-        </thead>
-        <tbody>${seriesRows.join('')}</tbody></table>`;
-    }
-
-    const propertiesHtml = await renderIdentifiers(entity, qid);
-    const finalHtml = headerHtml + 
-                     `<div id="backendDetailsContainer">${backendSection}</div>` + 
-                     propertiesHtml + 
-                     seriesTableHtml;
-    
-    document.getElementById('infoDisplay').innerHTML = finalHtml;
-    window.backendModule.attachAddEntryHandlers(qid);
-  }
-
   if (seriesQids.length === 0) {
-    // Fallback - check for parent series
-    console.log("getHierarchyForEntity qid", qid, "for renderEntity", entity, "(empty seriesQids)");
-    const hierarchy = await SeriesDataAPI.getHierarchyForEntity(qid);
-    const parentTrees = hierarchy.structure.trees.filter(tree => 
+    const parentTrees = hierarchy.structure.trees.filter(tree =>
       tree.type === "hierarchy" && tree.edges.some(e => e.childId === qid)
     );
     seriesQids = parentTrees.length > 0 ? [parentTrees[0].root] : [qid];
   }
 
-  await continueRendering();
+  const seriesRows = await Promise.all(seriesQids.map(async seriesQid => {
+    const seriesData = await fetchWikidataEntities([seriesQid]).then(data => data[seriesQid] || { label: seriesQid });
+
+    const leftText = `Part of the series <span class="small-id">(P179<span class="extra-link small-extra">[<a href="https://sqid.toolforge.org/#/view?id=P179" target="_blank">sqid</a>][<a href="https://www.wikidata.org/wiki/P179" target="_blank">wikidata</a>]</span>)</span>`;
+    const rightText = `<a href="index.html?id=${seriesQid}">${seriesData.label}</a> <span class="small-id">(${seriesQid}<span class="extra-link small-extra">[<a href="https://sqid.toolforge.org/#/view?id=${seriesQid}" target="_blank">sqid</a>][<a href="https://www.wikidata.org/wiki/${seriesQid}" target="_blank">wikidata</a>]</span>)</span>`;
+
+    const agg = await aggregateDescendantConsumptionStats(
+      seriesQid,
+      new Set(), new Set(),
+      null,
+      hierarchy,
+      hierarchy._adjacency
+    );
+    let aggText = "";
+    if (agg.total > 0) {
+      const pct = ((agg.consumed / agg.total) * 100).toFixed(1);
+      aggText = `<span class="consumption-agg">consumed ${agg.consumed}/${agg.total} (${pct}%)</span>`;
+    }
+
+    const summaryText = `<span class="summary-left">${leftText} : ${rightText}</span>${aggText}`;
+    const partsTreeHtml = await renderPartsTree(seriesQid, qid, hierarchy);
+
+    let partsContent = partsTreeHtml;
+    if (!partsTreeHtml.trim()) {
+      const targetHierarchy = seriesQid === qid ? hierarchy : await SeriesDataAPI.getHierarchyForEntity(seriesQid);
+      const children = targetHierarchy.structure.trees.flatMap(tree => {
+        if (tree.type === "hierarchy" && tree.root === seriesQid) {
+          return tree.edges.filter(e => e.parentId === seriesQid);
+        }
+        if (tree.type === "flat-collection" && (tree.container === qid || tree.members.some(m => m.id === qid))) {
+          return tree.members;
+        }
+        return [];
+      });
+
+      if (children.length > 0) {
+        partsContent = "<ul class='parts-tree'>";
+        children.forEach(child => {
+          const childId = child.childId || child.id;
+          const childLabel = safeLabel(child, child.id);
+          const ordinal = child.ordinal ? `${child.ordinal}. ` : '';
+          partsContent += `<li>${ordinal}<a href="index.html?id=${childId}">${childLabel}</a> <span class="small-id">(${childId})</span></li>`;
+        });
+        partsContent += "</ul>";
+      }
+    }
+
+    const directIds = [...sequencing.follows, ...sequencing.followedBy, ...sequencing.hasParts];
+    const seqEntities = await fetchWikidataEntities(directIds);
+
+    let directSeqHtml = "";
+    if (sequencing.follows.length > 0) {
+      directSeqHtml += `<p>Follows: ${sequencing.follows.map(id => {
+        const ent = seqEntities[id] || { label: id };
+        return `<a href="index.html?id=${id}">${ent.label}</a> <span class="small-id">(${id})</span>`;
+      }).join(", ")}</p>`;
+    }
+    if (sequencing.followedBy.length > 0) {
+      directSeqHtml += `<p>Followed by: ${sequencing.followedBy.map(id => {
+        const ent = seqEntities[id] || { label: id };
+        return `<a href="index.html?id=${id}">${ent.label}</a> <span class="small-id">(${id})</span>`;
+      }).join(", ")}</p>`;
+    }
+
+    const detailsContent = partsContent + directSeqHtml;
+    return `<tr><td>
+              <details class="series-details" open>
+                <summary>${summaryText}</summary>
+                ${detailsContent}
+              </details>
+            </td></tr>`;
+  }));
+
+  const metaBar = renderHierarchyMetaBar(hierarchy._meta, qid);
+  return `<table class="series-table" id="seriesContainer">
+    <thead>
+      <tr>
+        <th>
+          <button onclick="toggleDetails('seriesContainer', this)">[+]</button>
+          Series/Sequencing Information${metaBar}
+        </th>
+      </tr>
+    </thead>
+    <tbody>${seriesRows.join('')}</tbody></table>`;
+}
+
+async function loadSeriesSlot(entity, qid, token, opts = {}) {
+  const slot = document.getElementById('seriesSlot');
+  if (!slot) return;
+  const ver = opts.version || ((window.yew && window.yew.getConfig().versions.hierarchy) || 'v1');
+  slot.innerHTML = `<p class="small-id">Loading series/sequencing (${ver})…</p>`;
+  window.yew?.debug?.recordSlot('hierarchy', { status: 'loading', detail: ver });
+  const t0 = Date.now();
+
+  try {
+    let lastHierarchy = null;
+    const hierarchy = await SeriesDataAPI.getHierarchyForEntity(qid, {
+      ...opts,
+      onRevalidate: async (fresh) => {
+        if (token !== activeRenderToken) return;
+        window.yew?.debug?.recordSlot('hierarchy', {
+          status: fresh._meta?.source || 'revalidated',
+          qid,
+          cold: false,
+          source: fresh._meta?.source,
+          endpoints: fresh._meta?.endpoints?.join(','),
+          durationMs: fresh._meta?.durationMs,
+        });
+        if (fresh._meta?.source === 'revalidated-same') {
+          // Data unchanged: just update the status badge in-place (preserves open/closed <details>!)
+          const bar = document.getElementById('seriesMetaBar');
+          if (bar) bar.outerHTML = renderHierarchyMetaBar(fresh._meta, qid);
+        } else {
+          const freshHtml = await buildSeriesTableHtml(entity, qid, fresh);
+          const currentSlot = document.getElementById('seriesSlot');
+          if (token === activeRenderToken && currentSlot) {
+            currentSlot.innerHTML = freshHtml;
+          }
+        }
+      },
+      onRevalidateError: (err) => {
+        if (token !== activeRenderToken) return;
+        window.yew?.debug?.recordSlot('hierarchy', {
+          status: 'revalidate-error',
+          qid,
+          cold: false,
+          detail: err?.message || String(err),
+        });
+        const bar = document.getElementById('seriesMetaBar');
+        if (bar && lastHierarchy) {
+          bar.outerHTML = renderHierarchyMetaBar({ ...(lastHierarchy._meta || {}), source: 'cache-stale-err' }, qid);
+        }
+      },
+    });
+    lastHierarchy = hierarchy;
+    if (token !== activeRenderToken) return;
+    const html = await buildSeriesTableHtml(entity, qid, hierarchy);
+    if (token !== activeRenderToken) return;
+    slot.innerHTML = html;
+    window.yew?.debug?.recordSlot('hierarchy', {
+      status: 'ok',
+      qid,
+      cold: Boolean(hierarchy._meta?.cold),
+      source: hierarchy._meta?.source || ver,
+      endpoints: hierarchy._meta?.endpoints?.join(','),
+      durationMs: Date.now() - t0,
+    });
+  } catch (err) {
+    console.error("Series/hierarchy load failed:", err);
+    if (token !== activeRenderToken) return;
+    window.yew?.debug?.recordSlot('hierarchy', { status: 'error', durationMs: Date.now() - t0, detail: err.message || String(err) });
+    const altVer = ver === 'v2' ? 'v1' : 'v2';
+    slot.innerHTML = `<p>Series/sequencing failed (${ver}): <span class="small-id">${err.message || err}</span> ` +
+      `<button type="button" onclick="window.reloadSeriesSlot('${qid}', true)">Retry</button> ` +
+      `<button type="button" onclick="window.switchHierarchyVersion('${qid}', '${altVer}')">Try ${altVer}</button></p>`;
+  }
+}
+
+window.reloadSeriesSlot = function(qid, forceRefresh = false) {
+  if (!window.currentEntity) return;
+  if (forceRefresh) SeriesDataAPI.clearHierarchyCache(qid);
+  loadSeriesSlot(window.currentEntity, qid, activeRenderToken, { forceRefresh });
+};
+
+window.switchHierarchyVersion = function(qid, version) {
+  if (window.yew && window.yew.setVersionOverride) {
+    window.yew.setVersionOverride('hierarchy', version);
+  }
+  SeriesDataAPI.clearHierarchyCache(qid);
+  if (window.currentEntity) {
+    loadSeriesSlot(window.currentEntity, qid, activeRenderToken, { version, forceRefresh: true });
+  }
+};
+
+/**
+ * Renders the full entity view with non-blocking independent slots.
+ * Header + local user tracking paint immediately; properties and series/hierarchy load asynchronously.
+ */
+async function renderEntity(entity, qid, updateHistory = true) {
+  const token = ++activeRenderToken;
+  const backend = await loadBackendData();
+  if (token !== activeRenderToken) return;
+
+  const key = "http://www.wikidata.org/entity/" + qid;
+  const pick = window.yew?.pickLabel || ((obj, fb) => obj?.en?.value || obj?.mul?.value || fb);
+  const label = pick(entity.labels, qid);
+  const description = pick(entity.descriptions, "");
+
+  // Update meta if not set
+  if (!backend.media[key] || !backend.media[key].meta.title) {
+    ensureMediaEntry(qid);
+    backend.media[key].meta.title = label;
+    backend.media[key].meta.description = description;
+    saveBackendData();
+  }
+
+  window.currentEntity = entity;
+  const backendSection = renderBackendDetails(qid);
+
+  let headerHtml = `<h3><a href="index.html?id=${qid}">${label}</a> <span class="small-id">(${qid})</span>
+    <span class="extra-link">[<a href="https://sqid.toolforge.org/#/view?id=${qid}" target="_blank">sqid</a>][<a href="https://www.wikidata.org/wiki/${qid}" target="_blank">wikidata</a>]</span></h3>`;
+
+  if (description) {
+    headerHtml += `<p>${description}</p>`;
+  }
+
+  if (updateHistory) {
+    window.history.pushState({}, '', "?id=" + qid);
+  }
+  var pageTitle = (description ? `${label} - ${description}` : label) + " - ueue🫵";
+  pageTitle = pageTitle.normalize('NFKD')                   // Decompose accented letters
+                       .replace(/[\u0300-\u036f]/g, '');    // Remove diacritics
+  document.title = pageTitle;
+
+  document.getElementById("searchDetails").removeAttribute("open");
+
+  // Paint header + user tracking immediately (never blocked by SPARQL!)
+  document.getElementById('infoDisplay').innerHTML =
+    headerHtml +
+    `<div id="backendDetailsContainer">${backendSection}</div>` +
+    `<div id="propertiesSlot"><p class="small-id">Loading properties…</p></div>` +
+    `<div id="seriesSlot"><p class="small-id">Loading series/sequencing…</p></div>`;
+  window.backendModule.attachAddEntryHandlers(qid);
+
+  // Independent Slot A: entity properties table
+  const propsT0 = Date.now();
+  window.yew?.debug?.recordSlot('properties', { status: 'loading' });
+  renderIdentifiers(entity, qid)
+    .then(propertiesHtml => {
+      const slot = document.getElementById('propertiesSlot');
+      if (token === activeRenderToken && slot) {
+        slot.innerHTML = propertiesHtml;
+        window.yew?.debug?.recordSlot('properties', { status: 'ok', durationMs: Date.now() - propsT0 });
+      }
+    })
+    .catch(err => {
+      console.error("Error rendering properties:", err);
+      const slot = document.getElementById('propertiesSlot');
+      if (token === activeRenderToken && slot) {
+        slot.innerHTML = `<p>Error loading properties: <span class="small-id">${err.message || err}</span></p>`;
+        window.yew?.debug?.recordSlot('properties', { status: 'error', durationMs: Date.now() - propsT0, detail: err.message || String(err) });
+      }
+    });
+
+  // Independent Slot B: series/sequencing hierarchy (v2 QLever failover or v1 WDQS)
+  loadSeriesSlot(entity, qid, token);
 }
 
 /**
@@ -308,9 +442,12 @@ async function renderEntity(entity, qid, updateHistory = true) {
  */
 function fetchEntity(qid, updateHistory = true) {
   const url = "https://www.wikidata.org/wiki/Special:EntityData/" + qid + ".json";
+  const t0 = Date.now();
+  window.yew?.debug?.recordSlot('entityData', { status: 'loading', detail: qid });
   document.getElementById('infoDisplay').innerHTML = "<p>Loading...</p>";
   persistentCachedJSONFetch(url)
     .then(data => {
+      window.yew?.debug?.recordSlot('entityData', { status: 'ok', durationMs: Date.now() - t0, detail: qid });
       const keys = Object.keys(data.entities);
       if (keys.length === 0) {
         document.getElementById('infoDisplay').innerHTML = "<p>No entity found.</p>";
