@@ -1,5 +1,5 @@
 /* styles.css — Editorial Obsidian & Warm-Paper Theme (inspired by ssr-computation-verification-experiment) */
-@import url('https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=DM+Mono:wght@300;400;500&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=DM+Mono:ital,wght@0,300;0,400;0,500;1,400&display=swap');
 
 *, *::before, *::after {
   box-sizing: border-box;
@@ -46,6 +46,7 @@
   --result-margin-bottom: 1.25rem;
 
   --site-margin: 1.25rem;
+  --page-gutter: 2.5rem;
 
   --git-sync-status-font-family: var(--font-family);
   --git-sync-status-padding: 0.65rem 1rem;
@@ -131,14 +132,14 @@ body > h1 {
   max-width: 1100px;
   margin-left: auto;
   margin-right: auto;
-  padding-left: 1.75rem;
-  padding-right: 1.75rem;
+  padding-left: var(--page-gutter);
+  padding-right: var(--page-gutter);
 }
 
 #searchDetails,
 footer.git-info {
-  width: calc(100% - 3.5rem);
-  max-width: calc(1100px - 3.5rem);
+  width: calc(100% - (var(--page-gutter) * 2));
+  max-width: calc(1100px - (var(--page-gutter) * 2));
   margin-left: auto;
   margin-right: auto;
   padding-left: 0;
@@ -674,7 +675,7 @@ body.has-entity .entity-hero.has-cover {
   min-height: 340px;
 }
 body.has-entity .entity-hero-inner {
-  padding: 4.25rem 2.5rem 1.85rem;
+  padding: 4.25rem var(--page-gutter) 1.85rem;
 }
 
 /* Separated property section cards (matching qid-page.js) */
@@ -1055,10 +1056,10 @@ body.has-entity .entity-hero-inner {
 }
 
 .entity-hero-desc {
-  color: #c4c4cc;
+  color: #888890;
   font-size: 13px;
-  max-width: 640px;
-  margin: 0 0 0.65rem;
+  max-width: 600px;
+  margin: 0 0 0.8rem;
 }
 
 .entity-hero-aliases {
@@ -1077,6 +1078,9 @@ footer.git-info {
 
 /* Mobile responsiveness */
 @media (max-width: 640px) {
+  :root {
+    --page-gutter: 1.15rem;
+  }
   html, body {
     font-size: 12px;
     line-height: 1.45;
@@ -1092,19 +1096,9 @@ footer.git-info {
   .site-title {
     font-size: 1.15rem;
   }
-  .site-header,
-  #backendDetailsContainer,
-  #propertiesSlot,
-  #seriesSlot,
-  #queuesDisplay,
-  #consumptionsDisplay,
-  body > h1 {
-    padding-left: 0.75rem;
-    padding-right: 0.75rem;
-  }
   #searchDetails,
   footer.git-info {
-    width: calc(100% - 1.5rem);
+    width: calc(100% - (var(--page-gutter) * 2));
     max-width: none;
     margin-left: auto;
     margin-right: auto;
@@ -1112,7 +1106,7 @@ footer.git-info {
   .git-sync-status {
     font-size: 10.5px;
     margin: -0.5rem auto 0.6rem;
-    padding: 0 0.75rem;
+    padding: 0 var(--page-gutter);
   }
   .entity-hero {
     min-height: 280px;
@@ -1127,7 +1121,7 @@ footer.git-info {
   }
   .entity-hero-inner,
   body.has-entity .entity-hero-inner {
-    padding: 3.6rem 1.15rem 0.95rem;
+    padding: 3.6rem var(--page-gutter) 0.95rem;
     gap: 1rem;
     align-items: flex-end;
   }
