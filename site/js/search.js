@@ -46,41 +46,39 @@ const searchLimit = 20;
 let currentSearchTerm = "";
 
 function performSearch(term, cont) {
+  if (!term) return;
   // Expand the search section
   document.getElementById("searchDetails").setAttribute("open", "");
   currentSearchTerm = term;
-  const offset = cont ? cont : 0;
+  const offset = Math.max(0, Number(cont) || 0);
   const limit = searchLimit;
 
-  // SPARQL query now only returns item IDs.
-  const query = `
-    SELECT ?itemId WHERE {
-      SERVICE wikibase:mwapi {
-        bd:serviceParam wikibase:api "Search" .
-        bd:serviceParam wikibase:endpoint "www.wikidata.org" .
-        bd:serviceParam mwapi:srsearch "${term}" .
-        bd:serviceParam mwapi:srlimit "${limit}" .
-        bd:serviceParam mwapi:sroffset "${offset}" .
-        ?itemId wikibase:apiOutput mwapi:title .
-      }
-    }
-    LIMIT ${limit}
-    OFFSET ${offset}
-  `;
-  
-  const url = "https://query.wikidata.org/sparql?query=" + encodeURIComponent(query) + "&format=json";
+  // Call Wikidata's MediaWiki Search API directly (faster, real sroffset + totalhits, no Blazegraph dependency)
+  const url = "https://www.wikidata.org/w/api.php?action=query&list=search&srnamespace=0" +
+    "&srsearch=" + encodeURIComponent(term) +
+    "&srlimit=" + limit +
+    "&sroffset=" + offset +
+    "&format=json&origin=*";
   document.getElementById('searchResults').innerHTML = "<p>Loading search results...</p>";
-  
-  // First, fetch the list of QIDs from the SPARQL endpoint.
+
+  let totalHits = null;
+
   persistentCachedJSONFetch(url)
     .then(data => {
-      const bindings = data.results.bindings;
-      if (!bindings || bindings.length === 0) {
+      totalHits = data?.query?.searchinfo?.totalhits ?? null;
+      const items = data?.query?.search || [];
+      if (items.length === 0) {
         document.getElementById('searchResults').innerHTML = "<p>No results found.</p>";
-        return;
+        const prevBtn = offset > 0
+          ? `<button type="button" id="searchPrevBtn">Previous</button>`
+          : `<button type="button" disabled>Previous</button>`;
+        document.getElementById('paginationControls').innerHTML = `${prevBtn} <button type="button" disabled>Next</button>`;
+        document.getElementById('searchPrevBtn')?.addEventListener('click', () => performSearch(term, Math.max(0, offset - limit)));
+        document.getElementById('pageInfo').innerHTML = totalHits != null ? `<span>0 results (${totalHits} total)</span>` : '';
+        return null;
       }
-      // Extract QIDs from the bindings.
-      const qids = bindings.map(binding => binding.itemId.value);
+      // Extract QIDs from search results
+      const qids = items.map(it => it.title).filter(t => /^Q\d+$/.test(t));
       
       // Now fetch labels/descriptions and claims (for P31) using the Wikidata API.
       return Promise.all([
@@ -165,14 +163,17 @@ function performSearch(term, cont) {
       document.getElementById('searchResults').innerHTML = html;
       
       const prevDisabled = offset <= 0 ? "disabled" : "";
-      const nextDisabled = searchResults.length < limit ? "disabled" : "";
-      const paginationHtml = `<button onclick="performSearch('${term}', ${offset - limit})" ${prevDisabled}>Previous</button>
-                              <button onclick="performSearch('${term}', ${offset + limit})" ${nextDisabled}>Next</button>`;
-      document.getElementById('paginationControls').innerHTML = paginationHtml;
+      const nextDisabled = (searchResults.length < limit || (totalHits != null && offset + searchResults.length >= totalHits)) ? "disabled" : "";
+      document.getElementById('paginationControls').innerHTML =
+        `<button type="button" id="searchPrevBtn" ${prevDisabled}>Previous</button> ` +
+        `<button type="button" id="searchNextBtn" ${nextDisabled}>Next</button>`;
+      document.getElementById('searchPrevBtn')?.addEventListener('click', () => performSearch(term, Math.max(0, offset - limit)));
+      document.getElementById('searchNextBtn')?.addEventListener('click', () => performSearch(term, offset + limit));
       
       const start = offset + 1;
       const end = offset + searchResults.length;
-      document.getElementById('pageInfo').innerHTML = `<span>Results ${start}–${end}</span>`;
+      const ofTotal = totalHits != null ? ` of ${totalHits}` : "";
+      document.getElementById('pageInfo').innerHTML = `<span>Results ${start}–${end}${ofTotal}</span>`;
     })
     .catch(error => {
       document.getElementById('searchResults').innerHTML = "<p>Error searching data.</p>";
