@@ -581,14 +581,17 @@ body.has-entity #gitSyncStatus {
 .tracking-sync-status:empty {
   display: none;
 }
+.tracking-history-details > summary .summary-left {
+  flex: 0 0 auto;
+}
 .tracking-sync-status {
   font-family: var(--git-sync-status-font-family);
   font-size: 11px;
   line-height: 1.3;
-  text-align: right;
-  margin-left: auto;
-  margin-right: 0.35rem;
-  max-width: 55%;
+  flex: 1 1 auto;
+  text-align: center;
+  margin: 0 0.5rem;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
