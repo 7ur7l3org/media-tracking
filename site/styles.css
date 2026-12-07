@@ -837,7 +837,7 @@ body.has-entity .entity-hero-inner {
    expands straight right as a solid obsidian results panel when [open] */
 body.has-entity #searchDetails {
   position: absolute;
-  top: 2.65rem;
+  top: 2.35rem;
   left: max(var(--page-gutter), calc((100% - 1100px) / 2 + var(--page-gutter)));
   right: auto;
   z-index: 30;
@@ -1378,7 +1378,7 @@ footer.git-info {
     align-items: flex-end;
   }
   body.has-entity #searchDetails {
-    top: 3.7rem;
+    top: 3.15rem;
     width: 165px;
   }
   #searchDetails > summary {

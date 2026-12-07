@@ -189,7 +189,11 @@ document.getElementById('searchButton').addEventListener('click', function(e) {
 document.getElementById('searchCloseButton')?.addEventListener('click', function(e) {
   e.preventDefault();
   e.stopPropagation();
-  document.getElementById('searchDetails')?.removeAttribute('open');
+  const det = document.getElementById('searchDetails');
+  if (det) {
+    det.open = false;
+    det.removeAttribute('open');
+  }
 });
 
 // Keep #searchInput always editable without clicks or spacebar toggling <details>
