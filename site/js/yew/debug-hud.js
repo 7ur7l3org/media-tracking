@@ -182,6 +182,11 @@ export function initDebugHud({ sparql, onEvent = null }) {
   hudExtra.style.cssText = 'margin-top:8px;';
   container.append(summaryEl, hudTop, hudExtra);
 
+  const colophonEl = document.createElement('div');
+  colophonEl.id = 'yewVersionColophon';
+  colophonEl.className = 'small-id';
+  colophonEl.style.cssText = 'text-align:center;margin:0.65rem 0 0;opacity:0.75;font-size:11px;';
+
   container.addEventListener('toggle', () => {
     open = container.open;
     writeBool(DEBUG_KEY, open);
@@ -199,6 +204,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
   function mount() {
     const footer = document.querySelector('footer.git-info') || document.body;
     if (!container.parentNode) footer.append(container);
+    if (!colophonEl.parentNode) footer.append(colophonEl);
     // Tuck existing #gitLog and #authFooter into the static hudExtra slot (never wiped on re-render)
     const gitLog = document.getElementById('gitLog');
     const authFooter = document.getElementById('authFooter');
@@ -218,10 +224,11 @@ export function initDebugHud({ sparql, onEvent = null }) {
       buildCommit ? `commit: ${buildCommit}` : '',
     ].filter(Boolean).join(' · ');
     const staleWarn = isStale
-      ? ` <span style="color:#e67e22;font-weight:bold;">(stale! expected ${expectedFingerprint})</span> <button type="button" data-act="reload-assets">↻ Reload</button>`
+      ? ` <span style="color:var(--git-sync-status-warning-color);font-weight:500;">(stale! expected ${expectedFingerprint})</span> <button type="button" data-act="reload-assets">↻ Reload</button>`
       : '';
-    const copyIcon = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
-    summaryEl.innerHTML = `Settings <span class="small-id" style="margin-left:6px;" title="Build timestamp, live JS SHA-256 roll-up, and git commit">${versionParts}${staleWarn}</span> <button type="button" class="btn-ghost" data-act="copy-code" title="Copy version info" aria-label="Copy version info" style="padding:1px 4px;margin-left:2px;">${copyIcon}</button>`;
+    const copyIcon = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+    summaryEl.innerHTML = `<span class="section-label">Settings</span>${staleWarn}`;
+    colophonEl.innerHTML = `<span title="Build timestamp, live JS SHA-256 roll-up, and git commit">${versionParts}</span> <button type="button" class="btn-ghost" data-act="copy-code" title="Copy version info" aria-label="Copy version info" style="padding:1px 4px;margin-left:2px;">${copyIcon}</button>`;
 
     if (!open) {
       hudTop.innerHTML = lastNotice ? `<div style="margin-top:4px;opacity:0.8;">${lastNotice}</div>` : '';
@@ -390,7 +397,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
       if (qid && window.reloadSeriesSlot) window.reloadSeriesSlot(qid, false);
       render();
     });
-    container.querySelector('[data-act="copy-code"]')?.addEventListener('click', async (e) => {
+    colophonEl.querySelector('[data-act="copy-code"]')?.addEventListener('click', async (e) => {
       e.preventDefault();
       e.stopPropagation();
       const text = [
