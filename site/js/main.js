@@ -34,6 +34,9 @@ window.addEventListener('load', function() {
   const params = new URLSearchParams(window.location.search);
   if (!params.has("id")) {
     document.getElementById("searchDetails").setAttribute("open", "");
+    if (!params.has("q")) {
+      document.getElementById("searchInput")?.focus();
+    }
   } else {
     document.getElementById("searchDetails").removeAttribute("open");
   }
