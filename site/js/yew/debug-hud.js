@@ -125,7 +125,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
 
   function mount() {
     const footer = document.querySelector('footer.git-info') || document.body;
-    if (!container.parentNode) footer.prepend(container);
+    if (!container.parentNode) footer.append(container);
     render();
     computeCodeFingerprint();
   }
@@ -137,6 +137,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
         <button type="button" data-act="toggle">${open ? '▼ Hide Debug HUD' : '▶ Debug HUD'}</button>
         <label style="cursor:pointer;"><input type="checkbox" data-act="eruda" ${erudaOn ? 'checked' : ''}> Eruda on load</label>
         <button type="button" data-act="nuke">Nuke Cache</button>
+        <button type="button" data-act="reload-assets" title="Force browser to re-fetch all JS/HTML assets">↻ Reload Assets</button>
         <span class="small-id" title="Live SHA-256 roll-up of loaded JS files + build stamp">code: <code>${codeFingerprint}</code>${buildMeta ? ` · ${buildMeta}` : ''}</span>
         <a href="test.html" style="margin-left:auto;">[test.html]</a>
       </div>
@@ -214,6 +215,22 @@ export function initDebugHud({ sparql, onEvent = null }) {
       if (erudaOn) loadEruda();
       lastNotice = erudaOn ? 'Eruda enabled (loaded)' : 'Eruda disabled (applies on reload)';
       render();
+    });
+    container.querySelector('[data-act="reload-assets"]')?.addEventListener('click', async () => {
+      lastNotice = 'Reloading all assets from network…';
+      render();
+      try {
+        const yewFiles = [
+          'js/yew/bridge.js', 'js/yew/config.js', 'js/yew/debug-hud.js',
+          'js/yew/hierarchy.js', 'js/yew/sparql.js', 'js/yew/transport.js',
+        ];
+        const scriptSrcs = Array.from(document.querySelectorAll('script[src]'))
+          .map(s => s.getAttribute('src'))
+          .filter(s => s && s.startsWith('js/'));
+        const targets = Array.from(new Set([location.pathname || '/', 'styles.css', 'build-info.json', ...scriptSrcs, ...yewFiles]));
+        await Promise.all(targets.map(u => fetch(u, { cache: 'reload' }).catch(() => {})));
+      } catch {}
+      location.reload();
     });
     container.querySelector('[data-act="nuke"]')?.addEventListener('click', async () => {
       lastNotice = 'Nuking caches…';
