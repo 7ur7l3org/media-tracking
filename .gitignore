@@ -7,3 +7,5 @@ gpt-upload-outbox-site
 .aider.chat.history.md
 .aider.input.history
 .aider.tags.cache.v4
+
+.dev-telemetry.jsonl

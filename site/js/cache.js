@@ -10,7 +10,11 @@ function openCacheDB() {
   dbPromise = new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, 1);
     request.onerror = (e) => reject(e.target.error);
-    request.onsuccess = (e) => resolve(e.target.result);
+    request.onsuccess = (e) => {
+      const db = e.target.result;
+      db.onversionchange = () => { db.close(); dbPromise = null; };
+      resolve(db);
+    };
     request.onupgradeneeded = (e) => {
       const db = e.target.result;
       if (!db.objectStoreNames.contains(STORE_NAME)) {
@@ -43,7 +47,26 @@ function pruneCacheEntries(db) {
   });
 }
 
+function shortUrlLabel(url) {
+  try {
+    const u = new URL(url);
+    if (u.pathname.includes('Special:EntityData/')) return `EntityData/${u.pathname.split('/').pop()}`;
+    if (u.pathname.includes('api.php')) {
+      const action = u.searchParams.get('action') || 'api';
+      const ids = (u.searchParams.get('ids') || '').split('|').filter(Boolean);
+      const props = u.searchParams.get('props') || '';
+      return `${action}(${ids.length} ids${props ? `, ${props}` : ''})`;
+    }
+    if (u.pathname.includes('sparql')) return `wdqs/sparql`;
+    return u.host + u.pathname;
+  } catch {
+    return url.slice(0, 60);
+  }
+}
+
 function persistentCachedJSONFetch(url) {
+  const t0 = Date.now();
+  const label = shortUrlLabel(url);
   return openCacheDB().then(db => {
     return pruneCacheEntries(db).then(() => {
       return new Promise((resolve, reject) => {
@@ -54,10 +77,9 @@ function persistentCachedJSONFetch(url) {
           const entry = e.target.result;
           const now = Date.now();
           if (entry && (now - entry.timestamp < CACHE_EXPIRY)) {
-            // Return cached data
+            window.yew?.debug?.logOp?.(`CACHE ${label} (${Date.now() - t0}ms)`);
             resolve(entry.data);
           } else {
-            // No valid cache entry; fetch from network and cache it.
             fetch(url)
               .then(response => {
                 if (!response.ok) {
@@ -66,12 +88,16 @@ function persistentCachedJSONFetch(url) {
                 return response.json();
               })
               .then(data => {
+                window.yew?.debug?.logOp?.(`FETCH ${label} OK (${Date.now() - t0}ms)`);
                 const newEntry = { url, timestamp: now, data };
                 const txWrite = db.transaction(STORE_NAME, "readwrite");
                 txWrite.objectStore(STORE_NAME).put(newEntry);
                 resolve(data);
               })
-              .catch(err => reject(err));
+              .catch(err => {
+                window.yew?.debug?.logOp?.(`FETCH ${label} ERR (${Date.now() - t0}ms): ${err.message || err}`);
+                reject(err);
+              });
           }
         };
         getRequest.onerror = (e) => reject(e.target.error);

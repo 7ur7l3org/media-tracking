@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ueue🫵 — Test Harness</title>
+  <script src="js/theme.js"></script>
+  <link rel="stylesheet" href="styles.css">
+  <style>
+    .test-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0; }
+    .test-table { width: 100%; border-collapse: collapse; font-size: 13px; margin: 10px 0; }
+    .test-table th, .test-table td { border: 1px solid #555; padding: 4px 6px; text-align: left; }
+    .test-table tr.active-row { outline: 2px solid #4a9eff; }
+    .ok { color: #2ecc71; font-weight: bold; }
+    .fail { color: #e74c3c; font-weight: bold; }
+    .pending { opacity: 0.7; }
+    #previewFrame { width: 100%; height: 70vh; border: 2px solid #555; border-radius: 6px; background: inherit; }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <div class="site-title">ueue🫵 — Test Workbench</div>
+    <nav class="site-nav">
+      [<a href="index.html">Media</a>]
+      [<a href="test.html" class="active">Test</a>]
+    </nav>
+  </header>
+
+  <div class="test-bar">
+    <button id="runAllBtn" type="button">▶ Run All Data Checks</button>
+    <button id="prevBtn" type="button">← Prev iframe</button>
+    <button id="nextBtn" type="button">Next iframe →</button>
+    <label>Hierarchy:
+      <select id="verSelect">
+        <option value="v2" selected>v2 (yew failover)</option>
+        <option value="v1">v1 (legacy WDQS)</option>
+      </select>
+    </label>
+    <button id="nukeBtn" type="button">Nuke Cache</button>
+    <span id="statusText" class="small-id"></span>
+  </div>
+
+  <details id="previewDetails" open>
+    <summary id="previewTitle">Embedded Preview (click any row's Preview or Next iframe)</summary>
+    <iframe id="previewFrame" title="ueue preview"></iframe>
+  </details>
+
+  <table class="test-table">
+    <thead>
+      <tr>
+        <th>QID</th>
+        <th>Case / Note</th>
+        <th>Status</th>
+        <th>Result</th>
+        <th>Actions</th>
+      </tr>
+    </thead>
+    <tbody id="testBody"></tbody>
+  </table>
+
+  <script type="module">
+    import { getConfig } from './js/yew/config.js';
+    import { createTransport } from './js/yew/transport.js';
+    import { createSparqlClient } from './js/yew/sparql.js';
+    import { createHierarchyService } from './js/yew/hierarchy.js';
+    import { nukeAllCaches } from './js/yew/debug-hud.js';
+
+    const CASES = [
+      { qid: 'Q23558',     note: 'House (TV series, 188 edges)' },
+      { qid: 'Q4174738',   note: 'House episode (ancestry + prev/next)' },
+      { qid: 'Q886',       note: 'The Simpsons (large 860+ edge tree)' },
+      { qid: 'Q462',       note: 'Star Wars (franchise)' },
+      { qid: 'Q131329005', note: 'Null description crash regression' },
+      { qid: 'Q28856068',  note: '26s WDQS stall in readme' },
+      { qid: 'Q662',       note: 'Duped series sequencing regression' },
+      { qid: 'Q208269',    note: 'Eternal Sunshine (standalone film)' },
+      { qid: 'Q137766758', note: 'readme: failed to load' },
+      { qid: 'Q131534559', note: 'readme: MHA Vigilantes' },
+      { qid: 'Q133252244', note: 'readme: Rascal Santa Claus' },
+      { qid: 'Q127367',    note: 'readme: series sequencing case' },
+      { qid: 'Q823422',    note: 'readme: Jaws 2 back-parts' },
+      { qid: 'Q189505',    note: 'readme: Jaws series' },
+      { qid: 'Q22712210',  note: 'readme: bugged series/sequencing' },
+      { qid: 'Q14566553',  note: 'readme: same-name QIDs in tree' },
+    ];
+
+    const cfg = getConfig();
+    if (cfg.telemetryEndpoint && navigator.sendBeacon) {
+      navigator.sendBeacon(cfg.telemetryEndpoint, JSON.stringify({ type: 'test-page', status: 'loaded', url: location.href }));
+    }
+    const transport = createTransport();
+    const sparql = createSparqlClient({
+      endpoints: cfg.sparqlEndpoints,
+      hedgeDelayMs: cfg.hedgeDelayMs,
+      transport,
+      onMetric: (m) => {
+        if (cfg.telemetryEndpoint && navigator.sendBeacon) {
+          navigator.sendBeacon(cfg.telemetryEndpoint, JSON.stringify({ type: 'test-sparql', ...m }));
+        }
+      },
+    });
+    const svc = createHierarchyService({ sparql, transport });
+
+    const tbody = document.getElementById('testBody');
+    const frame = document.getElementById('previewFrame');
+    const previewTitle = document.getElementById('previewTitle');
+    const statusText = document.getElementById('statusText');
+    const verSelect = document.getElementById('verSelect');
+    let activeIdx = -1;
+
+    function renderRows() {
+      tbody.innerHTML = CASES.map((c, i) => `
+        <tr id="row-${i}">
+          <td><code>${c.qid}</code></td>
+          <td>${c.note}</td>
+          <td id="st-${i}" class="pending">—</td>
+          <td id="res-${i}" class="small-id"></td>
+          <td>
+            <button type="button" data-preview="${i}">Preview</button>
+            <button type="button" data-check="${i}">Check</button>
+            <a href="index.html?id=${c.qid}" target="_blank">↗</a>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    function openPreview(idx) {
+      if (idx < 0 || idx >= CASES.length) return;
+      activeIdx = idx;
+      const c = CASES[idx];
+      const ver = verSelect.value;
+      tbody.querySelectorAll('tr').forEach(tr => tr.classList.remove('active-row'));
+      document.getElementById(`row-${idx}`)?.classList.add('active-row');
+      previewTitle.textContent = `Preview [${idx + 1}/${CASES.length}]: ${c.qid} — ${c.note} (${ver})`;
+      frame.src = `index.html?id=${c.qid}&v.hierarchy=${ver}`;
+    }
+
+    async function checkOne(idx) {
+      const c = CASES[idx];
+      const stEl = document.getElementById(`st-${idx}`);
+      const resEl = document.getElementById(`res-${idx}`);
+      stEl.className = 'pending';
+      stEl.textContent = 'running…';
+      const t0 = Date.now();
+      try {
+        const [entRes, h] = await Promise.all([
+          fetch(`https://www.wikidata.org/wiki/Special:EntityData/${c.qid}.json`).then(r => {
+            if (!r.ok) throw new Error(`EntityData HTTP ${r.status}`);
+            return r.json();
+          }),
+          svc.exploreHierarchy(c.qid),
+        ]);
+        const entKey = Object.keys(entRes.entities || {})[0];
+        const ent = entRes.entities?.[entKey];
+        const label = ent?.labels?.en?.value || ent?.labels?.mul?.value || c.qid;
+        const trees = h.structure.trees.map(t =>
+          t.type === 'hierarchy' ? `${t.root}:${t.edges.length}e` : `flat:${t.members.length}m`
+        ).join(', ') || 'none';
+        stEl.className = 'ok';
+        stEl.textContent = `OK (${Date.now() - t0}ms)`;
+        resEl.textContent = `"${label}" · ep=${h._meta.endpoints.join(',')} · anc=${h.ancestry.length} · ${trees}`;
+        return true;
+      } catch (err) {
+        stEl.className = 'fail';
+        stEl.textContent = `FAIL (${Date.now() - t0}ms)`;
+        resEl.textContent = err.message || String(err);
+        return false;
+      }
+    }
+
+    renderRows();
+    openPreview(0);
+
+    tbody.addEventListener('click', (e) => {
+      const pIdx = e.target.getAttribute('data-preview');
+      if (pIdx !== null) openPreview(Number(pIdx));
+      const cIdx = e.target.getAttribute('data-check');
+      if (cIdx !== null) checkOne(Number(cIdx));
+    });
+
+    document.getElementById('prevBtn').addEventListener('click', () => {
+      openPreview(activeIdx <= 0 ? CASES.length - 1 : activeIdx - 1);
+    });
+    document.getElementById('nextBtn').addEventListener('click', () => {
+      openPreview(activeIdx < 0 || activeIdx >= CASES.length - 1 ? 0 : activeIdx + 1);
+    });
+    document.getElementById('runAllBtn').addEventListener('click', async () => {
+      let passed = 0;
+      statusText.textContent = 'Running all checks sequentially…';
+      for (let i = 0; i < CASES.length; i++) {
+        if (await checkOne(i)) passed++;
+        statusText.textContent = `Progress: ${i + 1}/${CASES.length} (${passed} passed)`;
+      }
+    });
+    document.getElementById('nukeBtn').addEventListener('click', async () => {
+      const res = await nukeAllCaches();
+      statusText.textContent = `Caches cleared: ${res.join(', ')}`;
+    });
+  </script>
+</body>
+</html>

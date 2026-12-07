@@ -14,15 +14,15 @@ function chunkArray(arr, chunkSize) {
     const requests = chunks.map(chunk => {
       const url = "https://www.wikidata.org/w/api.php?action=wbgetentities&ids=" +
                   chunk.join("|") +
-                  "&languages=en&props=labels&format=json&origin=*";
+                  "&props=labels&format=json&origin=*";
       return persistentCachedJSONFetch(url)
         .then(data => {
+          const pick = window.yew?.pickLabel || ((obj, fb) => obj?.en?.value || obj?.mul?.value || fb);
           const mapping = {};
           if (data.entities) {
             for (let id in data.entities) {
-              if (data.entities[id].labels && data.entities[id].labels.en) {
-                mapping[id] = data.entities[id].labels.en.value;
-              }
+              const lbl = pick(data.entities[id].labels, "");
+              if (lbl) mapping[id] = lbl;
             }
           }
           return mapping;
@@ -39,16 +39,17 @@ function chunkArray(arr, chunkSize) {
   function fetchWikidataEntities(itemIds) {
     if (itemIds.length === 0) return Promise.resolve({});
     const url = "https://www.wikidata.org/w/api.php?action=wbgetentities&ids=" +
-                itemIds.join("|") + "&languages=en&props=labels|descriptions&format=json&origin=*";
+                itemIds.join("|") + "&props=labels|descriptions&format=json&origin=*";
     return persistentCachedJSONFetch(url)
       .then(data => {
+        const pick = window.yew?.pickLabel || ((obj, fb) => obj?.en?.value || obj?.mul?.value || fb);
         const mapping = {};
         if (data.entities) {
           for (let id in data.entities) {
             const ent = data.entities[id];
             mapping[id] = {
-              label: (ent.labels && ent.labels.en) ? ent.labels.en.value : id,
-              description: (ent.descriptions && ent.descriptions.en) ? ent.descriptions.en.value : ""
+              label: pick(ent.labels, id),
+              description: pick(ent.descriptions, "")
             };
           }
         }
@@ -109,6 +110,14 @@ function chunkArray(arr, chunkSize) {
   }
   
   function getPropertyClosure(propertyIds) {
+    if (!propertyIds || propertyIds.length === 0) return Promise.resolve({});
+    const useV2 = window.yew && window.yew.getConfig().versions.propertyClosure !== 'v1';
+    if (useV2 && window.yew.hierarchyV2) {
+      return window.yew.hierarchyV2.getPropertyClosure(propertyIds).catch(err => {
+        console.warn("getPropertyClosure v2 failed, degrading gracefully:", err);
+        return {};
+      });
+    }
     const valuesStr = propertyIds.map(id => "wd:" + id).join(" ");
     const query = `
       SELECT ?property ?parent WHERE {
@@ -130,6 +139,10 @@ function chunkArray(arr, chunkSize) {
           closure[prop] = Array.from(closure[prop]);
         }
         return closure;
+      })
+      .catch(err => {
+        console.warn("getPropertyClosure v1 failed, degrading gracefully:", err);
+        return {};
       });
   }
   

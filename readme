@@ -11,6 +11,328 @@ phase 0
 - TODO move things here. phase 1 got fucked
 
 phase 1
+console should show commands it ran and commands it didn't run probably so it's easier to manually do stuff from the console esp git related
+log out, refresh, log in, refresh doesn't nuke local repo either jesus. log out def should nuke i'm pretty sure. and there should be a re-clone/reset to mistress button..
+what the fuck how did i get on master.. i rolled the pat and the old one auth errored and i logged out and logged in with the new one and in re-cloned and then diverged me and then this [WARNING: You are on diverged branch: master (primary: mistress)] - Failed to create PR (check PAT): Error: Failed to create PR: { "message": "Validation Failed", "errors": [ { "resource": "PullRequest", "code": "custom", "message": "The master branch has no history in common with mistress" } ], "documentation_url": "https://docs.github.com/rest/pulls/pulls#create-a-pull-request", "status": "422" } (check PAT)
+[10:58:19 PM master 842994b] syncing repo
+[10:58:19 PM master 842994b] no changes to commit
+[10:58:19 PM master 842994b] local repo exists – fetching updates...
+[10:58:26 PM master 842994b] repo fetched successfully
+[10:58:26 PM master 842994b] local master already matches fetched origin/master
+[10:58:26 PM master 842994b] comparing local HEAD (842994b) to fetched origin/mistress (c37ab61)
+[10:58:26 PM master 842994b] local HEAD (842994b) has extra commits
+[10:58:26 PM master 842994b] remote already updated (skipping push)
+[10:58:26 PM master 842994b] Creating PR for branch master...
+
+fix sparql/safety for description and series/sequencing for https://ueue.7ur.it/?id=Q131329005 
+var pageTitle = label + " - " + entity.descriptions.en.value + " - ueue🫵"; crashing 
+Uncaught (in promise) TypeError: Cannot read properties of undefined (reading 'value')    at renderEntity (rendering.js:137:58)
+stupid null check bug breaking the page completely. stupid unsafe code
+
+also here is stubbing to also bypass series/sequencing - https://claude.ai/chat/af8b58b2-cc91-466e-b81b-9ea4e3720945
+
+[4:06:42 PM] syncing repo
+[4:06:42 PM] committing changes: Auto-commit pre-sync
+[4:06:42 PM] Error committing changes: Could not find HEAD.
+[4:06:42 PM] local repo exists – fetching updates...
+[4:06:42 PM] cloning repo...
+[4:06:43 PM] cloneOrFetchUpdates: Error cloning repo: HTTP Error: 429 
+unsure what to do about this shit ^
+
+
+on phone added vote fine, then on laptop:
+[WARNING: You are on diverged branch: mistress-session-1771469309119 (primary: mistress)] - Failed to create PR (check PAT): Error: Failed to create PR: { "message": "Validation Failed", "errors": [ { "resource": "PullRequest", "code": "custom", "message": "The mistress-session-1771469309119 branch has no history in common with mistress" } ], "documentation_url": "https://docs.github.com/rest/pulls/pulls#create-a-pull-request", "status": "422" } (check PAT)
+[6:48:26 PM] syncing repo
+[6:48:26 PM] committing changes: Auto-commit pre-sync
+[6:48:26 PM mistress dbf0146] committed changes: Auto-commit pre-sync
+[6:48:26 PM mistress dbf0146] local repo exists – fetching updates...
+[6:48:28 PM mistress dbf0146] repo fetched successfully
+[6:48:28 PM mistress dbf0146] local HEAD (dbf0146) has extra commits
+[6:48:28 PM mistress dbf0146] comparing local HEAD (dbf0146) to fetched origin/mistress (c3fd5df)
+[6:48:28 PM mistress dbf0146] local HEAD (dbf0146) has extra commits
+[6:48:28 PM mistress dbf0146] pushing changes to GitHub...
+[6:48:29 PM mistress dbf0146] pushOrDivergeAndPush: Push rejected due to non-fast-forward. Creating session branch...
+[6:48:29 PM mistress dbf0146] pushOrDivergeAndPush: Creating and switching to branch: mistress-session-1771469309119
+[6:48:29 PM mistress-session-1771469309119 dbf0146] pushOrDivergeAndPush: Switched to branch: mistress-session-1771469309119
+[6:48:29 PM mistress-session-1771469309119 dbf0146] pushOrDivergeAndPush: Sync complete: diverged changes are now pushed to branch mistress-session-1771469309119.
+[6:48:30 PM mistress-session-1771469309119 dbf0146] Creating PR for branch mistress-session-1771469309119...
+[6:48:30 PM mistress-session-1771469309119 dbf0146] Creating PR for branch mistress-session-1771469309119...
+then on phone:
+[7:11:01 PM mistress c3fd5df] syncing repo
+[7:11:01 PM mistress c3fd5df] no changes to commit
+[7:11:01 PM mistress c3fd5df] local repo exists – fetching updates...
+[7:11:02 PM mistress c3fd5df] cloning repo...
+[7:11:02 PM] cloneOrFetchUpdates: Error cloning repo: HTTP Error: 429 
+then on phone refresh:
+[7:13:38 PM] syncing repo
+[7:13:38 PM] committing changes: Auto-commit pre-sync
+[7:13:38 PM] Error committing changes: Could not find HEAD.
+[7:13:38 PM] local repo exists – fetching updates...
+[7:13:38 PM] cloning repo...
+[7:13:39 PM mistress c3fd5df] repo cloned successfully
+[7:13:40 PM mistress c3fd5df] remote already updated (skipping push)
+wtf lol
+then later on laptop:
+Request URL
+https://ueue-cors-proxy.7ur.workers.dev/github.com/7ur7l3org/tracking-repo/info/refs?service=git-upload-pack
+Request Method
+GET
+Status Code
+429 Too Many Requests
+Remote Address
+[2606:4700:3036::6815:1fcd]:443
+Referrer Policy
+strict-origin-when-cross-origin
+
+access-control-allow-headers
+*
+access-control-allow-methods
+GET, POST, OPTIONS
+access-control-allow-origin
+*
+alt-svc
+h3=":443"; ma=86400
+cache-control
+no-cache
+cf-cache-status
+DYNAMIC
+cf-ray
+9d0320ec8f195389-LAX
+content-security-policy
+default-src 'none'; style-src 'unsafe-inline'
+content-type
+text/html; charset=utf-8
+date
+Thu, 19 Feb 2026 04:47:51 GMT
+nel
+{"report_to":"cf-nel","success_fraction":0.0,"max_age":604800}
+priority
+u=1,i
+report-to
+{"group":"cf-nel","max_age":604800,"endpoints":[{"url":"https://a.nel.cloudflare.com/report/v4?s=YxHYEl86ASEfnq%2FVHvv8jtnpHc7z8XUiCUi%2BHj%2F4B2NKf3KYFyq2aohUSFpAVJUwShAxBa6alN2zZQm02%2BiXJyhJGvKojjrRkyxUM7mvAxvxh%2BXdAiBGVNENf3grmDjYLeet0AiwLOkGc%2Fw%3D"}]}
+retry-after
+300
+server
+cloudflare
+server-timing
+cfExtPri
+strict-transport-security
+max-age=31536000; includeSubDomains; preload
+x-content-type-options
+nosniff
+x-frame-options
+deny
+x-xss-protection
+0
+
+and then
+[8:50:47 PM] syncing repo
+[8:50:47 PM] committing changes: Auto-commit pre-sync
+[8:50:47 PM] Error committing changes: Could not find HEAD.
+[8:50:47 PM] local repo exists – fetching updates...
+[8:50:47 PM] cloning repo...
+[8:50:48 PM mistress fbe9182] repo cloned successfully
+[8:50:48 PM mistress fbe9182] remote already updated (skipping push)
+pretty strange
+- add padding below git log so that selecting or copying the full log is easier (maybe add copy button too) on android where the stupid bottom pixels switch apps and shit
+- on log out and log in and search result load wtf
+[11:15:10 AM] syncing repo
+[11:15:10 AM] committing changes: Auto-commit pre-sync
+[11:15:10 AM] Error committing changes: Could not find HEAD.
+[11:15:10 AM] local repo exists – fetching updates...
+[11:15:10 AM] cloning repo...
+[11:15:15 AM] cloneOrFetchUpdates: Error cloning repo: Your local changes to the following files would be overwritten by checkout: ueue-media-tracking.json
+but recovers on refresh
+[11:18:35 AM] syncing repo
+[11:18:35 AM] committing changes: Auto-commit pre-sync
+[11:18:35 AM] Error committing changes: Could not find HEAD.
+[11:18:35 AM] local repo exists – fetching updates...
+[11:18:35 AM] cloning repo...
+[11:18:37 AM mistress 2d34517] repo cloned successfully
+[11:18:37 AM mistress 2d34517] remote already updated (skipping push)
+- seemingly for no reason at all it decided to cook a pr for presumably a nuked/fresh repo... apparently 646 was cooked 3 days ago and yeah it's the single commit situation (happened when adding a consumption maybe when remote had added a queue vote? unsure) `[WARNING: You are on diverged branch: mistress-session-1769749332646 (primary: mistress)] - Failed to create PR (check PAT): Error: Failed to create PR: { "message": "Validation Failed", "errors": [ { "resource": "PullRequest", "code": "custom", "message": "The mistress-session-1769749332646 branch has no history in common with mistress" } ], "documentation_url": "https://docs.github.com/rest/pulls/pulls#create-a-pull-request", "status": "422" } (check PAT)`
+[12:58:13 PM mistress-session-1769749332646 57e594f] syncing repo
+[12:58:13 PM mistress-session-1769749332646 57e594f] no changes to commit
+[12:58:13 PM mistress-session-1769749332646 57e594f] local repo exists – fetching updates...
+[12:58:14 PM mistress-session-1769749332646 57e594f] repo fetched successfully
+[12:58:14 PM mistress-session-1769749332646 57e594f] local mistress-session-1769749332646 already matches fetched origin/mistress-session-1769749332646
+[12:58:14 PM mistress-session-1769749332646 57e594f] comparing local HEAD (57e594f) to fetched origin/mistress (cdad7f1)
+[12:58:14 PM mistress-session-1769749332646 57e594f] local HEAD (57e594f) has extra commits
+[12:58:14 PM mistress-session-1769749332646 57e594f] remote already updated (skipping push)
+[12:58:33 PM mistress-session-1769749332646 57e594f] Creating PR for branch mistress-session-1769749332646...
+- make all internal urls (esp. search results) strip /index.html because that is getting in the chrome://omnibox/ suggestions as HistoryQuick as a duplicate of the regular form of the url. probably put /index.html->/ as 301 redirect in cloudflare too
+- make git log timestamps be datetimestamps
+- https://ueue.7ur.it/?id=Q137766758 this doesn't load
+- remove all root commits from repo probably
+- crazy first commit full history diverge bug see "no history in common" bug logs below
+- seriously make git log be full log of all git info maybe collapsed or something
+
+[WARNING: You are on diverged branch: mistress-session-1768539954972 (primary: mistress)] - Failed to create PR (check PAT): Error: Failed to create PR: { "message": "Validation Failed", "errors": [ { "resource": "PullRequest", "code": "custom", "message": "The mistress-session-1768539954972 branch has no history in common with mistress" } ], "documentation_url": "https://docs.github.com/rest/pulls/pulls#create-a-pull-request", "status": "422" } (check PAT)
+somehow it diverged to a branch with a single commit: ueue sync Auto-commit pre-sync a53d1a5 · 1 hour ago (1 commit)
+somehow it loaded the file from the repo into memory.. nuked the repo.. and then made a commit?? makes no sense
+and the push error doesn't get into the git log. the git log really does need to be exact
+this happened before apr 4 2025 (see `git log --all --max-parents=0`)
+ohhh it's probably when mistress is updated from another device, and then you load a fresh page that tries to autocommit the memory thing (the normal double new page load autocommit bug where it doesn't push the new content automatically), but it commits on top of nothing cause mistress was yoinked and diverge got tripped.. or some shit
+actually no there were zero changes at all in the diverged branch it just makes no damn sense lmao
+[9:05:52 PM] syncing repo
+[9:05:52 PM] committing changes: Auto-commit pre-sync
+[9:05:52 PM mistress a53d1a5] committed changes: Auto-commit pre-sync
+[9:05:52 PM mistress a53d1a5] local repo exists – fetching updates...
+[9:05:54 PM mistress a53d1a5] repo fetched successfully
+[9:05:54 PM mistress a53d1a5] local HEAD (a53d1a5) has extra commits
+[9:05:54 PM mistress a53d1a5] comparing local HEAD (a53d1a5) to fetched origin/mistress (67c0c84)
+[9:05:54 PM mistress a53d1a5] local HEAD (a53d1a5) has extra commits
+[9:05:54 PM mistress a53d1a5] pushing changes to GitHub...
+[9:05:54 PM mistress a53d1a5] pushOrDivergeAndPush: Push rejected due to non-fast-forward. Creating session branch...
+[9:05:54 PM mistress a53d1a5] pushOrDivergeAndPush: Creating and switching to branch: mistress-session-1768539954972
+[9:05:54 PM mistress-session-1768539954972 a53d1a5] pushOrDivergeAndPush: Switched to branch: mistress-session-1768539954972
+[9:05:55 PM mistress-session-1768539954972 a53d1a5] pushOrDivergeAndPush: Sync complete: diverged changes are now pushed to branch mistress-session-1768539954972.
+[9:05:56 PM mistress-session-1768539954972 a53d1a5] Creating PR for branch mistress-session-1768539954972...
+[9:05:56 PM mistress-session-1768539954972 a53d1a5] Creating PR for branch mistress-session-1768539954972...
+
+- there is a bug where i get logged out (kinda weird) and i log in and it re clones and then pages load but dont have the queue vote history. idk if they would fill if i waited longer but pretty wtf. refreshing works fastest
+- add selfie series to search tests
+- add https://ueue.7ur.it/?id=Q127367 to seeies sequencing tests (and fix..?)
+- add spy game to search tests
+- add i love la to search tests
+- i guess for below the real solution is to proxy to wikidata directly/manually or otherwise provide alt ways to load the different things semi-manually e.g. authority controls sparql in playground thing. idk. or to go to main wikidata pages at least. and to record github stuff which should work fine without wikidata loading. probably the whole site should work fine even if different pieces fail like this. or even run my own wikidata instance to fall back to?
+- getting 500 Internal Server Error on https://ueue.7ur.it/?id=Q50650165 for https://query.wikidata.org/sparql?query=%0A%20%20%20%20SELECT%20%3Fcontainer%20%3FcontainerLabel%20WHERE%20%7B%0A%20%20%20%20%20%20%7B%0A%20%20%20%20%20%20%20%20wd%3AQ50650165%20wdt%3AP361%20%3Fcontainer%20.%0A%20%20%20%20%20%20%7D%20UNION%20%7B%0A%20%20%20%20%20%20%20%20wd%3AQ50650165%20wdt%3AP179%20%3Fcontainer%20.%0A%20%20%20%20%20%20%7D%0A%20%20%20%20%20%20SERVICE%20wikibase%3Alabel%20%7B%20bd%3AserviceParam%20wikibase%3Alanguage%20%22en%22.%20%7D%0A%20%20%20%20%7D%0A%20%20 . just shows as pending for about exactly 1min and then fails. for this too https://query.wikidata.org/sparql?query=%0A%20%20%20%20%20%20SELECT%20%3Fparent%20WHERE%20%7B%0A%20%20%20%20%20%20%20%20%3Fparent%20p%3AP527%20%3Fstmt%20.%0A%20%20%20%20%20%20%20%20%3Fstmt%20ps%3AP527%20wd%3AQ120382889%20.%0A%20%20%20%20%20%20%7D%0A%20%20%20%20 which appears to be a different query. idk. on refresh they both instantly gave 503 Service Unavailable . oh damn visiting them in browser shows Service load too high, please come back later. welp. hm. troubling making a site that relies on wikidata lol
+- make .json for site and basic server side rendering that returns small html with simple stuff and the json that the app inits with before syncing/hydrating to actual 3rd parties. not sure if all api stuff is fast enough to dump to page on load, but maybe. https://chatgpt.com/c/68f1e7b5-b144-8326-8ba0-bd26928a1a63
+- refactor components to use lit or webcomponents like it. they're pretty damn crisp. maybe can diy what lit does even and just do that kind of component style that seems hype. probably want the reactive controller sync stuff to just behave nicely though https://chatgpt.com/c/68f1e7b5-b144-8326-8ba0-bd26928a1a63
+- and generate sitemap https://chatgpt.com/c/68f1e7b5-b144-8326-8ba0-bd26928a1a63
+- second time recently ive seen "already up to date" (i think after fast forwarding from being behind) with empty data in the queue vote consumptions pane when there definitely should have been and appeared there on refresh
+- when typing in search box every space typed is expanding/collapsing the results pane furiously for some reason
+- really gotta fix pushing when visiting new ones instead of having to refresh. it's real broken/sketchy for divergence
+- make search do one-shot search where it directly goes to the page of the first result as well as showing all other results to e.g. get imdb id directly visible
+- in addition to custom links and stuff, could add custom url metadata like always putting imdb id in a query param
+- make queue page allow copying list of just names (or copying any single column's values) for e.g. pasting into discord
+- add search matrix that takes a list and multi-searches or something to batch add to a certain queue or something
+- make default queue vote remember the last queue added to sorta like yt music
+- https://ueue.7ur.it/?id=Q662 series sequencing is duped for some reason
+- add link to subs by imdb id https://rest.opensubtitles.org/search/imdbid-0113089/sublanguageid-eng
+- see what bots are used to make wikidata for e.g. `Sozai Saishuka no Isekai Ryokouki` where it's always the three things of it probably from mal
+- this took 26 seconds to respond for https://ueue.7ur.it/?id=Q28856068 and appeared totally lagged out (no status/progress) `https://query.wikidata.org/sparql?query=%0A%20%20%20%20SELECT%20%3Fancestor%20%3FancestorLabel%20WHERE%20%7B%0A%20%20%20%20%20%20wd%3AQ28856068%20(wdt%3AP361%7Cwdt%3AP179)*%20%3Fancestor%20.%0A%20%20%20%20%20%20FILTER(%3Fancestor%20!%3D%20wd%3AQ28856068)%0A%20%20%20%20%20%20SERVICE%20wikibase%3Alabel%20%7B%20bd%3AserviceParam%20wikibase%3Alanguage%20%22en%22.%20%7D%0A%20%20%20%20%7D%0A%20%20`
+- add tom brady to search tests
+- look into making it have a preview bubble thing in e.g. discord. not sure what makes a site have that
+- add love kennedy to search tests
+
+maybe went to severance, then ep1, then mark consume, and idk maybe it hadnt pushed the first seen of sev or something idk
+[10:41:20 PM mistress b2ad8cc] syncing repo
+[10:41:20 PM mistress b2ad8cc] no changes to commit
+[10:41:20 PM mistress b2ad8cc] local repo exists – fetching updates...
+[10:41:24 PM mistress b2ad8cc] committing changes: Added new consumption for Q112245852
+[10:41:24 PM mistress 5bf4cbb] committed changes: Added new consumption for Q112245852
+[10:41:24 PM mistress 5bf4cbb] syncing repo
+[10:41:24 PM mistress 5bf4cbb] no changes to commit
+[10:41:27 PM mistress 5bf4cbb] cloning repo...
+[10:41:29 PM mistress 5bf4cbb] repo cloned successfully
+[10:41:29 PM mistress 5bf4cbb] comparing local HEAD (5bf4cbb) to fetched origin/mistress (b2ad8cc)
+[10:41:29 PM mistress 5bf4cbb] comparing local HEAD (5bf4cbb) to fetched origin/mistress (b2ad8cc)
+[10:41:29 PM mistress 5bf4cbb] local HEAD (5bf4cbb) has extra commits
+[10:41:29 PM mistress 5bf4cbb] local HEAD (5bf4cbb) has extra commits
+[10:41:29 PM mistress 5bf4cbb] pushing changes to GitHub...
+[10:41:29 PM mistress 5bf4cbb] pushing changes to GitHub...
+[10:41:30 PM mistress 5bf4cbb] push complete.
+[10:41:31 PM mistress 5bf4cbb] pushOrDivergeAndPush: Error pushing changes: One or more branches were not updated: 
+  - refs/heads/mistress: cannot lock ref 'refs/heads/mistress': is at 5bf4cbb3622d7fbb6618e869fa0bb48f4c48ec72 but expected b2ad8cce4c698753a1c56ece29675efe06c6df52
+[10:41:31 PM mistress 5bf4cbb] New consumption added and synced.
+
+- add imdb links to search results
+- add direct uncategorized link somewhere
+- can't figure out what the literal fuck is happening but i made a manual edit that fucked up the json syntax which caused the site to perma fucking nuke all data every refresh even when it should have recovered cause i fixed the repo such that mistress is updated and ahead of the diverged branch. it was tripping // Initialize with the new structure. in the err of loadBackendData in backend.js with the syntax error somehow as if the local clone reset didn't actually fix the files somehow
+    [3:41:08 AM mistress-session-1756373310614 77aba25] Deleted remote branch mistress-session-1756373310614 via GitHub API.
+    [3:41:08 AM unknown 77aba25] Deleted local branch mistress-session-1756373310614.
+    [3:41:08 AM mistress 3813d10] local clone reset: HEAD updated from 77aba25 to 3813d10.
+    [3:41:08 AM mistress 3813d10] remote already updated (skipping push)
+    [3:41:08 AM mistress 3813d10] committing changes: Initial commit: Created ueue-media-tracking.json
+    [3:41:08 AM mistress ff09259] committed changes: Initial commit: Created ueue-media-tracking.json
+    [3:41:08 AM mistress ff09259] syncing repo
+    [3:41:08 AM mistress ff09259] no changes to commit
+    [3:41:08 AM mistress ff09259] comparing local HEAD (ff09259) to fetched origin/mistress (3813d10)
+    [3:41:08 AM mistress ff09259] local HEAD (ff09259) has extra commits
+    [3:41:08 AM mistress ff09259] pushing changes to GitHub...
+    [3:41:09 AM mistress ff09259] push complete.
+    ... i had to delete repoFS and force push to mistress a good state of the file (no syntax errors) and only then would a refresh trigger a clone that made the site work again...
+    [4:01:39 AM] syncing repo
+    [4:01:39 AM] no changes to commit
+    [4:01:39 AM] local repo exists – fetching updates...
+    [4:01:39 AM] cloning repo...
+    [4:01:39 AM] committing changes: Initial commit: Created ueue-media-tracking.json
+    [4:01:39 AM master 5ec7667] committed changes: Initial commit: Created ueue-media-tracking.json
+    [4:01:39 AM master 5ec7667] syncing repo
+    [4:01:39 AM master 5ec7667] no changes to commit
+    [4:01:41 AM mistress 3c0a8f9] repo cloned successfully
+    [4:01:41 AM mistress 3c0a8f9] remote already updated (skipping push)
+    [4:01:41 AM mistress 3c0a8f9] remote already updated (skipping push)
+- andor doesn't show sequencing e.g. relative to rogue one
+- add scar face and scarface to search tests
+- rascal santa claus is still broken somehow? https://ueue.7ur.it/?id=Q133252244
+- add dr stone to search tests. wtf lol (dr stone anime worked with version i used for a while)
+- make all text the same font size and possibly even all in a grid with the ui elements sized properly..
+- hitting login doesn't actually do anything about the sync until you manually reload...
+- possibly support older versions of all web components somehow when one doesn't work cause i broke something. that way i never break anything and can implement prototypes slightly easier and probably encourages compartmentalization https://chatgpt.com/c/68940ad5-fa00-8331-ae5b-8e7b691f879e
+- add nathan for you and "nathan for you" quoted to search tests. it's so broken now
+- site is crazy slow in japan. can probably replicste with vpn. maybe just wikidata sites?
+- could add a rating or multiplier or something onto queue votes if someone says you really gotta watch something. possibly note is sufficient idk. kinda nice to know what other people rated stuff but again note.. perhaps reasonable to make a x20 vote tho esp if manually ranking or sorting stuff idk
+- test site a lot with trash slow internet connections e.g. shinkansen and maybe give a "go offline" button tbh and visibly indicate the struggle and progress of all network stuff
+- "chasing secrets" quoted has error in search
+- 22ee09bd23e5e62da28130b6ba8183d3ca7f5dd8 is a bad commit that reverted the change that another had committed :/ shouldn't be possible cause should at least merge conflict but i guess sharing the repo makes it fucked. writing the file is not safe if the file has changed (by another tab) ffs
+- broken site. i inspected the tab from chrome://inspect/#devices and it randomly started working. but i caught these errors:
+    GitSyncStatus: syncing repo
+    backend.js:19 ueue-media-tracking.json not found – initializing new file.
+    loadBackendData @ backend.js:19Understand this warning
+    main.js:7 Sync failed: Error: Mutex timeout
+        at @isomorphic-git_lightning-fs@4.6.1_dist_lightning-fs.min.js:1:11786
+    (anonymous) @ main.js:7Understand this error
+    @isomorphic-git_lightning-fs@4.6.1_dist_lightning-fs.min.js:1 Uncaught (in promise) AbortError: signal is aborted without reason
+        at @isomorphic-git_lightning-fs@4.6.1_dist_lightning-fs.min.js:1:11776Understand this error
+    3@isomorphic-git_lightning-fs@4.6.1_dist_lightning-fs.min.js:1 Uncaught (in promise) Error: Mutex timeout
+        at @isomorphic-git_lightning-fs@4.6.1_dist_lightning-fs.min.js:1:11786
+    then it magically started working after refresh...
+        [1:44:32 PM mistress f0f3439] syncing repo
+        [1:44:32 PM mistress f0f3439] committing changes: Auto-commit pre-sync
+        [1:44:32 PM mistress 5a45fc3] committed changes: Auto-commit pre-sync
+        [1:44:32 PM mistress 5a45fc3] local repo exists – fetching updates...
+        [1:44:33 PM mistress 5a45fc3] repo fetched successfully
+        [1:44:33 PM mistress 5a45fc3] local HEAD (5a45fc3) has extra commits
+        [1:44:33 PM mistress 5a45fc3] comparing local HEAD (5a45fc3) to fetched origin/mistress (11fa5a3)
+        [1:44:34 PM mistress 5a45fc3] local HEAD (5a45fc3) has extra commits
+        [1:44:34 PM mistress 5a45fc3] pushing changes to GitHub...
+        [1:44:34 PM mistress 5a45fc3] pushOrDivergeAndPush: Push rejected due to non-fast-forward. Creating session branch...
+        [1:44:34 PM mistress 5a45fc3] pushOrDivergeAndPush: Creating and switching to branch: mistress-session-1752525874964
+        [1:44:34 PM mistress-session-1752525874964 5a45fc3] pushOrDivergeAndPush: Switched to branch: mistress-session-1752525874964
+        [1:44:41 PM mistress-session-1752525874964 5a45fc3] pushOrDivergeAndPush: Sync complete: diverged changes are now pushed to branch mistress-session-1752525874964.
+        [1:44:42 PM mistress-session-1752525874964 5a45fc3] Creating PR for branch mistress-session-1752525874964...
+        [1:44:42 PM mistress-session-1752525874964 5a45fc3] Creating PR for branch mistress-session-1752525874964...
+        [1:44:42 PM mistress-session-1752525874964 5a45fc3] PR already exists for branch mistress-session-1752525874964. Trying again to retrieve it.
+        [1:44:43 PM mistress-session-1752525874964 5a45fc3] PR created for branch mistress-session-1752525874964.
+- when on a diverted branch it attempts a push because it compares to the wrong branch head (fine ish cause the push fails)..
+    [1:48:33 PM mistress-session-1752525874964 38617c4] local repo exists – fetching updates...
+    [1:48:34 PM mistress-session-1752525874964 38617c4] repo fetched successfully
+    [1:48:34 PM mistress-session-1752525874964 38617c4] local mistress-session-1752525874964 already matches fetched origin/mistress-session-1752525874964
+    [1:48:34 PM mistress-session-1752525874964 38617c4] comparing local HEAD (38617c4) to fetched origin/mistress (11fa5a3)
+    [1:48:35 PM mistress-session-1752525874964 38617c4] local HEAD (38617c4) has extra commits
+    [1:48:35 PM mistress-session-1752525874964 38617c4] remote already updated (skipping push)
+- maybe make clicking links not always open in new tabs
+- add `My Dress-Up Darling` to search tests
+- add actual descriptions for things with imdb or tvdb id's where possible
+- add monogatari and monagatari to search test cases
+- add the handmaid's tale to ueue search tests that have crazy results
+- make searches write to tab history and url and make back and forward go between them
+- queue vote manual resolve tickbox and show votes and consumptions and notes and toggle to filter showing resolved vs unresolved. maybe tags are the way smfh
+- add accessibility key web thing to jump to search input
+- consider partial expanding properties sections to the first one or two.. might be ugly tho
+- could possibly make primary token create submodule repos that are more restrictively scoped and tag queues with that sub-repo and have things be mirrored (or explicitly maintained) in those repos, then visibility of those repos can be controlled and opened up / shared with people. e.g. goal is "make equeue public/shareable with a link" by either authing on github and having the login ux have her log in with github to the repo with a scoped token (somehow..) or just by sharing the more restrictive token in the url
+- add search for "i am sam" to test cases. super slow and bad
+- get duration on the queue votes page
+- make queue votes column have a copy button to copy as list
+- fix https://ueue.7ur.it/?id=Q131534559 my hero academia vigilantes being completely broken somehow
+- add `https://ueue.7ur.it/?id=Q63615353 Seishun Buta Yarō - Japanese anime television series` text to page to more easily copy url and description (would be slightly better than the url hint in general for copy pasting to e.g. here)
+- make queues page be tick box for which queues to show by url and update page title
+- make https://ueue.7ur.it/?id=Q823422 show back parts like https://ueue.7ur.it/?id=Q189505 does. make the latter show jaws 2 outside of those back link siblings
+- update all formatter url P1630 uses to lowkey dodge https://toolhub.wikimedia.org/tools/toolforge-wikidata-externalid-url by preferring `applies if regular expression matches (P8460)` formatter urls. should always use/provide all formatter urls that match but sorted by explicit match first and then alt urls are provided with maybe [1] or [2]
+- what in the world bugged series/sequencing https://ueue.7ur.it/?id=Q22712210
+- make series/sequencing show descriptions in addition to titles in collapsible nodes e.g. https://ueue.7ur.it/?id=Q14566553 just shows three different qid's with the same name
 - make url tilde metadata thing
 - make page load fast probably by caching wikidata data in repo and only updating that after first render with loading icon..
 - make search use google api if given (just add to indexeddb for now or maybe <account-settings-repo>/account-settings-secrets.json)
@@ -207,6 +529,9 @@ https://cors-proxy.m7ur7l3.workers.dev/github.com/7ur7l3org/tracking-repo/info/r
 ---
 
 done
+-- oh the whole site broke wow https://ueue.7ur.it/?id=Q97585868 equeue
+-- https://ueue.7ur.it/?id=Q653753 this is broken
+-- https://ueue.7ur.it/?id=Q133252244 this is broken and never loads :/ -> no idea what broke it but probably mutex timeout that randomly stopped happening when debugged from laptop
 -- make page titles be ascii-fied title and description
 -- make ue<tab>search url tab search work
 -- make url tab search work

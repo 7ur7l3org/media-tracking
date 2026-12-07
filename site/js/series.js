@@ -281,17 +281,52 @@ function buildAdjacency(hierarchy) {
 }
 
 // ── simple in-memory cache ──────────────────────────────────────────────
-const hierarchyCache = new Map();               // QID → Promise<Hierarchy>
+const hierarchyCache = new Map();               // `${ver}:${QID}` → Promise<Hierarchy>
 
-function getHierarchyMemoised(qid) {
-  if (hierarchyCache.has(qid)) return hierarchyCache.get(qid);
+function getActiveHierarchyVersion(explicitVersion) {
+  if (explicitVersion) return explicitVersion;
+  return (window.yew && window.yew.getConfig().versions.hierarchy) || 'v1';
+}
 
-  const p = exploreWikidataHierarchy(qid).then(h => {
+function getHierarchyMemoised(qid, opts = {}) {
+  const ver = getActiveHierarchyVersion(opts.version);
+  const cacheKey = `${ver}:${qid}`;
+  if (!opts.forceRefresh && hierarchyCache.has(cacheKey)) {
+    return hierarchyCache.get(cacheKey);
+  }
+
+  let fetchPromise;
+  if (ver === 'v2' && window.yew && window.yew.hierarchyV2) {
+    fetchPromise = window.yew.hierarchyV2.exploreHierarchy(qid, {
+      onRevalidate: opts.onRevalidate ? (fresh) => {
+        fresh._adjacency ??= buildAdjacency(fresh);
+        hierarchyCache.set(cacheKey, Promise.resolve(fresh));
+        opts.onRevalidate(fresh);
+      } : null,
+      onRevalidateError: opts.onRevalidateError || null,
+    });
+  } else {
+    const t0 = Date.now();
+    fetchPromise = exploreWikidataHierarchy(qid).then(h => {
+      h._meta = {
+        version: 'v1',
+        source: 'live',
+        endpoints: ['wdqs'],
+        durationMs: Date.now() - t0,
+      };
+      return h;
+    });
+  }
+
+  const p = fetchPromise.then(h => {
     // Build adjacency once and stick it on the object
     h._adjacency ??= buildAdjacency(h);
     return h;
+  }).catch(err => {
+    hierarchyCache.delete(cacheKey);
+    throw err;
   });
-  hierarchyCache.set(qid, p);
+  hierarchyCache.set(cacheKey, p);
   return p;
 }
 
@@ -303,8 +338,14 @@ const SeriesDataAPI = {
   /**
    * Get hierarchical structure for an entity
    */
-  async getHierarchyForEntity(qid) {
-    return getHierarchyMemoised(qid);
+  async getHierarchyForEntity(qid, opts = {}) {
+    return getHierarchyMemoised(qid, opts);
+  },
+
+  clearHierarchyCache(qid) {
+    for (const key of Array.from(hierarchyCache.keys())) {
+      if (!qid || key.endsWith(`:${qid}`)) hierarchyCache.delete(key);
+    }
   },
 
   /**

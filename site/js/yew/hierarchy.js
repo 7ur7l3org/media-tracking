@@ -1,0 +1,392 @@
+// site/js/yew/hierarchy.js
+// Pure, DOM-free v2 hierarchy & property-closure data module.
+// Uses portable SPARQL 1.1 (no wikibase:label) so it runs on QLever (query-next, qlever.dev) and WDQS.
+
+const qidOf = (uri) => uri ? uri.split('/').pop() : null;
+
+/**
+ * Picks en -> mul -> all available labels (deduplicated by text, e.g. "Title (ja, ko)") -> fallbackQid.
+ */
+export function pickLabel(labelsObj, fallbackQid = '') {
+  if (!labelsObj || typeof labelsObj !== 'object') return fallbackQid;
+  if (labelsObj.en?.value) return labelsObj.en.value;
+  if (labelsObj.mul?.value) return labelsObj.mul.value;
+  const byValue = new Map();
+  for (const [lang, entry] of Object.entries(labelsObj)) {
+    const val = entry?.value;
+    if (!val) continue;
+    if (!byValue.has(val)) byValue.set(val, []);
+    byValue.get(val).push(lang);
+  }
+  if (byValue.size === 0) return fallbackQid;
+  return Array.from(byValue.entries())
+    .map(([val, langs]) => `${val} (${langs.join(', ')})`)
+    .join(' / ');
+}
+
+export function createHierarchyService({ sparql, transport = null, cache = null } = {}) {
+  async function getSequence(id) {
+    const query = `
+      SELECT ?rel ?item ?itemLabel WHERE {
+        VALUES ?id { wd:${id} }
+        {
+          ?id wdt:P155 ?item .
+          BIND("previous" AS ?rel)
+        } UNION {
+          ?id wdt:P156 ?item .
+          BIND("next" AS ?rel)
+        }
+        OPTIONAL { ?item rdfs:label ?itemLabel . FILTER(LANG(?itemLabel) = "en") }
+        OPTIONAL { ?item rdfs:label ?itemLabel . FILTER(LANG(?itemLabel) = "mul") }
+      }
+    `;
+    const { bindings, meta } = await sparql.select(query);
+    const out = {};
+    for (const row of bindings) {
+      const itemId = qidOf(row.item?.value);
+      if (!itemId) continue;
+      out[row.rel.value] = {
+        id: itemId,
+        label: row.itemLabel?.value || itemId,
+      };
+    }
+    return { data: out, meta };
+  }
+
+  async function getAncestry(id) {
+    const query = `
+      SELECT DISTINCT ?ancestor ?ancestorLabel WHERE {
+        wd:${id} (wdt:P361|wdt:P179)* ?ancestor .
+        FILTER(?ancestor != wd:${id})
+        OPTIONAL { ?ancestor rdfs:label ?ancestorLabel . FILTER(LANG(?ancestorLabel) = "en") }
+        OPTIONAL { ?ancestor rdfs:label ?ancestorLabel . FILTER(LANG(?ancestorLabel) = "mul") }
+      }
+    `;
+    const { bindings, meta } = await sparql.select(query);
+    const seen = new Set();
+    const out = [];
+    for (const r of bindings) {
+      const aid = qidOf(r.ancestor?.value);
+      if (!aid || seen.has(aid)) continue;
+      seen.add(aid);
+      out.push({ id: aid, label: r.ancestorLabel?.value || aid });
+    }
+    return { data: out, meta };
+  }
+
+  // Single-query root finder (replaces serial while-loop in v1)
+  async function getP527Roots(id) {
+    const query = `
+      SELECT DISTINCT ?root WHERE {
+        ?root wdt:P527* wd:${id} .
+        FILTER NOT EXISTS { ?super wdt:P527 ?root . }
+      }
+    `;
+    const { bindings, meta } = await sparql.select(query);
+    const roots = bindings.map(r => qidOf(r.root?.value)).filter(Boolean);
+    return { data: roots.length > 0 ? roots : [id], meta };
+  }
+
+  async function getP527Tree(rootId) {
+    const query = `
+      SELECT ?parent ?parentLabel ?child ?childLabel ?ordinal WHERE {
+        wd:${rootId} wdt:P527* ?parent .
+        ?parent p:P527 ?stmt .
+        ?stmt ps:P527 ?child .
+        OPTIONAL { ?stmt pq:P1545 ?ordinal . }
+        OPTIONAL { ?parent rdfs:label ?parentLabel . FILTER(LANG(?parentLabel) = "en") }
+        OPTIONAL { ?parent rdfs:label ?parentLabel . FILTER(LANG(?parentLabel) = "mul") }
+        OPTIONAL { ?child rdfs:label ?childLabel . FILTER(LANG(?childLabel) = "en") }
+        OPTIONAL { ?child rdfs:label ?childLabel . FILTER(LANG(?childLabel) = "mul") }
+      }
+      ORDER BY ?parent (xsd:integer(?ordinal)) ?childLabel
+    `;
+    const { bindings, meta } = await sparql.select(query);
+    // Deduplicate identical (parentId, childId) edges (fixes duped entries like Q662)
+    const seen = new Set();
+    const edges = [];
+    for (const r of bindings) {
+      const parentId = qidOf(r.parent?.value);
+      const childId = qidOf(r.child?.value);
+      if (!parentId || !childId) continue;
+      const edgeKey = `${parentId}->${childId}`;
+      if (seen.has(edgeKey)) continue;
+      seen.add(edgeKey);
+      edges.push({
+        parent: r.parentLabel?.value || parentId,
+        child: r.childLabel?.value || childId,
+        ordinal: r.ordinal?.value || null,
+        parentId,
+        childId,
+      });
+    }
+    return { data: edges, meta };
+  }
+
+  async function getFlatGroup(id) {
+    // Prefer P179 (part of the series) over P361 (part of) so e.g. Jaws picks Jaws franchise over National Film Registry
+    const containerQuery = `
+      SELECT DISTINCT ?container ?containerLabel ?prio WHERE {
+        { wd:${id} wdt:P179 ?container . BIND(1 AS ?prio) }
+        UNION
+        { wd:${id} wdt:P361 ?container . BIND(2 AS ?prio) }
+        OPTIONAL { ?container rdfs:label ?containerLabel . FILTER(LANG(?containerLabel) = "en") }
+        OPTIONAL { ?container rdfs:label ?containerLabel . FILTER(LANG(?containerLabel) = "mul") }
+      }
+      ORDER BY ?prio
+    `;
+    const cRes = await sparql.select(containerQuery);
+    if (cRes.bindings.length === 0) return { data: null, meta: cRes.meta };
+
+    const container = qidOf(cRes.bindings[0].container?.value);
+    const containerLabel = cRes.bindings[0].containerLabel?.value || container;
+
+    const askRes = await sparql.ask(`ASK { wd:${container} wdt:P527 ?x . }`);
+    if (askRes.boolean) return { data: null, meta: askRes.meta };
+
+    const membersQuery = `
+      SELECT ?item ?itemLabel ?ordinal WHERE {
+        { ?item wdt:P361 wd:${container} . }
+        UNION
+        { ?item wdt:P179 wd:${container} . }
+        OPTIONAL {
+          {
+            ?item p:P361 ?stmt .
+            ?stmt ps:P361 wd:${container} ; pq:P1545 ?ordinal .
+          } UNION {
+            ?item p:P179 ?stmt .
+            ?stmt ps:P179 wd:${container} ; pq:P1545 ?ordinal .
+          }
+        }
+        OPTIONAL { ?item rdfs:label ?itemLabel . FILTER(LANG(?itemLabel) = "en") }
+        OPTIONAL { ?item rdfs:label ?itemLabel . FILTER(LANG(?itemLabel) = "mul") }
+      }
+      ORDER BY (xsd:integer(?ordinal)) ?itemLabel
+    `;
+    const mRes = await sparql.select(membersQuery);
+    const seen = new Set();
+    const members = [];
+    for (const r of mRes.bindings) {
+      const itemId = qidOf(r.item?.value);
+      if (!itemId || seen.has(itemId)) continue;
+      seen.add(itemId);
+      members.push({
+        id: itemId,
+        label: r.itemLabel?.value || itemId,
+        ordinal: r.ordinal?.value || null,
+      });
+    }
+    return {
+      data: { container, containerLabel, members },
+      meta: mRes.meta,
+    };
+  }
+
+  async function fetchFreshHierarchy(entityId) {
+    const t0 = Date.now();
+    const [seqRes, ancRes, rootsRes, flatRes] = await Promise.all([
+      getSequence(entityId),
+      getAncestry(entityId),
+      getP527Roots(entityId),
+      getFlatGroup(entityId),
+    ]);
+
+    const treeResults = await Promise.all(rootsRes.data.map(root => getP527Tree(root)));
+    const structure = { trees: [] };
+    rootsRes.data.forEach((root, idx) => {
+      const edges = treeResults[idx].data;
+      if (edges.length > 0) {
+        structure.trees.push({ type: 'hierarchy', root, edges });
+      }
+    });
+
+    if (flatRes.data) {
+      structure.trees.push({
+        type: 'flat-collection',
+        container: flatRes.data.container,
+        containerLabel: flatRes.data.containerLabel,
+        members: flatRes.data.members,
+      });
+    }
+
+    const endpointsUsed = new Set([
+      seqRes.meta?.endpoint,
+      ancRes.meta?.endpoint,
+      rootsRes.meta?.endpoint,
+      flatRes.meta?.endpoint,
+      ...treeResults.map(t => t.meta?.endpoint),
+    ].filter(Boolean));
+
+    const result = {
+      entity: entityId,
+      sequence: seqRes.data,
+      ancestry: ancRes.data,
+      structure,
+      _meta: {
+        version: 'v2',
+        source: 'live',
+        endpoints: Array.from(endpointsUsed),
+        durationMs: Date.now() - t0,
+      },
+    };
+
+    // If any QIDs lacked both en and mul labels, batch-fetch all their language labels once
+    if (transport) {
+      await fillMissingLabelsAllLangs(result, transport);
+    }
+
+    return result;
+  }
+
+  async function fillMissingLabelsAllLangs(h, transportFn) {
+    const missing = new Set();
+    for (const rel of Object.values(h.sequence || {})) {
+      if (rel?.id && (!rel.label || rel.label === rel.id)) missing.add(rel.id);
+    }
+    for (const a of h.ancestry || []) {
+      if (a?.id && (!a.label || a.label === a.id)) missing.add(a.id);
+    }
+    for (const t of h.structure?.trees || []) {
+      if (t.type === 'hierarchy') {
+        for (const e of t.edges) {
+          if (e.parentId && (!e.parent || e.parent === e.parentId)) missing.add(e.parentId);
+          if (e.childId && (!e.child || e.child === e.childId)) missing.add(e.childId);
+        }
+      } else if (t.type === 'flat-collection') {
+        if (t.container && (!t.containerLabel || t.containerLabel === t.container)) missing.add(t.container);
+        for (const m of t.members) {
+          if (m.id && (!m.label || m.label === m.id)) missing.add(m.id);
+        }
+      }
+    }
+    if (missing.size === 0) return;
+
+    const ids = Array.from(missing);
+    const resolved = {};
+    for (let i = 0; i < ids.length; i += 50) {
+      const chunk = ids.slice(i, i + 50);
+      const url = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${chunk.join('|')}&props=labels&format=json&origin=*`;
+      try {
+        const res = await transportFn(url, { timeoutMs: 8000 });
+        if (!res.ok) continue;
+        const data = await res.json();
+        for (const [id, ent] of Object.entries(data.entities || {})) {
+          resolved[id] = pickLabel(ent.labels, id);
+        }
+      } catch {
+        // best-effort fallback
+      }
+    }
+
+    for (const rel of Object.values(h.sequence || {})) {
+      if (rel?.id && resolved[rel.id]) rel.label = resolved[rel.id];
+    }
+    for (const a of h.ancestry || []) {
+      if (a?.id && resolved[a.id]) a.label = resolved[a.id];
+    }
+    for (const t of h.structure?.trees || []) {
+      if (t.type === 'hierarchy') {
+        for (const e of t.edges) {
+          if (resolved[e.parentId]) e.parent = resolved[e.parentId];
+          if (resolved[e.childId]) e.child = resolved[e.childId];
+        }
+      } else if (t.type === 'flat-collection') {
+        if (resolved[t.container]) t.containerLabel = resolved[t.container];
+        for (const m of t.members) {
+          if (resolved[m.id]) m.label = resolved[m.id];
+        }
+      }
+    }
+  }
+
+  async function exploreHierarchy(entityId, { onRevalidate = null, onRevalidateError = null } = {}) {
+    const cacheKey = `yew:hierarchy:v2:${entityId}`;
+    if (cache) {
+      const hit = await cache.get(cacheKey);
+      if (hit && hit.fresh) {
+        return {
+          ...hit.data,
+          _meta: { ...(hit.data._meta || {}), source: 'cache-fresh', ageMs: hit.ageMs, cold: false },
+        };
+      }
+      if (hit && hit.stale) {
+        // Stale-while-revalidate: return immediately, refresh in background
+        const prevSig = JSON.stringify({
+          sequence: hit.data.sequence,
+          ancestry: hit.data.ancestry,
+          structure: hit.data.structure,
+        });
+        fetchFreshHierarchy(entityId)
+          .then(fresh => {
+            cache.set(cacheKey, fresh);
+            const nextSig = JSON.stringify({
+              sequence: fresh.sequence,
+              ancestry: fresh.ancestry,
+              structure: fresh.structure,
+            });
+            fresh._meta = {
+              ...(fresh._meta || {}),
+              source: nextSig === prevSig ? 'revalidated-same' : 'revalidated-updated',
+              cold: false,
+            };
+            if (onRevalidate) onRevalidate(fresh);
+          })
+          .catch(err => {
+            if (onRevalidateError) onRevalidateError(err);
+          });
+        return {
+          ...hit.data,
+          _meta: { ...(hit.data._meta || {}), source: 'cache-stale', ageMs: hit.ageMs, cold: false },
+        };
+      }
+    }
+
+    const fresh = await fetchFreshHierarchy(entityId);
+    fresh._meta = { ...(fresh._meta || {}), cold: true };
+    if (cache) await cache.set(cacheKey, fresh);
+    return fresh;
+  }
+
+  async function getPropertyClosure(propertyIds) {
+    if (!propertyIds || propertyIds.length === 0) return {};
+    const sorted = [...new Set(propertyIds)].sort();
+    const cacheKey = `yew:propclosure:v2:${sorted.join(',')}`;
+    if (cache) {
+      const hit = await cache.get(cacheKey);
+      if (hit && (hit.fresh || hit.stale)) {
+        if (hit.stale) {
+          fetchPropertyClosure(sorted).then(fresh => cache.set(cacheKey, fresh)).catch(() => {});
+        }
+        return hit.data;
+      }
+    }
+    const fresh = await fetchPropertyClosure(sorted);
+    if (cache) await cache.set(cacheKey, fresh);
+    return fresh;
+  }
+
+  async function fetchPropertyClosure(propertyIds) {
+    const valuesStr = propertyIds.map(id => `wd:${id}`).join(' ');
+    const query = `
+      SELECT DISTINCT ?property ?parent WHERE {
+        VALUES ?property { ${valuesStr} }
+        ?property wdt:P31/wdt:P279* ?parent .
+      }
+    `;
+    const { bindings } = await sparql.select(query);
+    const closure = {};
+    for (const b of bindings) {
+      const propId = qidOf(b.property?.value);
+      const parentId = qidOf(b.parent?.value);
+      if (!propId || !parentId) continue;
+      if (!closure[propId]) closure[propId] = new Set();
+      closure[propId].add(parentId);
+    }
+    for (const prop of Object.keys(closure)) {
+      closure[prop] = Array.from(closure[prop]);
+    }
+    return closure;
+  }
+
+  return { exploreHierarchy, getPropertyClosure };
+}
