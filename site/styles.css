@@ -923,12 +923,27 @@ body.has-entity #searchDetails[open] #searchInput::placeholder {
 body.has-entity #searchDetails[open] #searchButton {
   color: var(--muted);
 }
+#searchClearButton {
+  flex-shrink: 0;
+  font-size: 13px;
+  line-height: 1;
+  padding: 0.1rem 0.28rem;
+  background: transparent;
+  border: none;
+  color: var(--muted);
+}
+#searchClearButton:hover {
+  color: var(--accent);
+}
+#searchInput:placeholder-shown + #searchClearButton {
+  display: none;
+}
 #searchCloseButton {
   display: none;
   flex-shrink: 0;
-  font-size: 14px;
+  font-size: 10px;
   line-height: 1;
-  padding: 0.1rem 0.35rem;
+  padding: 0.15rem 0.35rem;
   background: transparent;
   border: none;
   color: var(--muted);

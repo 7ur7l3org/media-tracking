@@ -187,6 +187,16 @@ document.getElementById('searchButton').addEventListener('click', function(e) {
   performSearch(document.getElementById('searchInput').value.trim(), 0);
 });
 
+document.getElementById('searchClearButton')?.addEventListener('click', function(e) {
+  e.preventDefault();
+  e.stopPropagation();
+  const inp = document.getElementById('searchInput');
+  if (inp) {
+    inp.value = '';
+    inp.focus();
+  }
+});
+
 document.getElementById('searchCloseButton')?.addEventListener('click', function(e) {
   e.preventDefault();
   e.stopPropagation();
