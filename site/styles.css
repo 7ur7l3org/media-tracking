@@ -864,7 +864,7 @@ body.has-entity .entity-hero-inner {
 :root[data-has-entity="1"] #searchDetails,
 body.has-entity #searchDetails {
   position: absolute;
-  top: 2.35rem;
+  top: 3.1rem;
   left: max(var(--page-gutter), calc((100% - 1100px) / 2 + var(--page-gutter)));
   right: auto;
   z-index: 30;
