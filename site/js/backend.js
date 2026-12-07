@@ -183,7 +183,36 @@ function renderBackendDetails(qid) {
   const data = (backendData.media && backendData.media[key])
     ? backendData.media[key]
     : { meta: {}, consumptions: [], "queue-votes": {} };
-  let html = "<div id='backendDetails'>";
+
+  const consumptionCount = Array.isArray(data.consumptions) ? data.consumptions.length : 0;
+  const qVotesObj = data["queue-votes"] || {};
+  const queueVoteCount = Object.values(qVotesObj).reduce((acc, arr) => acc + (Array.isArray(arr) ? arr.length : 0), 0);
+
+  const pills = [];
+  if (consumptionCount > 0) {
+    pills.push(`<span class="pill-consumed">${consumptionCount} consumed</span>`);
+  }
+  if (queueVoteCount > 0) {
+    pills.push(`<span class="pill-queued">${queueVoteCount} queued</span>`);
+  }
+  if (pills.length === 0) {
+    pills.push(`<span class="section-count">not tracked</span>`);
+  }
+
+  // Keep open if user already had tracking expanded on this entity (e.g. after adding/deleting an entry)
+  const wasOpen = document.getElementById('trackingDetails')?.open && window._lastTrackingQid === qid;
+  window._lastTrackingQid = qid;
+
+  let html = `<div id="backendDetails">
+    <details id="trackingDetails" class="tracking-details"${wasOpen ? " open" : ""}>
+      <summary>
+        <span class="summary-left">
+          <span class="section-label">Tracking</span>
+          ${pills.join(' ')}
+        </span>
+        <span class="chevron">▼</span>
+      </summary>
+      <div class="tracking-body">`;
 
   // Consumptions Table
   html += `<table class="backend-table consumptions-table">
@@ -277,7 +306,7 @@ function renderBackendDetails(qid) {
            </tr>`;
   html += "</tbody></table>";
 
-  html += "</div>";
+  html += "</div></details></div>";
   return html;
 }
 

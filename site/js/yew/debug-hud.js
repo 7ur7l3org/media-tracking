@@ -230,6 +230,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
 
     const edgeOn = Boolean(window.yew?.getConfig?.().useEdgeCache);
     const savedTheme = (() => { try { return localStorage.getItem('theme') || ''; } catch { return ''; } })();
+    const inlineIdsMode = (() => { try { return localStorage.getItem('ueue.inlineIds') === 'sup' ? 'sup' : 'off'; } catch { return 'off'; } })();
     const tvdbKey = (() => { try { return localStorage.getItem('ueue.tvdbKey') || ''; } catch { return ''; } })();
     const toolsBar = `
       <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;">
@@ -241,6 +242,11 @@ export function initDebugHud({ sparql, onEvent = null }) {
           <button type="button" data-act="theme" data-val="" ${savedTheme === '' ? 'style="border-color:var(--accent);color:var(--accent);"' : ''}>Auto</button>
           <button type="button" data-act="theme" data-val="dark" ${savedTheme === 'dark' ? 'style="border-color:var(--accent);color:var(--accent);"' : ''}>Dark</button>
           <button type="button" data-act="theme" data-val="light" ${savedTheme === 'light' ? 'style="border-color:var(--accent);color:var(--accent);"' : ''}>Light</button>
+        </span>
+        <span style="display:inline-flex;align-items:center;gap:4px;">
+          IDs/sqid:
+          <button type="button" data-act="inline-ids" data-val="off" ${inlineIdsMode === 'off' ? 'style="border-color:var(--accent);color:var(--accent);"' : ''}>Off</button>
+          <button type="button" data-act="inline-ids" data-val="sup" ${inlineIdsMode === 'sup' ? 'style="border-color:var(--accent);color:var(--accent);"' : ''}>Sup</button>
         </span>
         <button type="button" data-act="reload-assets" title="Force browser to re-fetch all JS/HTML assets">↻ Reload Assets</button>
         <a href="test.html" style="margin-left:auto;">[test.html]</a>
@@ -335,6 +341,12 @@ export function initDebugHud({ sparql, onEvent = null }) {
       const val = btn.getAttribute('data-val') || '';
       if (window.setTheme) window.setTheme(val);
       lastNotice = `Theme set to ${val || 'auto (system)'}`;
+      render();
+    }));
+    container.querySelectorAll('[data-act="inline-ids"]').forEach(btn => btn.addEventListener('click', () => {
+      const val = btn.getAttribute('data-val') || 'off';
+      if (window.setInlineIdsMode) window.setInlineIdsMode(val);
+      lastNotice = `Inline IDs/sqid set to ${val}`;
       render();
     }));
     container.querySelector('[data-act="tvdb-save"]')?.addEventListener('click', () => {
