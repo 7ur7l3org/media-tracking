@@ -47,7 +47,20 @@ function updateSystemThemeListener() {
 
 applyTheme(localStorage.getItem("theme"));
 
+// Inline QID/sqid/wikidata superscript visibility ('off' by default, 'sup' for subtle superscripts)
+function applyInlineIdsMode(mode) {
+  const m = mode === "sup" ? "sup" : "off";
+  document.documentElement.setAttribute("data-inline-ids", m);
+}
+function setInlineIdsMode(mode) {
+  const m = mode === "sup" ? "sup" : "off";
+  try { localStorage.setItem("ueue.inlineIds", m); } catch {}
+  applyInlineIdsMode(m);
+}
+applyInlineIdsMode(localStorage.getItem("ueue.inlineIds"));
+
 // Ensure updateSystemThemeListener() is called at least once on load (e.g. if using system theme preference, watch it if it changes)
 updateSystemThemeListener();
 
 window.setTheme = setTheme;
+window.setInlineIdsMode = setInlineIdsMode;
