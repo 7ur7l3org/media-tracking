@@ -37,20 +37,21 @@ In-place evolution of `media-tracking` (`mattress` branch). Reference prototypes
 - [ ] Prod telemetry collector endpoint (track cold-load frequency & latency in practice)
 - [ ] Optional CF edge SWR for `properties` / `wbgetentities` if cold properties loads stay sluggish
 
-### Phase 2 — Search, cover art & `yew`/`ueue` UX
-- [ ] **Explore Wikimedia Vector Search API + Wikibase GraphQL API** (high excitement! semantic/typo-tolerant search without Google API keys + cleaner entity graph fetches)
-- [ ] Pluggable `search` seam (`v1` mwapi vs. `v2` Wikidata Vector Search / Google/Serper / direct MediaWiki API) + fix spacebar `<details>` bug + strip `/index.html` from internal links
-- [ ] Pluggable `coverArt` async slot (Wikipedia `pageimages` zero-token default + optional TVDB/TMDB)
+### Phase 2 — Cover Art & UI Polish (active!)
+- [ ] Pluggable `coverArt` async slot (Wikipedia `pageimages` zero-token default + optional TVDB/TMDB) + *Drive My Car*-inspired hero/backdrop visual polish
 - [ ] Clean `yew` (logged-out) vs. `ueue` (logged-in) UI separation + series descriptions + copy buttons
-- [ ] Evaluate utility of adding `[reasonator]` / `[scholia]` links alongside `[sqid][wikidata]`
-- [ ] Search regression test list (`selfie`, `spy game`, `dr stone`, `"nathan for you"`, `"chasing secrets"`, `i am sam`, `seinfelt`, `monagatari`, etc.)
+- [ ] Quick UX polish: fix spacebar `<details>` bug, strip `/index.html` from internal links
 
-### Phase 3 — Git sync reliability, config repo & zero-trust transport
+### Phase 3 — Git sync reliability, data recovery, auth & zero-trust transport
+- [ ] **HIGH PRIO DATA RECOVERY:** Audit `7ur7l3org/tracking-repo` git history for any clobbered/lost `ueue-media-tracking.json` consumptions/votes & merge/recover cleanly
 - [ ] Serialize git sync operations (fix `lightning-fs` mutex timeouts & concurrent `cannot lock ref` / orphan branch creation)
 - [ ] Never nuke/re-init repo on JSON syntax error; nuke local repo cleanly on logout; add "reset to mistress" button
-- [ ] Repo-backed `config.json` + private extension/plugin loading
-- [ ] Explore GitHub App / Device Flow auth + Wisp/Epoxy TLS-in-WASM transport
+- [ ] Repo-backed `config.json` + synced private API tokens (TVDB/TMDB/etc.) + private extension/plugin loading
+- [ ] Explore proper GitHub App / Device Flow auth + Wisp/Epoxy TLS-in-WASM transport (eliminating plaintext CORS proxy)
 
-### Phase 4 — Optional SSR & public edge caching
+### Phase 4 — Search, Upstream Wikidata Contribution & Optional SSR
+- [ ] **Explore Wikimedia Vector Search API + Wikibase GraphQL API** (semantic/typo-tolerant search without Google API keys + cleaner entity graph fetches)
+- [ ] Pluggable `search` seam (`v1` mwapi vs. `v2` Wikidata Vector Search / Google/Serper / direct MediaWiki API) + search regression suite (`selfie`, `spy game`, `dr stone`, `"nathan for you"`, `"chasing secrets"`, `i am sam`, `seinfelt`, `monagatari`, etc.)
+- [ ] Upstream Wikidata contribution helpers (pre-filled create/edit links, QuickStatements, gap surfacing)
+- [ ] Evaluate utility of `[reasonator]` / `[scholia]` links alongside `[sqid][wikidata]`
 - [ ] Reuse pure `site/js/yew/` modules in Cloudflare Worker for public SSR / SEO / Discord OpenGraph previews
-- [ ] Evaluate optional public edge cache (CF Worker KV/D1 or phone-VPS) if client-side QLever + SWR isn't fast enough
