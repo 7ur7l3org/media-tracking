@@ -555,10 +555,14 @@ ul > details {
   padding: 0;
 }
 .current-entry > a {
-  color: var(--text);
+  color: #1f4f7a;
   text-decoration: underline;
   text-underline-offset: 3px;
-  text-decoration-color: var(--muted);
+  text-decoration-color: rgba(45, 95, 139, 0.45);
+}
+:root[data-theme="dark"] .current-entry > a {
+  color: #a4c2de;
+  text-decoration-color: rgba(164, 194, 222, 0.5);
 }
 .toggle-date {
   cursor: var(--toggle-date-cursor);
