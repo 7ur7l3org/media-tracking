@@ -220,7 +220,8 @@ export function initDebugHud({ sparql, onEvent = null }) {
     const staleWarn = isStale
       ? ` <span style="color:#e67e22;font-weight:bold;">(stale! expected ${expectedFingerprint})</span> <button type="button" data-act="reload-assets">↻ Reload</button>`
       : '';
-    summaryEl.innerHTML = `Settings <span class="small-id" style="margin-left:6px;" title="Build timestamp, live JS SHA-256 roll-up, and git commit">${versionParts}${staleWarn}</span> <button type="button" data-act="copy-code" title="Copy version info">Copy</button>`;
+    const copyIcon = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+    summaryEl.innerHTML = `Settings <span class="small-id" style="margin-left:6px;" title="Build timestamp, live JS SHA-256 roll-up, and git commit">${versionParts}${staleWarn}</span> <button type="button" class="btn-ghost" data-act="copy-code" title="Copy version info" aria-label="Copy version info" style="padding:1px 4px;margin-left:2px;">${copyIcon}</button>`;
 
     if (!open) {
       hudTop.innerHTML = lastNotice ? `<div style="margin-top:4px;opacity:0.8;">${lastNotice}</div>` : '';
