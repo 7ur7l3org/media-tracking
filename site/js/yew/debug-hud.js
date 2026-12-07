@@ -72,10 +72,20 @@ export function initDebugHud({ sparql, onEvent = null }) {
   const opsLog = [];       // [{ ts, line }]
   let lastNotice = '';
   let codeFingerprint = '…';
-  let codeFilesCount = 0;
+  let buildMeta = '';
 
   async function computeCodeFingerprint() {
-    if (!crypto?.subtle) { codeFingerprint = 'n/a'; return; }
+    // Load build-info.json (commit + timestamp)
+    try {
+      const biRes = await fetch('build-info.json', { cache: 'no-store' });
+      if (biRes.ok) {
+        const bi = await biRes.json();
+        const shortTime = (bi.time || '').replace('T', ' ').slice(0, 16);
+        buildMeta = [bi.commit, shortTime].filter(Boolean).join(' · ');
+      }
+    } catch {}
+
+    if (!crypto?.subtle) { codeFingerprint = 'n/a'; render(); return; }
     try {
       const yewFiles = [
         'js/yew/bridge.js',
@@ -98,7 +108,6 @@ export function initDebugHud({ sparql, onEvent = null }) {
       const digest = await crypto.subtle.digest('SHA-256', bytes);
       const hex = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
       codeFingerprint = hex.slice(0, 8);
-      codeFilesCount = files.length;
       render();
     } catch {
       codeFingerprint = 'err';
@@ -128,7 +137,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
         <button type="button" data-act="toggle">${open ? '▼ Hide Debug HUD' : '▶ Debug HUD'}</button>
         <label style="cursor:pointer;"><input type="checkbox" data-act="eruda" ${erudaOn ? 'checked' : ''}> Eruda on load</label>
         <button type="button" data-act="nuke">Nuke Cache</button>
-        <span class="small-id" title="Live SHA-256 roll-up of loaded JS files">code: <code>${codeFingerprint}</code>${codeFilesCount ? ` (${codeFilesCount})` : ''}</span>
+        <span class="small-id" title="Live SHA-256 roll-up of loaded JS files + build stamp">code: <code>${codeFingerprint}</code>${buildMeta ? ` · ${buildMeta}` : ''}</span>
         <a href="test.html" style="margin-left:auto;">[test.html]</a>
       </div>
     `;
