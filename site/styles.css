@@ -498,6 +498,28 @@ ul.parts-tree,
   padding: 0.25rem 0;
   border-bottom: 1px solid rgba(128, 128, 140, 0.12);
 }
+.parts-tree li.parts-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.parts-row-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.parts-row-badges {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-left: auto;
+}
+.parts-row-badges .backend-stat {
+  margin-left: 0;
+}
 .parts-tree li:last-child {
   border-bottom: none;
 }

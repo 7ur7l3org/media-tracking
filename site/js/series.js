@@ -545,11 +545,8 @@ async function renderPartsTree(qid, currentQid, hierarchy = null, backend = null
         const mainLink  = `<a href="?id=${child.childId}">${child.child}</a>${qSup}`;
 
         const statsObj  = await SeriesDataAPI.getBackendStatsForQid(child.childId, backend);
-        const lineBody  = statsObj.isQueued
-                          ? `<span class="queued-line">${mainLink}${statsObj.statsHTML}</span>`
-                          : mainLink + statsObj.statsHTML;
-
-        const lineText  = `${ordinal}${isCurrent ? "<strong class='current-entry'>" : ""}${lineBody}${isCurrent ? " ⟵</strong>" : ""}`;
+        const titleHtml = `${ordinal}${isCurrent ? "<strong class='current-entry'>" : ""}${mainLink}${isCurrent ? "</strong>" : ""}`;
+        const statsHtml = statsObj.statsHTML || "";
 
         const childHtml = await renderPartsTree(child.childId, currentQid, hierarchy, backend);
 
@@ -562,13 +559,15 @@ async function renderPartsTree(qid, currentQid, hierarchy = null, backend = null
                         backend, hierarchy, adjacency);
           if (agg.total > 0) {
             const pct = ((agg.consumed / agg.total) * 100).toFixed(1);
-            aggText = `<span class="consumption-agg">consumed ${agg.consumed}/${agg.total} (${pct}%)</span>`;
+            aggText = `<span class="consumption-agg">${agg.consumed}/${agg.total} (${pct}%)</span>`;
           }
+          const rightSide = (statsHtml || aggText) ? `<span class="parts-row-badges">${statsHtml}${aggText}</span>` : "";
           html += `<details class="parts-tree"${openAttr}>
-                    <summary>${lineText}${aggText}</summary>${childHtml}
+                    <summary><span class="parts-row-title">${titleHtml}</span>${rightSide}</summary>${childHtml}
                   </details>`;
         } else {
-          html += `<li>${lineText}</li>`;
+          const rightSide = statsHtml ? `<span class="parts-row-badges">${statsHtml}</span>` : "";
+          html += `<li class="parts-row"><span class="parts-row-title">${titleHtml}</span>${rightSide}</li>`;
         }
       }
       html += "</ul>";
