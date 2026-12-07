@@ -169,14 +169,31 @@ export function initDebugHud({ sparql, onEvent = null }) {
     return new Date().toLocaleTimeString();
   }
 
-  const container = document.createElement('div');
+  const container = document.createElement('details');
   container.id = 'yewDebugHud';
+  container.open = open;
   container.style.cssText = 'margin:12px 0;padding:8px;border:1px solid #666;border-radius:6px;font-family:monospace;font-size:12px;';
 
+  const summaryEl = document.createElement('summary');
+  summaryEl.style.cssText = 'cursor:pointer;';
   const hudTop = document.createElement('div');
   const hudExtra = document.createElement('div');
   hudExtra.style.cssText = 'margin-top:8px;';
-  container.append(hudTop, hudExtra);
+  container.append(summaryEl, hudTop, hudExtra);
+
+  container.addEventListener('toggle', () => {
+    open = container.open;
+    writeBool(DEBUG_KEY, open);
+    if (open) refreshCacheStats();
+    try {
+      const u = new URL(location.href);
+      if (u.searchParams.has('debug')) {
+        u.searchParams.delete('debug');
+        history.replaceState({}, '', u.pathname + u.search + u.hash);
+      }
+    } catch {}
+    render();
+  });
 
   function mount() {
     const footer = document.querySelector('footer.git-info') || document.body;
@@ -202,18 +219,10 @@ export function initDebugHud({ sparql, onEvent = null }) {
     const staleWarn = isStale
       ? ` <span style="color:#e67e22;font-weight:bold;">(stale! expected ${expectedFingerprint})</span> <button type="button" data-act="reload-assets">↻ Reload</button>`
       : '';
-    const headerBar = `
-      <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
-        <button type="button" data-act="toggle">${open ? '▼ Settings' : '▶ Settings'}</button>
-        <span class="small-id" title="Build timestamp, live JS SHA-256 roll-up, and git commit">${versionParts}${staleWarn}</span>
-        <button type="button" data-act="copy-code" title="Copy version info">Copy</button>
-      </div>
-    `;
-
-    hudExtra.style.display = open ? 'block' : 'none';
+    summaryEl.innerHTML = `Settings <span class="small-id" style="margin-left:6px;" title="Build timestamp, live JS SHA-256 roll-up, and git commit">${versionParts}${staleWarn}</span> <button type="button" data-act="copy-code" title="Copy version info">Copy</button>`;
 
     if (!open) {
-      hudTop.innerHTML = headerBar + (lastNotice ? `<div style="margin-top:4px;opacity:0.8;">${lastNotice}</div>` : '');
+      hudTop.innerHTML = lastNotice ? `<div style="margin-top:4px;opacity:0.8;">${lastNotice}</div>` : '';
       bindEvents();
       return;
     }
@@ -267,7 +276,6 @@ export function initDebugHud({ sparql, onEvent = null }) {
     }).join('') || '<tr><td colspan="2">(no entity loaded yet)</td></tr>';
 
     hudTop.innerHTML = `
-      ${headerBar}
       ${toolsBar}
       ${lastNotice ? `<div style="margin-top:6px;color:#0a0;">${lastNotice}</div>` : ''}
       ${cacheSection}
@@ -300,20 +308,6 @@ export function initDebugHud({ sparql, onEvent = null }) {
       opsLog.length = 0;
       render();
     });
-    container.querySelector('[data-act="toggle"]')?.addEventListener('click', () => {
-      open = !open;
-      writeBool(DEBUG_KEY, open);
-      if (open) refreshCacheStats();
-      // Clear ?debug=... from URL so refreshing respects the saved toggle
-      try {
-        const u = new URL(location.href);
-        if (u.searchParams.has('debug')) {
-          u.searchParams.delete('debug');
-          history.replaceState({}, '', u.pathname + u.search + u.hash);
-        }
-      } catch {}
-      render();
-    });
     container.querySelector('[data-act="eruda"]')?.addEventListener('change', (e) => {
       erudaOn = e.target.checked;
       writeBool(ERUDA_KEY, erudaOn);
@@ -333,7 +327,9 @@ export function initDebugHud({ sparql, onEvent = null }) {
       if (qid && window.reloadSeriesSlot) window.reloadSeriesSlot(qid, false);
       render();
     });
-    container.querySelector('[data-act="copy-code"]')?.addEventListener('click', async () => {
+    container.querySelector('[data-act="copy-code"]')?.addEventListener('click', async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
       const text = [
         buildTime ? `version: ${buildTime}` : '',
         `sha: ${codeFingerprint}`,
@@ -347,7 +343,9 @@ export function initDebugHud({ sparql, onEvent = null }) {
       }
       render();
     });
-    container.querySelector('[data-act="reload-assets"]')?.addEventListener('click', async () => {
+    container.querySelectorAll('[data-act="reload-assets"]').forEach(btn => btn.addEventListener('click', async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
       lastNotice = 'Reloading all assets from network…';
       render();
       try {
@@ -362,7 +360,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
         await Promise.all(targets.map(u => fetch(u, { cache: 'reload' }).catch(() => {})));
       } catch {}
       location.reload();
-    });
+    }));
     container.querySelector('[data-act="clear-wd"]')?.addEventListener('click', async () => {
       const r = await clearObjectStore('wikidataCache', 'cache');
       lastNotice = `Cleared: ${r}`;
