@@ -125,9 +125,19 @@ export function initDebugHud({ sparql, onEvent = null }) {
   container.id = 'yewDebugHud';
   container.style.cssText = 'margin:12px 0;padding:8px;border:1px solid #666;border-radius:6px;font-family:monospace;font-size:12px;';
 
+  const hudTop = document.createElement('div');
+  const hudExtra = document.createElement('div');
+  hudExtra.style.cssText = 'margin-top:8px;';
+  container.append(hudTop, hudExtra);
+
   function mount() {
     const footer = document.querySelector('footer.git-info') || document.body;
     if (!container.parentNode) footer.append(container);
+    // Tuck existing #gitLog and #authFooter into the static hudExtra slot (never wiped on re-render)
+    const gitLog = document.getElementById('gitLog');
+    const authFooter = document.getElementById('authFooter');
+    if (gitLog && gitLog.parentNode !== hudExtra) hudExtra.append(gitLog);
+    if (authFooter && authFooter.parentNode !== hudExtra) hudExtra.append(authFooter);
     render();
     computeCodeFingerprint();
   }
@@ -150,8 +160,10 @@ export function initDebugHud({ sparql, onEvent = null }) {
       </div>
     `;
 
+    hudExtra.style.display = open ? 'block' : 'none';
+
     if (!open) {
-      container.innerHTML = controls + (lastNotice ? `<div style="margin-top:4px;opacity:0.8;">${lastNotice}</div>` : '');
+      hudTop.innerHTML = controls + (lastNotice ? `<div style="margin-top:4px;opacity:0.8;">${lastNotice}</div>` : '');
       bindEvents();
       return;
     }
@@ -171,7 +183,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
       return `<tr><td>${name}</td><td>${info}</td></tr>`;
     }).join('') || '<tr><td colspan="2">(no entity loaded yet)</td></tr>';
 
-    container.innerHTML = `
+    hudTop.innerHTML = `
       ${controls}
       ${lastNotice ? `<div style="margin-top:6px;color:#0a0;">${lastNotice}</div>` : ''}
       <div style="margin-top:8px;">
