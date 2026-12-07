@@ -254,10 +254,13 @@ function renderBackendDetails(qid) {
     const d = new Date(iso);
     if (isNaN(d)) return String(iso || '');
     const p = (n) => String(n).padStart(2, '0');
+    const h24 = d.getHours();
+    const ampm = h24 >= 12 ? 'PM' : 'AM';
+    const h12 = h24 % 12 || 12;
     const tz = Intl.DateTimeFormat('en-US', { timeZoneName: 'short' })
       .formatToParts(d)
       .find(part => part.type === 'timeZoneName')?.value || '';
-    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}${tz ? ' ' + tz : ''}`;
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(h12)}:${p(d.getMinutes())}:${p(d.getSeconds())} ${ampm}${tz ? ' ' + tz : ''}`;
   };
 
   if (data.consumptions && data.consumptions.length > 0) {
