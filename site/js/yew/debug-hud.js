@@ -411,7 +411,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
         const scriptSrcs = Array.from(document.querySelectorAll('script[src]'))
           .map(s => s.getAttribute('src'))
           .filter(s => s && s.startsWith('js/'));
-        const targets = Array.from(new Set([location.pathname || '/', 'styles.css', 'build-info.json', ...scriptSrcs, ...yewFiles]));
+        const targets = Array.from(new Set([location.pathname || '/', 'styles.css', 'styles.css?v=2', 'build-info.json', ...scriptSrcs, ...yewFiles]));
         await Promise.all(targets.map(u => fetch(u, { cache: 'reload' }).catch(() => {})));
       } catch {}
       location.reload();

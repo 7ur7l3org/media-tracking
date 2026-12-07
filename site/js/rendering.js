@@ -67,86 +67,85 @@ async function renderIdentifiers(entity, qid) {
     grouped[group].push(row);
   });
 
-  // Prioritize key properties at the top of Creative Work so the 6-row default preview is high-signal
+  // Prioritize key properties at the top of Creative Work & Authority Control so the default previews are high-signal
   const CREATIVE_PRIORITY = [
     'P31', 'P136', 'P57', 'P50', 'P170', 'P58', 'P577', 'P2047',
     'P495', 'P364', 'P161', 'P179', 'P361', 'P166',
   ];
-  grouped.creative.sort((a, b) => {
-    const ia = CREATIVE_PRIORITY.indexOf(a.prop);
-    const ib = CREATIVE_PRIORITY.indexOf(b.prop);
+  const AUTHORITY_PRIORITY = [
+    'P345', 'P4947', 'P4983', 'P12196', 'P4835', 'P6127', 'P1258',
+    'P1712', 'P2969', 'P4086', 'P4087', 'P1733', 'P436', 'P434', 'P214', 'P244',
+  ];
+  const sortByPriority = (arr, prio) => arr.sort((a, b) => {
+    const ia = prio.indexOf(a.prop);
+    const ib = prio.indexOf(b.prop);
     if (ia !== -1 && ib !== -1) return ia - ib;
     if (ia !== -1) return -1;
     if (ib !== -1) return 1;
     return 0;
   });
+  sortByPriority(grouped.creative, CREATIVE_PRIORITY);
+  sortByPriority(grouped.authority, AUTHORITY_PRIORITY);
 
-  let tableHtml = `<table class="properties-table" id="propertiesContainer">
-      <thead>
-        <tr>
-          <th colspan="2">
-            <div class="section-header-flex">
-              <span>Properties</span>
-              <button type="button" class="btn-ghost" onclick="toggleDetails('propertiesContainer', this)">expand all</button>
-            </div>
-          </th>
-        </tr>
-      </thead>
-      <tbody>`;
-    function renderGroup(groupId, groupTitle, refQid, defaultOpen = false, previewLimit = 0) {
-      if (!grouped[groupId] || grouped[groupId].length === 0) return "";
-      const rows = grouped[groupId];
-      const count = rows.length;
-      const hasMore = previewLimit > 0 && count > previewLimit;
-      let refLinks = refQid
-        ? `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/${refQid}" target="_blank" rel="noopener">${refQid}</a>·<a href="https://sqid.toolforge.org/#/view?id=${refQid}" target="_blank" rel="noopener">sqid</a></sup>`
-        : "";
-      let html = `<tr class="group-header"><td colspan="2">
-          <details class="group-details${hasMore ? "" : " is-expanded"}"${defaultOpen ? " open" : ""}>
-            <summary>
-              <span class="summary-left">
-                <span class="section-label">${groupTitle}</span>
-                <span class="section-count">${count}</span>${refLinks}
-              </span>
-              <span class="chevron">▼</span>
-            </summary>`;
-      html += `<table>`;
-      rows.forEach((row, idx) => {
-        const propDef = propDefinitions[row.prop];
-        const humanName = propDef ? propDef.label : row.prop;
-        const propSup = `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/Property:${row.prop}" target="_blank" rel="noopener">${row.prop}</a>·<a href="https://sqid.toolforge.org/#/view?id=${row.prop}" target="_blank" rel="noopener">sqid</a></sup>`;
-        let cellContent = "";
-        row.values.forEach(val => {
-          if (val.type === "wikidata") {
-            const itemLabel = itemLabels[val.qid] || val.qid;
-            const itemSup = `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/${val.qid}" target="_blank" rel="noopener">${val.qid}</a>·<a href="https://sqid.toolforge.org/#/view?id=${val.qid}" target="_blank" rel="noopener">sqid</a></sup>`;
-            cellContent += `<a href="?id=${val.qid}">${itemLabel}</a>${itemSup}, `;
+  let html = `<div id="propertiesContainer" class="properties-sections">
+      <div class="properties-toolbar">
+        <span class="section-label">Properties</span>
+        <button type="button" class="btn-ghost" onclick="toggleDetails('propertiesContainer', this)">expand all</button>
+      </div>`;
+  function renderGroup(groupId, groupTitle, refQid, defaultOpen = false, previewLimit = 0) {
+    if (!grouped[groupId] || grouped[groupId].length === 0) return "";
+    const rows = grouped[groupId];
+    const count = rows.length;
+    const hasMore = previewLimit > 0 && count > previewLimit;
+    let refLinks = refQid
+      ? `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/${refQid}" target="_blank" rel="noopener">${refQid}</a>·<a href="https://sqid.toolforge.org/#/view?id=${refQid}" target="_blank" rel="noopener">sqid</a></sup>`
+      : "";
+    let sec = `<div class="prop-section">
+        <details class="group-details${hasMore ? "" : " is-expanded"}"${defaultOpen ? " open" : ""}>
+          <summary>
+            <span class="summary-left">
+              <span class="section-label">${groupTitle}</span>
+              <span class="section-count">${count}</span>${refLinks}
+            </span>
+            <span class="chevron">▼</span>
+          </summary>
+          <table>`;
+    rows.forEach((row, idx) => {
+      const propDef = propDefinitions[row.prop];
+      const humanName = propDef ? propDef.label : row.prop;
+      const propSup = `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/Property:${row.prop}" target="_blank" rel="noopener">${row.prop}</a>·<a href="https://sqid.toolforge.org/#/view?id=${row.prop}" target="_blank" rel="noopener">sqid</a></sup>`;
+      let cellContent = "";
+      row.values.forEach(val => {
+        if (val.type === "wikidata") {
+          const itemLabel = itemLabels[val.qid] || val.qid;
+          const itemSup = `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/${val.qid}" target="_blank" rel="noopener">${val.qid}</a>·<a href="https://sqid.toolforge.org/#/view?id=${val.qid}" target="_blank" rel="noopener">sqid</a></sup>`;
+          cellContent += `<a href="?id=${val.qid}">${itemLabel}</a>${itemSup}, `;
+        } else {
+          if (val.hyperlink) {
+            cellContent += `<a href="${val.hyperlink}" target="_blank" rel="noopener">${val.display}</a>, `;
           } else {
-            if (val.hyperlink) {
-              cellContent += `<a href="${val.hyperlink}" target="_blank" rel="noopener">${val.display}</a>, `;
-            } else {
-              cellContent += `${val.display}, `;
-            }
+            cellContent += `${val.display}, `;
           }
-        });
-        cellContent = cellContent.replace(/, $/, "");
-        const extraClass = (hasMore && idx >= previewLimit) ? ' class="prop-row-extra"' : '';
-        html += `<tr${extraClass}><td><a href="https://www.wikidata.org/wiki/Property:${row.prop}" target="_blank" rel="noopener" style="color:inherit;">${humanName}</a>${propSup}</td><td>${cellContent}</td></tr>`;
+        }
       });
-      if (hasMore) {
-        const hiddenCount = count - previewLimit;
-        html += `<tr class="show-more-row"><td colspan="2">
-          <button type="button" class="show-more-btn" data-total="${count}" data-hidden="${hiddenCount}" onclick="togglePropPreview(this)">Show all ${count} properties (+${hiddenCount}) ↓</button>
-        </td></tr>`;
-      }
-      html += `</table></details></td></tr>`;
-      return html;
+      cellContent = cellContent.replace(/, $/, "");
+      const extraClass = (hasMore && idx >= previewLimit) ? ' class="prop-row-extra"' : '';
+      sec += `<tr${extraClass}><td><a href="https://www.wikidata.org/wiki/Property:${row.prop}" target="_blank" rel="noopener" style="color:inherit;">${humanName}</a>${propSup}</td><td>${cellContent}</td></tr>`;
+    });
+    if (hasMore) {
+      const hiddenCount = count - previewLimit;
+      sec += `<tr class="show-more-row"><td colspan="2">
+        <button type="button" class="show-more-btn" data-total="${count}" data-hidden="${hiddenCount}" onclick="togglePropPreview(this)">Show all ${count} properties (+${hiddenCount}) ↓</button>
+      </td></tr>`;
     }
-    tableHtml += renderGroup("creative", "Creative work", "Q18618644", true, 6);
-    tableHtml += renderGroup("authority", "Authority control", "Q18614948", false, 0);
-    tableHtml += renderGroup("misc", "Other", null, false, 0);
-    tableHtml += `</tbody></table>`;
-    return tableHtml;
+    sec += `</table></details></div>`;
+    return sec;
+  }
+  html += renderGroup("creative", "Creative work", "Q18618644", true, 6);
+  html += renderGroup("authority", "Authority control", "Q18614948", true, 5);
+  html += renderGroup("misc", "Other", null, false, 0);
+  html += `</div>`;
+  return html;
 }
 
 let activeRenderToken = 0;
@@ -477,12 +476,22 @@ async function renderEntity(entity, qid, updateHistory = true) {
 
   document.getElementById("searchDetails").removeAttribute("open");
 
-  // Paint header + user tracking immediately (never blocked by SPARQL or cover art!)
-  document.getElementById('infoDisplay').innerHTML =
-    headerHtml +
-    `<div id="backendDetailsContainer">${backendSection}</div>` +
-    `<div id="propertiesSlot"><p class="small-id">Loading properties…</p></div>` +
-    `<div id="seriesSlot"><p class="small-id">Loading series/sequencing…</p></div>`;
+  // Paint full-bleed hero at y=0 (in #heroSlot if present) + user tracking immediately!
+  const heroSlot = document.getElementById('heroSlot');
+  if (heroSlot) {
+    heroSlot.innerHTML = headerHtml;
+    document.body.classList.add('has-entity');
+    document.getElementById('infoDisplay').innerHTML =
+      `<div id="backendDetailsContainer">${backendSection}</div>` +
+      `<div id="propertiesSlot"><p class="small-id">Loading properties…</p></div>` +
+      `<div id="seriesSlot"><p class="small-id">Loading series/sequencing…</p></div>`;
+  } else {
+    document.getElementById('infoDisplay').innerHTML =
+      headerHtml +
+      `<div id="backendDetailsContainer">${backendSection}</div>` +
+      `<div id="propertiesSlot"><p class="small-id">Loading properties…</p></div>` +
+      `<div id="seriesSlot"><p class="small-id">Loading series/sequencing…</p></div>`;
+  }
   window.backendModule.attachAddEntryHandlers(qid);
 
   // Independent Slot 0: Cover art (optional TVDB v4 -> enwiki pageimages -> other wiki -> Commons P18/P154)

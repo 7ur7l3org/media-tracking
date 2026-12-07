@@ -11,7 +11,7 @@
   <!-- Load theme.js synchronously to set data-theme before CSS loads -->
   <meta name="color-scheme" content="set-by-theme-js">
   <script src="js/theme.js"></script>
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=2">
   <!-- External libraries for Git operations -->
   <script src="external/@isomorphic-git_lightning-fs@4.6.1_dist_lightning-fs.min.js" defer></script>
   <script src="external/isomorphic-git@1.30.1_index.umd.min.js" defer></script>
@@ -45,6 +45,9 @@
       [<a href="consumptions.html">Consumptions</a>]
     </nav>
   </header>
+
+  <!-- Full-bleed Entity Hero (starts at y=0 behind translucent header when an entity is loaded) -->
+  <div id="heroSlot"></div>
 
   <!-- Search Section (opened by JS on empty home page to prevent snap-shut jitter on ?id= pages) -->
   <details id="searchDetails">

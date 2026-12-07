@@ -107,6 +107,12 @@ html, body {
   font-size: 13px;
   line-height: 1.5;
   min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+strong, b {
+  font-weight: 500;
 }
 
 body {
@@ -592,6 +598,160 @@ ul > details {
   color: var(--branch-error-color);
 }
 
+/* When an entity is loaded, float the site header cleanly over the top of the full-bleed hero */
+body.has-entity {
+  position: relative;
+}
+body.has-entity .site-header {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 20;
+  border-bottom: none;
+  margin-bottom: 0;
+  padding-top: 0.75rem;
+  padding-bottom: 0.75rem;
+  background: linear-gradient(180deg, rgba(13, 13, 15, 0.72) 0%, rgba(13, 13, 15, 0) 100%);
+  max-width: none;
+}
+body.has-entity .site-header > * {
+  position: relative;
+}
+body.has-entity .site-title {
+  color: #f4f4f6;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.6);
+}
+body.has-entity .site-nav,
+body.has-entity .site-nav a {
+  color: rgba(232, 232, 236, 0.78);
+}
+body.has-entity .site-nav a:hover,
+body.has-entity .site-nav a.active {
+  color: #c9a96e;
+}
+body.has-entity .entity-hero {
+  border-top: none;
+  min-height: 300px;
+}
+body.has-entity .entity-hero.has-cover {
+  min-height: 360px;
+}
+body.has-entity .entity-hero-inner {
+  padding-top: 4.5rem;
+}
+
+/* Separated property section cards (matching qid-page.js) */
+.properties-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.5rem;
+}
+.prop-section {
+  margin-bottom: 1.1rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--surface);
+}
+.prop-section table {
+  border: none;
+  border-radius: 0;
+  margin-bottom: 0;
+}
+.prop-section table td:first-child {
+  width: 220px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.prop-section table td:last-child {
+  font-size: 13px;
+  color: var(--text);
+}
+
+/* Quick-log tracking bar (always up-front) + collapsible history */
+.tracking-panel {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+  margin-bottom: 1.15rem;
+  overflow: hidden;
+}
+.quick-log-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.65rem 0.85rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.quick-log-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+.quick-log-row input[type="text"] {
+  flex: 1 1 150px;
+  min-width: 120px;
+}
+.quick-log-label {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  min-width: 82px;
+}
+.tracking-history-details {
+  border: none;
+  border-radius: 0;
+  margin-bottom: 0;
+  background: var(--surface);
+}
+.tracking-history-details > summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 0.5rem 0.85rem;
+  background: var(--surface);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  user-select: none;
+  border-bottom: 1px solid transparent;
+}
+.tracking-history-details > summary::-webkit-details-marker {
+  display: none;
+}
+.tracking-history-details[open] > summary {
+  border-bottom-color: var(--border);
+}
+
+/* Safe 2-step delete guard */
+.delete-guard {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  white-space: nowrap;
+}
+.delete-guard input[type="checkbox"] {
+  cursor: pointer;
+  accent-color: var(--sync-failure-color);
+}
+.delete-confirm-btn {
+  font-size: 11px;
+  padding: 0.2rem 0.5rem;
+}
+.delete-confirm-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.delete-confirm-btn:not(:disabled) {
+  border-color: var(--sync-failure-color);
+  color: var(--sync-failure-color);
+}
+
 /* Ghost / quiet action button (e.g. expand all on right of section header) */
 .section-header-flex {
   display: flex;
@@ -937,12 +1097,26 @@ footer.git-info {
   .poster-placeholder {
     height: 129px;
   }
-  .properties-table table td:first-child {
+  .properties-table table td:first-child,
+  .prop-section table td:first-child {
     width: 112px;
     font-size: 11px;
   }
-  .properties-table table td:last-child {
+  .properties-table table td:last-child,
+  .prop-section table td:last-child {
     font-size: 12px;
+  }
+  body.has-entity .entity-hero {
+    min-height: 235px;
+  }
+  body.has-entity .entity-hero.has-cover {
+    min-height: 285px;
+  }
+  body.has-entity .entity-hero-inner {
+    padding-top: 3.9rem;
+  }
+  .quick-log-label {
+    min-width: auto;
   }
   table.backend-table th:first-child,
   table.backend-table td:first-child {
