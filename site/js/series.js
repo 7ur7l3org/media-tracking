@@ -529,9 +529,10 @@ async function renderPartsTree(qid, currentQid, hierarchy = null, backend = null
     //   Hierarchical (P527*) branch
     // ────────────────────────────────────────────────
     if (tree.type === "hierarchy") {
+      const ordVal = (v) => (v == null || v === "" || isNaN(Number(v))) ? Infinity : Number(v);
       const children = tree.edges
                           .filter(e => e.parentId === qid)
-                          .sort((a, b) => (a.ordinal ?? 0) - (b.ordinal ?? 0));
+                          .sort((a, b) => ordVal(a.ordinal) - ordVal(b.ordinal));
 
       if (children.length === 0) continue;
 
