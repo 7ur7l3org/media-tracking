@@ -59,8 +59,19 @@ function setInlineIdsMode(mode) {
 }
 applyInlineIdsMode(localStorage.getItem("ueue.inlineIds"));
 
+// Separate toggle for sqid.toolforge.org links ('off' by default)
+function applySqidMode(on) {
+  document.documentElement.setAttribute("data-sqid", on ? "on" : "off");
+}
+function setSqidMode(on) {
+  try { localStorage.setItem("ueue.sqid", on ? "1" : "0"); } catch {}
+  applySqidMode(Boolean(on));
+}
+applySqidMode(localStorage.getItem("ueue.sqid") === "1");
+
 // Ensure updateSystemThemeListener() is called at least once on load (e.g. if using system theme preference, watch it if it changes)
 updateSystemThemeListener();
 
 window.setTheme = setTheme;
 window.setInlineIdsMode = setInlineIdsMode;
+window.setSqidMode = setSqidMode;
