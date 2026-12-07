@@ -821,6 +821,14 @@ body.has-entity .site-header {
   pointer-events: none;
   z-index: 1;
 }
+.entity-hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(0deg, rgba(13, 13, 15, 0.42) 0%, rgba(13, 13, 15, 0) 55%);
+  pointer-events: none;
+  z-index: 0;
+}
 :root[data-has-entity="1"] .site-header > *,
 body.has-entity .site-header > * {
   position: relative;
@@ -1346,6 +1354,7 @@ body.has-entity #searchDetails[open] #searchSection {
   line-height: 1.1;
   color: #ffffff;
   margin: 0 0 0.5rem;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.45);
 }
 .entity-hero-text h1 a {
   color: #ffffff;
@@ -1356,10 +1365,11 @@ body.has-entity #searchDetails[open] #searchSection {
 }
 
 .entity-hero-desc {
-  color: #888890;
+  color: #9e9ea8;
   font-size: 13px;
   max-width: 600px;
   margin: 0 0 0.8rem;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.4);
 }
 
 .entity-hero-aliases {
