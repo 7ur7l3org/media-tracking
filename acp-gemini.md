@@ -37,14 +37,15 @@ In-place evolution of `media-tracking` (`mattress` branch). Reference prototypes
 - [ ] Prod telemetry collector endpoint (track cold-load frequency & latency in practice)
 - [ ] Optional CF edge SWR for `properties` / `wbgetentities` if cold properties loads stay sluggish
 
-### Phase 2 — Cover Art & UI Polish (active!)
-- [ ] Pluggable `coverArt` async slot (Wikipedia `pageimages` zero-token default + optional TVDB/TMDB) + *Drive My Car*-inspired hero/backdrop visual polish
-- [ ] Clean `yew` (logged-out) vs. `ueue` (logged-in) UI separation + series descriptions + copy buttons
-- [ ] Quick UX polish: fix spacebar `<details>` bug, strip `/index.html` from internal links
+### Phase 2 — Cover Art & UI Polish (tagged `acp-hub-gemini-phase-2-editorial-ui-cover-art`)
+- [x] Pluggable `coverArt` async slot (optional client-side TVDB v4 + `enwiki` / other `*wiki` `pageimages` + Commons `P18`/`P154` + 2-hop parent fallback `P4908`/`P179`/`P361`) + *Drive My Car*-inspired obsidian-gold hero/backdrop editorial UI
+- [x] Quick UX polish: spacebar `<details>` fix, MediaWiki Search API pagination fix, 2-step delete guard, Reddit-style clickable tree gutters, tabular sequence numbers, `null`-ordinal sorting, masked PAT
+- [ ] **Artwork gallery & favorite picker:** Browse all available posters/backdrops (TVDB artworks + Wikipedia/Commons) in a lightweight gallery modal/drawer and remember the user's favored poster & backdrop per QID (in `localStorage` + synced `config.json` / `ueue-media-tracking.json`)
+- [ ] Clean `yew` (logged-out) vs. `ueue` (logged-in) UI separation + series descriptions + copy buttons + strip remaining `/index.html` links
 
 ### Phase 3 — Git sync reliability, data recovery, auth & zero-trust transport
 - [ ] **HIGH PRIO DATA RECOVERY:** Audit `7ur7l3org/tracking-repo` git history for any clobbered/lost `ueue-media-tracking.json` consumptions/votes & merge/recover cleanly
-- [ ] Serialize git sync operations (fix `lightning-fs` mutex timeouts & concurrent `cannot lock ref` / orphan branch creation)
+- [x] Serialize git sync operations via promise queue (`withGitLock` + `commitAndSync`) — next: offline reconciliation + multi-tab lock (`navigator.locks`)
 - [ ] Never nuke/re-init repo on JSON syntax error; nuke local repo cleanly on logout; add "reset to mistress" button
 - [ ] Repo-backed `config.json` + synced private API tokens (TVDB/TMDB/etc.) + private extension/plugin loading
 - [ ] Explore proper GitHub App / Device Flow auth + Wisp/Epoxy TLS-in-WASM transport (eliminating plaintext CORS proxy)
