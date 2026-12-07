@@ -11,7 +11,7 @@
   <!-- Load theme.js synchronously to set data-theme before CSS loads -->
   <meta name="color-scheme" content="set-by-theme-js">
   <script src="js/theme.js"></script>
-  <link rel="stylesheet" href="styles.css?v=4">
+  <link rel="stylesheet" href="styles.css?v=5">
   <!-- External libraries for Git operations -->
   <script src="external/@isomorphic-git_lightning-fs@4.6.1_dist_lightning-fs.min.js" defer></script>
   <script src="external/isomorphic-git@1.30.1_index.umd.min.js" defer></script>
@@ -39,11 +39,16 @@
   <header class="site-header">
     <div class="site-title">ueue🫵 - Wikidata Media Tracker</div>
     <span id="branchIndicator"></span>
-    <nav class="site-nav">
-      [<a href="index.html" class="active">Media</a>]
-      [<a href="queues.html">Queues</a>]
-      [<a href="consumptions.html">Consumptions</a>]
-    </nav>
+    <div class="site-header-right">
+      <nav class="site-nav">
+        <a href="index.html" class="active">Media</a>
+        <span class="nav-sep">·</span>
+        <a href="queues.html">Queues</a>
+        <span class="nav-sep">·</span>
+        <a href="consumptions.html">Consumptions</a>
+      </nav>
+      <div id="gitSyncStatus" class="git-sync-status"></div>
+    </div>
   </header>
 
   <!-- Full-bleed Entity Hero (starts at y=0 behind translucent header when an entity is loaded) -->
@@ -62,9 +67,6 @@
       <div id="searchResults"></div>
     </section>
   </details>
-
-  <!-- Git Sync Status (moved up for prominence) -->
-  <div id="gitSyncStatus" class="git-sync-status"></div>
 
   <!-- Entity Info Display -->
   <section id="infoDisplay" class="result"></section>
