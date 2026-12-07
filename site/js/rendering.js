@@ -198,17 +198,18 @@ async function buildSeriesTableHtml(entity, qid, hierarchy) {
   };
 
   let seriesQids = [];
-  const hasHierarchy = hierarchy.structure.trees.some(tree =>
-    tree.type === "hierarchy" && tree.edges.some(e => e.parentId === qid)
+  // Prefer the full enclosing tree root when this entity has a parent (so intermediate nodes like seasons
+  // still show their parent show & sibling seasons instead of being decapitated!)
+  const parentTrees = hierarchy.structure.trees.filter(tree =>
+    tree.type === "hierarchy" && tree.edges.some(e => e.childId === qid)
   );
-
-  if (hasHierarchy) {
-    seriesQids.push(qid);
-  } else {
-    const parentTrees = hierarchy.structure.trees.filter(tree =>
-      tree.type === "hierarchy" && tree.edges.some(e => e.childId === qid)
-    );
+  if (parentTrees.length > 0) {
     seriesQids = [...new Set(parentTrees.map(tree => tree.root))];
+  } else {
+    const hasHierarchy = hierarchy.structure.trees.some(tree =>
+      tree.type === "hierarchy" && tree.edges.some(e => e.parentId === qid)
+    );
+    if (hasHierarchy) seriesQids.push(qid);
   }
 
   if (seriesQids.length === 0) {

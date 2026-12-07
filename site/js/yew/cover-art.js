@@ -19,6 +19,35 @@ function firstStringClaim(entity, pid) {
   return null;
 }
 
+function firstItemClaim(entity, pid) {
+  const claims = entity?.claims?.[pid];
+  if (!Array.isArray(claims)) return null;
+  for (const c of claims) {
+    const val = c?.mainsnak?.datavalue?.value;
+    if (val && typeof val === 'object' && val['entity-type'] === 'item' && val.id) {
+      return val.id;
+    }
+  }
+  return null;
+}
+
+function getParentQids(entity) {
+  const out = [];
+  for (const pid of ['P4908', 'P179', 'P361']) {
+    const id = firstItemClaim(entity, pid);
+    if (id && !out.includes(id)) out.push(id);
+  }
+  return out;
+}
+
+async function fetchEntityForCover(qid, transport) {
+  const url = `https://www.wikidata.org/wiki/Special:EntityData/${encodeURIComponent(qid)}.json`;
+  const res = await transport(url, { timeoutMs: 8000 });
+  if (!res.ok) return null;
+  const data = await res.json();
+  return data?.entities?.[qid] || null;
+}
+
 async function fetchWikiPageImage(lang, title, transport) {
   const url = `https://${lang}.wikipedia.org/w/api.php?action=query&format=json&origin=*` +
     `&titles=${encodeURIComponent(title)}&prop=pageimages&piprop=thumbnail|original&pithumbsize=600&pilicense=any`;
@@ -99,8 +128,9 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
     };
   }
 
-  async function resolveFresh(entity, tvdbKey) {
+  async function resolveFresh(entity, tvdbKey, depth = 0, visited = new Set()) {
     if (!entity) return null;
+    if (entity.id) visited.add(entity.id);
 
     // 0. Optional TVDB v4 (high-res poster + dedicated widescreen backdrop)
     if (tvdbKey && transport) {
@@ -153,13 +183,32 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
       };
     }
 
+    // 4. Fallback: walk up parent claims (P4908 season -> P179 series -> P361 part of), up to 2 hops
+    if (depth < 2 && transport) {
+      for (const parentQid of getParentQids(entity)) {
+        if (visited.has(parentQid)) continue;
+        visited.add(parentQid);
+        try {
+          const parentEntity = await fetchEntityForCover(parentQid, transport);
+          if (!parentEntity) continue;
+          const parentHit = await resolveFresh(parentEntity, tvdbKey, depth + 1, visited);
+          if (parentHit) {
+            return {
+              ...parentHit,
+              source: parentHit.source.includes('via ') ? parentHit.source : `${parentHit.source} (via ${parentQid})`,
+            };
+          }
+        } catch {}
+      }
+    }
+
     return null;
   }
 
   async function resolveCover(entity) {
     const qid = entity?.id;
     const tvdbKey = (typeof getTvdbKey === 'function' ? getTvdbKey() : '')?.trim() || '';
-    const cacheKey = qid ? `yew:cover:v2:${tvdbKey ? 'tvdb:' : ''}${qid}` : null;
+    const cacheKey = qid ? `yew:cover:v3:${tvdbKey ? 'tvdb:' : ''}${qid}` : null;
     if (cache && cacheKey) {
       const hit = await cache.get(cacheKey);
       if (hit && (hit.fresh || hit.stale)) {
