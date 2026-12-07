@@ -182,23 +182,24 @@ export function createHierarchyService({ sparql, transport = null, cache = null,
     };
   }
 
-  async function fetchFreshHierarchy(entityId) {
+  async function fetchFreshHierarchy(entityId, { forceRefresh = false } = {}) {
     const t0 = Date.now();
     const edgeBase = typeof getEdgeBase === 'function' ? getEdgeBase() : null;
     if (edgeBase && transport) {
       try {
-        const res = await transport(`${edgeBase}/hierarchy?id=${encodeURIComponent(entityId)}`, { timeoutMs: 15000 });
+        const qs = `id=${encodeURIComponent(entityId)}${forceRefresh ? '&refresh=1' : '&nobg=1'}`;
+        const res = await transport(`${edgeBase}/hierarchy?${qs}`, { timeoutMs: 15000 });
         if (res.ok) {
           const data = await res.json();
           if (data && data.entity === entityId && data.structure) {
-            const edgeStatus = res.headers.get('X-Yew-Edge-Cache') || data._meta?.edgeCache || 'hit';
+            const edgeStatus = (res.headers.get('X-Yew-Edge-Cache') || data._meta?.edgeCache || 'hit').toLowerCase();
             data._meta = {
               ...(data._meta || {}),
               version: 'v2',
-              source: 'live',
+              source: edgeStatus === 'hit' ? 'edge-stale' : 'live',
               via: 'cf-edge',
-              edgeCache: edgeStatus.toLowerCase(),
-              endpoints: [`cf-edge(${edgeStatus.toLowerCase()})`, ...(data._meta?.endpoints || [])],
+              edgeCache: edgeStatus,
+              endpoints: [`cf-edge(${edgeStatus})`, ...(data._meta?.endpoints || [])],
               durationMs: Date.now() - t0,
             };
             return data;
@@ -324,6 +325,32 @@ export function createHierarchyService({ sparql, transport = null, cache = null,
     }
   }
 
+  function scheduleLiveRevalidate(entityId, cacheKey, prevData, onRevalidate, onRevalidateError) {
+    const prevSig = JSON.stringify({
+      sequence: prevData.sequence,
+      ancestry: prevData.ancestry,
+      structure: prevData.structure,
+    });
+    fetchFreshHierarchy(entityId, { forceRefresh: true })
+      .then(fresh => {
+        if (cache) cache.set(cacheKey, fresh);
+        const nextSig = JSON.stringify({
+          sequence: fresh.sequence,
+          ancestry: fresh.ancestry,
+          structure: fresh.structure,
+        });
+        fresh._meta = {
+          ...(fresh._meta || {}),
+          source: nextSig === prevSig ? 'revalidated-same' : 'revalidated-updated',
+          cold: false,
+        };
+        if (onRevalidate) onRevalidate(fresh);
+      })
+      .catch(err => {
+        if (onRevalidateError) onRevalidateError(err);
+      });
+  }
+
   async function exploreHierarchy(entityId, { onRevalidate = null, onRevalidateError = null } = {}) {
     const cacheKey = `yew:hierarchy:v2:${entityId}`;
     if (cache) {
@@ -335,30 +362,8 @@ export function createHierarchyService({ sparql, transport = null, cache = null,
         };
       }
       if (hit && hit.stale) {
-        // Stale-while-revalidate: return immediately, refresh in background
-        const prevSig = JSON.stringify({
-          sequence: hit.data.sequence,
-          ancestry: hit.data.ancestry,
-          structure: hit.data.structure,
-        });
-        fetchFreshHierarchy(entityId)
-          .then(fresh => {
-            cache.set(cacheKey, fresh);
-            const nextSig = JSON.stringify({
-              sequence: fresh.sequence,
-              ancestry: fresh.ancestry,
-              structure: fresh.structure,
-            });
-            fresh._meta = {
-              ...(fresh._meta || {}),
-              source: nextSig === prevSig ? 'revalidated-same' : 'revalidated-updated',
-              cold: false,
-            };
-            if (onRevalidate) onRevalidate(fresh);
-          })
-          .catch(err => {
-            if (onRevalidateError) onRevalidateError(err);
-          });
+        // Browser SWR: return IndexedDB copy immediately, force-refresh live in background
+        scheduleLiveRevalidate(entityId, cacheKey, hit.data, onRevalidate, onRevalidateError);
         return {
           ...hit.data,
           _meta: { ...(hit.data._meta || {}), source: 'cache-stale', ageMs: hit.ageMs, cold: false },
@@ -366,9 +371,18 @@ export function createHierarchyService({ sparql, transport = null, cache = null,
       }
     }
 
-    const fresh = await fetchFreshHierarchy(entityId);
-    fresh._meta = { ...(fresh._meta || {}), cold: true };
+    const fresh = await fetchFreshHierarchy(entityId, { forceRefresh: false });
     if (cache) await cache.set(cacheKey, fresh);
+
+    // If this came from Cloudflare Edge cache (HIT), immediately revalidate live via ?refresh=1
+    // so the user never gets stuck with silently-stale edge data!
+    if (fresh._meta?.source === 'edge-stale') {
+      fresh._meta = { ...fresh._meta, ageMs: fresh._meta.edgeAgeMs, cold: false };
+      scheduleLiveRevalidate(entityId, cacheKey, fresh, onRevalidate, onRevalidateError);
+      return fresh;
+    }
+
+    fresh._meta = { ...(fresh._meta || {}), cold: true };
     return fresh;
   }
 
