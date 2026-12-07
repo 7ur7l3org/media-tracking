@@ -250,13 +250,20 @@ function renderBackendDetails(qid) {
                 </tr>
               </thead>
               <tbody>`;
+  const formatAlignedTimestamp = (iso) => {
+    const d = new Date(iso);
+    if (isNaN(d)) return String(iso || '');
+    const p = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  };
+
   if (data.consumptions && data.consumptions.length > 0) {
     data.consumptions.forEach((consumption, idx) => {
       const d = new Date(consumption.when);
-      const shortDate = typeof formatDateShort === 'function' ? formatDateShort(d) : d.toISOString().slice(0, 10);
+      const aligned = formatAlignedTimestamp(consumption.when);
       const longDate = d.toLocaleString('en-US', { timeZoneName: 'short' });
       html += `<tr class="consumptionRow">
-                 <td class="consumption-date-cell"><span class="pill-consumed toggle-date" data-short="${shortDate}" data-long="${longDate}" title="${longDate}" onclick="toggleDate(this)">${shortDate}</span></td>
+                 <td class="consumption-date-cell"><span class="pill-consumed" title="${longDate}">${aligned}</span></td>
                  <td>${consumption.note}</td>
                  <td>
                    <span class="delete-guard">
@@ -290,10 +297,10 @@ function renderBackendDetails(qid) {
       if (qVotes[queueName].length > 0) {
         qVotes[queueName].forEach((vote, idx) => {
           const d = new Date(vote.when);
-          const shortDate = typeof formatDateShort === 'function' ? formatDateShort(d) : d.toISOString().slice(0, 10);
+          const aligned = formatAlignedTimestamp(vote.when);
           const longDate = d.toLocaleString('en-US', { timeZoneName: 'short' });
           html += `<tr class="queueVoteRow">
-                     <td><span class="pill-queued toggle-date" data-short="${shortDate}" data-long="${longDate}" title="${longDate}" onclick="toggleDate(this)">${shortDate}</span></td>
+                     <td class="consumption-date-cell"><span class="pill-queued" title="${longDate}">${aligned}</span></td>
                      <td>${vote.note}</td>
                      <td>
                        <span class="delete-guard">

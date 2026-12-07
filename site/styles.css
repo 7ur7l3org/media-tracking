@@ -772,7 +772,11 @@ body.has-entity #gitSyncStatus {
 }
 .queue-header {
   background-color: var(--queue-header-bg);
-  font-weight: var(--queue-header-font-weight);
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-weight: 400;
 }
 .sync-failure-indicator {
   color: var(--sync-failure-color);
