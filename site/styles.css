@@ -402,7 +402,8 @@ table.backend-table td:first-child {
   width: 220px;
 }
 
-/* Unified Full-Width Search Row inside .site-header (identical across all screen sizes & pages) */
+/* Unified Search Row inside .site-header (identical across all screen sizes):
+   quiet 🔍 icon at rest on entity pages, smoothly expands to full-width bar on focus/open (and on home screen) */
 #searchDetails {
   position: static;
   flex: 1 0 100%;
@@ -413,7 +414,27 @@ table.backend-table td:first-child {
   border: 1px solid var(--border);
   border-radius: 3px;
   background: transparent;
-  transition: border-color 0.15s ease;
+  transition: width 0.2s ease, border-color 0.15s ease;
+}
+:root[data-has-entity="1"] #searchDetails:not(:focus-within):not([open]),
+body.has-entity #searchDetails:not(:focus-within):not([open]) {
+  flex: 0 0 auto;
+  width: 28px;
+  margin-right: calc(100% - 28px);
+  border-color: transparent;
+}
+:root[data-has-entity="1"] #searchDetails:not(:focus-within):not([open]) > summary,
+body.has-entity #searchDetails:not(:focus-within):not([open]) > summary {
+  padding: 0.12rem;
+  justify-content: center;
+}
+:root[data-has-entity="1"] #searchDetails:not(:focus-within):not([open]) #searchInput,
+body.has-entity #searchDetails:not(:focus-within):not([open]) #searchInput {
+  width: 0;
+  flex: 0 0 0;
+  padding: 0;
+  opacity: 0;
+  pointer-events: none;
 }
 #searchDetails:focus-within,
 #searchDetails[open] {
