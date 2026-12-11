@@ -173,7 +173,17 @@ function performSearch(term, cont) {
     "&srlimit=" + limit +
     "&sroffset=" + offset +
     "&format=json&origin=*";
-  document.getElementById('searchResults').innerHTML = "<p>Loading search results...</p>";
+  const resultsEl = document.getElementById('searchResults');
+  if (resultsEl.querySelector('ul')) {
+    resultsEl.style.opacity = '0.45';
+    resultsEl.style.pointerEvents = 'none';
+    const prev = document.getElementById('searchPrevBtn');
+    const next = document.getElementById('searchNextBtn');
+    if (prev) prev.disabled = true;
+    if (next) next.disabled = true;
+  } else {
+    resultsEl.innerHTML = "<p>Loading search results...</p>";
+  }
 
   let totalHits = null;
   let lastClaimsData = null;
@@ -183,7 +193,9 @@ function performSearch(term, cont) {
       totalHits = data?.query?.searchinfo?.totalhits ?? null;
       const items = data?.query?.search || [];
       if (items.length === 0) {
-        document.getElementById('searchResults').innerHTML = "<p>No results found.</p>";
+        resultsEl.style.opacity = '';
+        resultsEl.style.pointerEvents = '';
+        resultsEl.innerHTML = "<p>No results found.</p>";
         const prevBtn = offset > 0
           ? `<button type="button" id="searchPrevBtn">Previous</button>`
           : `<button type="button" disabled>Previous</button>`;
@@ -278,7 +290,9 @@ function performSearch(term, cont) {
       });
       html += "</ul>";
       if (mySeq !== searchSeq) return;
-      document.getElementById('searchResults').innerHTML = html;
+      resultsEl.style.opacity = '';
+      resultsEl.style.pointerEvents = '';
+      resultsEl.innerHTML = html;
       hydrateSearchThumbs(searchResults.map(r => r.id), lastClaimsData, mySeq);
       
       const prevDisabled = offset <= 0 ? "disabled" : "";
@@ -295,7 +309,9 @@ function performSearch(term, cont) {
       document.getElementById('pageInfo').innerHTML = `<span>Results ${start}–${end}${ofTotal}</span>`;
     })
     .catch(error => {
-      document.getElementById('searchResults').innerHTML = "<p>Error searching data.</p>";
+      resultsEl.style.opacity = '';
+      resultsEl.style.pointerEvents = '';
+      resultsEl.innerHTML = "<p>Error searching data.</p>";
       console.error("Search error:", error);
     });
 }
