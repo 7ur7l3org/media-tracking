@@ -402,13 +402,14 @@ table.backend-table td:first-child {
   width: 220px;
 }
 
-/* Inline Top-Bar Search (sits inline in .site-header on all pages; full-width results drop cleanly below header) */
+/* Unified Full-Width Search Row inside .site-header (identical across all screen sizes & pages) */
 #searchDetails {
   position: static;
-  flex: 1 1 180px;
-  min-width: 110px;
-  max-width: 440px;
-  margin: 0;
+  flex: 1 0 100%;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  margin: 0.15rem 0 0;
   border: 1px solid var(--border);
   border-radius: 3px;
   background: transparent;
@@ -958,7 +959,7 @@ body.has-entity .entity-hero.has-cover {
   min-height: 340px;
 }
 body.has-entity .entity-hero-inner {
-  padding: 3.8rem var(--page-gutter) 1.5rem;
+  padding: 6.2rem var(--page-gutter) 1.5rem;
 }
 
 /* Over dark entity hero: light ink & hairline border on inline top-bar search */
@@ -1563,41 +1564,15 @@ footer.git-info {
     flex-wrap: wrap;
   }
   .site-title {
-    font-size: 1.1rem;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    order: 1;
-  }
-  .site-subtitle {
-    display: none;
-  }
-  #searchDetails,
-  :root[data-has-entity="1"] #searchDetails,
-  body.has-entity #searchDetails {
-    order: 2;
-    flex: 1 1 120px;
-    min-width: 100px;
-    max-width: none;
-  }
-  .site-header > a.nav-user-link {
-    order: 3;
-  }
-  .site-nav.auth-only-nav-row {
-    order: 4;
-    flex-basis: 100%;
-    margin-left: 0;
-    font-size: 11px;
-    gap: 0.2rem;
-    padding-top: 0.15rem;
+    font-size: 1.08rem;
   }
   .site-nav {
-    font-size: 11px;
-    gap: 0.14rem;
-    flex-wrap: nowrap;
+    font-size: 11.5px;
+    gap: 0.25rem;
+    flex-wrap: wrap;
   }
   .site-nav a {
-    padding: 0.1rem 0.14rem;
+    padding: 0.1rem 0.18rem;
     white-space: nowrap;
   }
   footer.git-info {
@@ -1651,16 +1626,16 @@ footer.git-info {
     font-size: 12px;
   }
   body.has-entity .entity-hero {
-    min-height: 235px;
+    min-height: 265px;
   }
   body.has-entity .entity-hero.has-cover {
-    min-height: 275px;
+    min-height: 295px;
   }
   body.has-entity .entity-hero-inner {
-    padding-top: 3.6rem;
+    padding-top: 6.4rem;
   }
   :root[data-logged-in="1"] body.has-entity .entity-hero-inner {
-    padding-top: 5.1rem;
+    padding-top: 7.8rem;
   }
   .quick-log-label {
     min-width: auto;

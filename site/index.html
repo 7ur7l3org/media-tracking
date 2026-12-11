@@ -11,7 +11,7 @@
   <!-- Load theme.js synchronously to set data-theme before CSS loads -->
   <meta name="color-scheme" content="set-by-theme-js">
   <script src="js/theme.js"></script>
-  <link rel="stylesheet" href="styles.css?v=64">
+  <link rel="stylesheet" href="styles.css?v=65">
   <!-- External libraries for Git operations -->
   <script src="external/@isomorphic-git_lightning-fs@4.6.1_dist_lightning-fs.min.js" defer></script>
   <script src="external/isomorphic-git@1.30.1_index.umd.min.js" defer></script>
@@ -35,10 +35,23 @@
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","url":"https://ueue.7ur.it/","potentialAction":{"@type":"SearchAction","target":"https://ueue.7ur.it/?q={searchTerms}","query-input":"required name=q"}}</script>
 </head>
 <body>
-  <!-- Header with navigation and inline search -->
+  <!-- Header with navigation and full-width search row -->
   <header class="site-header">
     <div class="site-title"><a href="./">ueue🫵<span class="site-subtitle"> - Wikidata Media Tracker</span></a></div>
     <span id="branchIndicator"></span>
+    <div class="site-header-right">
+      <nav class="site-nav">
+        <span class="auth-only-nav">
+          <a href="./" class="active">Media</a>
+          <span class="nav-sep">·</span>
+          <a href="queues.html">Queues</a>
+          <span class="nav-sep">·</span>
+          <a href="consumptions.html">Consumptions</a>
+          <span class="nav-sep">·</span>
+        </span>
+        <a href="settings.html" class="nav-user-link" title="Sign in / Settings" aria-label="Account &amp; Settings"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></a>
+      </nav>
+    </div>
     <details id="searchDetails">
       <summary>
         Search:
@@ -53,16 +66,6 @@
         <div id="searchResults"></div>
       </section>
     </details>
-    <nav class="site-nav auth-only-nav-row">
-      <span class="auth-only-nav">
-        <a href="./" class="active">Media</a>
-        <span class="nav-sep">·</span>
-        <a href="queues.html">Queues</a>
-        <span class="nav-sep">·</span>
-        <a href="consumptions.html">Consumptions</a>
-      </span>
-    </nav>
-    <a href="settings.html" class="nav-user-link" title="Sign in / Settings" aria-label="Account &amp; Settings"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></a>
   </header>
 
   <!-- Full-bleed Entity Hero (starts at y=0 behind translucent header when an entity is loaded) -->
