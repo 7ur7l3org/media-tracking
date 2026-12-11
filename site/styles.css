@@ -1499,6 +1499,20 @@ body.has-entity #searchDetails[open] #searchSection {
   font-style: italic;
   margin: 0;
 }
+.hero-art-source {
+  position: absolute;
+  bottom: 0.45rem;
+  right: max(var(--page-gutter), calc((100% - 1100px) / 2 + var(--page-gutter)));
+  z-index: 2;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: rgba(232, 232, 236, 0.55);
+  pointer-events: auto;
+  user-select: none;
+}
+:root[data-theme="light"] .hero-art-source {
+  color: rgba(28, 28, 32, 0.5);
+}
 
 /* Light Mode: Watercolor-Washed Warm Editorial Paper Hero */
 :root[data-theme="light"] #heroSlot:empty {

@@ -10,7 +10,7 @@
   <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=DM+Mono:ital,wght@0,300;0,400;0,500;1,400&display=swap" rel="stylesheet">
   <meta name="color-scheme" content="set-by-theme-js">
   <script src="js/theme.js"></script>
-  <link rel="stylesheet" href="styles.css?v=74">
+  <link rel="stylesheet" href="styles.css?v=75">
   <script src="external/@isomorphic-git_lightning-fs@4.6.1_dist_lightning-fs.min.js" defer></script>
   <script src="external/isomorphic-git@1.30.1_index.umd.min.js" defer></script>
   <script src="external/isomorphic-git@1.30.1_http_web_index.umd.js" defer></script>
@@ -537,7 +537,7 @@
       });
       document.getElementById('settingsRefreshCaches').addEventListener('click', refreshCaches);
       document.getElementById('settingsReloadAssets').addEventListener('click', async () => {
-        const targets = ['/', 'settings.html', 'queues.html', 'consumptions.html', 'styles.css?v=74', 'build-info.json'];
+        const targets = ['/', 'settings.html', 'queues.html', 'consumptions.html', 'styles.css?v=75', 'build-info.json'];
         try {
           const biRes = await fetch('build-info.json', { cache: 'reload' });
           if (biRes.ok) {

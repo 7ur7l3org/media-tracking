@@ -532,6 +532,20 @@ async function renderEntity(entity, qid, updateHistory = true) {
         } else {
           slot.innerHTML = `<div class="poster-placeholder">no poster</div>`;
         }
+        const rawSrc = String(cover.source || '');
+        const viaParent = /parent/i.test(rawSrc);
+        const prettySrc = rawSrc.startsWith('tvdb') ? 'tvdb'
+          : rawSrc.includes('wiki') ? 'wikipedia'
+          : rawSrc.includes('commons') ? 'wikimedia'
+          : rawSrc.replace(/\s*\(.*\)/, '');
+        if (prettySrc) {
+          hero.querySelector('.hero-art-source')?.remove();
+          const badge = document.createElement('span');
+          badge.className = 'hero-art-source';
+          badge.title = `Cover art source: ${rawSrc}`;
+          badge.textContent = viaParent ? `art: ${prettySrc} · parent` : `art: ${prettySrc}`;
+          hero.appendChild(badge);
+        }
         window.yew?.debug?.recordSlot('coverArt', {
           status: 'ok',
           qid,
