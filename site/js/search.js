@@ -49,60 +49,106 @@ const searchLimit = 20;
 let currentSearchTerm = "";
 let searchSeq = 0;
 
-function paintSearchThumb(qid, url, seq) {
+function paintSearchThumb(qid, url, seq, upgrade = false) {
   if (seq !== searchSeq || !url) return;
   const el = document.querySelector(`#searchResults .search-thumb[data-thumb-qid="${qid}"]`);
-  if (!el || el.querySelector('img')) return;
+  if (!el) return;
+  const existing = el.querySelector('img');
+  if (existing && !upgrade) return;
+  if (existing && existing.src === url) return;
   const img = document.createElement('img');
   img.loading = 'lazy';
   img.decoding = 'async';
   img.alt = '';
-  img.addEventListener('load', () => img.classList.add('loaded'), { once: true });
+  img.addEventListener('load', () => {
+    if (seq !== searchSeq) return;
+    if (existing && existing.parentNode === el) existing.remove();
+    el.classList.remove('no-thumb');
+    img.classList.add('loaded');
+  }, { once: true });
   img.addEventListener('error', () => {
     img.remove();
-    el.classList.add('no-thumb');
+    if (!el.querySelector('img')) el.classList.add('no-thumb');
   }, { once: true });
   img.src = url;
   el.appendChild(img);
 }
 
-async function hydrateSearchThumbs(qids, seq) {
+async function hydrateSearchThumbs(qids, claimsData, seq) {
   if (!qids.length) return;
-  const missing = [];
+  const missingEdge = [];
+  const tvdbCandidates = [];
+
   // 1. Instant local yewSwrCache hits (includes client-side TVDB posters for visited items)
   if (window.yew?.coverArt?.getCachedCoverUrl) {
     const cached = await Promise.all(qids.map(async (q) => [q, await window.yew.coverArt.getCachedCoverUrl(q)]));
     if (seq !== searchSeq) return;
-    for (const [q, url] of cached) {
-      if (url) paintSearchThumb(q, url, seq);
-      else missing.push(q);
+    for (const [q, hit] of cached) {
+      if (hit?.url) {
+        paintSearchThumb(q, hit.url, seq);
+        if (!hit.isTvdb) tvdbCandidates.push(q);
+      } else {
+        missingEdge.push(q);
+        tvdbCandidates.push(q);
+      }
     }
   } else {
-    missing.push(...qids);
+    missingEdge.push(...qids);
+    tvdbCandidates.push(...qids);
   }
-  if (!missing.length) return;
 
   // 2. Single batched Cloudflare Edge-cached request for public enwiki/Commons thumbnails
-  try {
-    const edgeBase = window.yew?.getConfig?.().edgeApiBase || '/api/yew';
-    const res = await fetch(`${edgeBase}/covers?ids=${encodeURIComponent(missing.join(','))}`);
-    if (seq !== searchSeq) return;
-    if (res.ok) {
-      const data = await res.json();
-      const covers = data?.covers || {};
-      for (const q of missing) {
-        if (covers[q]?.url) {
-          paintSearchThumb(q, covers[q].url, seq);
-        } else {
-          document.querySelector(`#searchResults .search-thumb[data-thumb-qid="${q}"]`)?.classList.add('no-thumb');
+  const edgePromise = (async () => {
+    if (!missingEdge.length) return;
+    try {
+      const edgeBase = window.yew?.getConfig?.().edgeApiBase || '/api/yew';
+      const res = await fetch(`${edgeBase}/covers?ids=${encodeURIComponent(missingEdge.join(','))}`);
+      if (seq !== searchSeq) return;
+      if (res.ok) {
+        const data = await res.json();
+        const covers = data?.covers || {};
+        for (const q of missingEdge) {
+          if (covers[q]?.url) {
+            paintSearchThumb(q, covers[q].url, seq);
+          } else {
+            const el = document.querySelector(`#searchResults .search-thumb[data-thumb-qid="${q}"]`);
+            if (el && !el.querySelector('img')) el.classList.add('no-thumb');
+          }
+        }
+        return;
+      }
+    } catch {}
+    for (const q of missingEdge) {
+      const el = document.querySelector(`#searchResults .search-thumb[data-thumb-qid="${q}"]`);
+      if (el && !el.querySelector('img')) el.classList.add('no-thumb');
+    }
+  })();
+
+  // 3. Progressive client-side TVDB v4 upgrade (only if user has a local TVDB key & item has P12196/P4835)
+  const tvdbPromise = (async () => {
+    if (!window.yew?.coverArt?.resolveTvdbThumb || !claimsData) return;
+    const hasTvdbKey = (() => { try { return Boolean((localStorage.getItem('ueue.tvdbKey') || '').trim()); } catch { return false; } })();
+    if (!hasTvdbKey) return;
+    const queue = tvdbCandidates.filter(q => {
+      const c = claimsData[q]?.claims;
+      return Boolean(c?.P12196?.length || c?.P4835?.length);
+    });
+    if (!queue.length) return;
+    const CONCURRENCY = 4;
+    let idx = 0;
+    const worker = async () => {
+      while (idx < queue.length && seq === searchSeq) {
+        const q = queue[idx++];
+        const url = await window.yew.coverArt.resolveTvdbThumb(q, claimsData[q]?.claims);
+        if (url && seq === searchSeq) {
+          paintSearchThumb(q, url, seq, true);
         }
       }
-      return;
-    }
-  } catch {}
-  for (const q of missing) {
-    document.querySelector(`#searchResults .search-thumb[data-thumb-qid="${q}"]`)?.classList.add('no-thumb');
-  }
+    };
+    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, queue.length) }, worker));
+  })();
+
+  await Promise.all([edgePromise, tvdbPromise]);
 }
 
 function performSearch(term, cont) {
@@ -231,7 +277,7 @@ function performSearch(term, cont) {
       html += "</ul>";
       if (mySeq !== searchSeq) return;
       document.getElementById('searchResults').innerHTML = html;
-      hydrateSearchThumbs(searchResults.map(r => r.id), mySeq);
+      hydrateSearchThumbs(searchResults.map(r => r.id), claimsData, mySeq);
       
       const prevDisabled = offset <= 0 ? "disabled" : "";
       const nextDisabled = (searchResults.length < limit || (totalHits != null && offset + searchResults.length >= totalHits)) ? "disabled" : "";

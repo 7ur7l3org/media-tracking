@@ -231,11 +231,33 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
       : [`yew:cover:v3:${qid}`, `yew:cover:v3:tvdb:${qid}`];
     for (const k of keys) {
       const hit = await cache.get(k);
-      const url = hit?.data?.posterUrl || hit?.data?.backdropUrl;
-      if (url) return url;
+      const url = hit?.data?.thumbUrl || hit?.data?.fullUrl || hit?.data?.backgroundUrl;
+      if (url) return { url, isTvdb: k.includes(':tvdb:') };
     }
     return null;
   }
 
-  return { resolveCover, getCachedCoverUrl };
+  async function resolveTvdbThumb(qid, claims) {
+    const tvdbKey = (typeof getTvdbKey === 'function' ? getTvdbKey() : '')?.trim() || '';
+    if (!tvdbKey || !transport || !qid || !claims) return null;
+    const entity = { id: qid, claims };
+    if (!firstStringClaim(entity, 'P12196') && !firstStringClaim(entity, 'P4835')) return null;
+    const cacheKey = `yew:cover:v3:tvdb:${qid}`;
+    if (cache) {
+      const hit = await cache.get(cacheKey);
+      if (hit && (hit.fresh || hit.stale) && hit.data) {
+        return hit.data.thumbUrl || hit.data.fullUrl || hit.data.backgroundUrl || null;
+      }
+    }
+    try {
+      const fresh = await fetchTvdbArtwork(entity, tvdbKey);
+      if (fresh) {
+        if (cache) await cache.set(cacheKey, fresh);
+        return fresh.thumbUrl || fresh.fullUrl || fresh.backgroundUrl || null;
+      }
+    } catch {}
+    return null;
+  }
+
+  return { resolveCover, getCachedCoverUrl, resolveTvdbThumb };
 }
