@@ -176,6 +176,7 @@ function performSearch(term, cont) {
   document.getElementById('searchResults').innerHTML = "<p>Loading search results...</p>";
 
   let totalHits = null;
+  let lastClaimsData = null;
 
   persistentCachedJSONFetch(url)
     .then(data => {
@@ -199,6 +200,7 @@ function performSearch(term, cont) {
         fetchWikidataEntities(qids),
         fetchEntitiesClaims(qids)
       ]).then(([entities, claimsData]) => {
+        lastClaimsData = claimsData;
         // Build search results with computed priority and P31 claims.
         const searchResults = qids.map(qid => {
           const ent = entities[qid] || {};
@@ -277,7 +279,7 @@ function performSearch(term, cont) {
       html += "</ul>";
       if (mySeq !== searchSeq) return;
       document.getElementById('searchResults').innerHTML = html;
-      hydrateSearchThumbs(searchResults.map(r => r.id), claimsData, mySeq);
+      hydrateSearchThumbs(searchResults.map(r => r.id), lastClaimsData, mySeq);
       
       const prevDisabled = offset <= 0 ? "disabled" : "";
       const nextDisabled = (searchResults.length < limit || (totalHits != null && offset + searchResults.length >= totalHits)) ? "disabled" : "";
