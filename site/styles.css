@@ -428,7 +428,7 @@ body.has-entity #searchDetails:not(:focus-within):not([open])::before {
   inset: -1px;
   border-radius: 3px;
   padding: 1px;
-  background: linear-gradient(288deg, rgba(255, 255, 255, 0.3) 0%, rgba(255, 255, 255, 0.1) 36%, transparent 74%);
+  background: linear-gradient(300deg, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0.12) 20%, transparent 44%);
   -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
   -webkit-mask-composite: xor;
   mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
@@ -437,7 +437,7 @@ body.has-entity #searchDetails:not(:focus-within):not([open])::before {
 }
 :root[data-theme="light"][data-has-entity="1"] #searchDetails:not(:focus-within):not([open])::before,
 :root[data-theme="light"] body.has-entity #searchDetails:not(:focus-within):not([open])::before {
-  background: linear-gradient(288deg, rgba(28, 28, 32, 0.28) 0%, rgba(28, 28, 32, 0.09) 36%, transparent 74%);
+  background: linear-gradient(300deg, rgba(28, 28, 32, 0.3) 0%, rgba(28, 28, 32, 0.1) 20%, transparent 44%);
 }
 :root[data-has-entity="1"] #searchDetails:not(:focus-within):not([open]) > summary,
 body.has-entity #searchDetails:not(:focus-within):not([open]) > summary {
