@@ -483,10 +483,20 @@ function attachAddEntryHandlers(qid) {
 }
 
 /**
- * Refreshes the full entity view using the globally stored Wikidata entity,
- * then attaches the add‑entry event handlers.
+ * Surgically refreshes only the user tracking section (#backendDetailsContainer)
+ * in-place without redrawing the hero, properties, or series tree.
  */
 function refreshEntity(qid) {
+  const container = document.getElementById("backendDetailsContainer");
+  if (container && window.currentEntity && window.currentEntity.id === qid && typeof renderBackendDetails === "function") {
+    const historyWasOpen = Boolean(container.querySelector(".tracking-history-details")?.open);
+    container.innerHTML = renderBackendDetails(qid);
+    if (historyWasOpen) {
+      container.querySelector(".tracking-history-details")?.setAttribute("open", "");
+    }
+    attachAddEntryHandlers(qid);
+    return;
+  }
   if (window.currentEntity) {
     renderEntity(window.currentEntity, qid, false);
   } else {
