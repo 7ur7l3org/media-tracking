@@ -77,7 +77,9 @@ function getLoginSession() {
 
 function clearAllLogin() {
   localStorage.removeItem("login_info");
+  localStorage.removeItem("ueue.hasLogin");
   sessionStorage.removeItem("login_info");
+  document.documentElement.removeAttribute("data-logged-in");
   openLoginDatabase().then(db => {
     const tx = db.transaction("login_info", "readwrite");
     tx.objectStore("login_info").delete("login");
@@ -92,6 +94,8 @@ async function saveLogin(loginData) {
   } else {
     await saveLoginIndexedDB(loginData);
   }
+  try { localStorage.setItem("ueue.hasLogin", "1"); } catch {}
+  document.documentElement.setAttribute("data-logged-in", "1");
   // Update the global login variable.
   window.currentLogin = loginData;
 }
@@ -169,9 +173,22 @@ async function updateAuthUI() {
   const container = document.getElementById("authFooter");
   if (!container) return;
   const login = await getLogin();
+  const isSignedIn = Boolean(login && login.token && login.token.trim() !== "");
+  if (isSignedIn) {
+    document.documentElement.setAttribute("data-logged-in", "1");
+    try { localStorage.setItem("ueue.hasLogin", "1"); } catch {}
+  } else {
+    document.documentElement.removeAttribute("data-logged-in");
+    try { localStorage.removeItem("ueue.hasLogin"); } catch {}
+  }
   document.querySelectorAll('.nav-user-link').forEach(el => {
-    if (login && login.token) el.classList.add('signed-in');
-    else el.classList.remove('signed-in');
+    if (isSignedIn) {
+      el.classList.add('signed-in');
+      el.title = 'Account & Settings';
+    } else {
+      el.classList.remove('signed-in');
+      el.title = 'Sign in / Settings';
+    }
   });
   if (login && login.token && login.token.trim() !== "") {
     // Update the global login variable.

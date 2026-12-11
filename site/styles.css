@@ -260,6 +260,12 @@ button:hover {
   flex-wrap: wrap;
   align-items: center;
 }
+.auth-only-nav {
+  display: none;
+}
+:root[data-logged-in="1"] .auth-only-nav {
+  display: contents;
+}
 .site-nav .nav-sep {
   opacity: 0.45;
   user-select: none;

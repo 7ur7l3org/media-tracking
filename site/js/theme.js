@@ -69,10 +69,13 @@ function setSqidMode(on) {
 }
 applySqidMode(localStorage.getItem("ueue.sqid") === "1");
 
-// Synchronously mark entity pages before first paint so header/search never flash or shift
+// Synchronously mark entity pages and logged-in state before first paint so header/nav never flash
 try {
   if (new URLSearchParams(location.search).has("id")) {
     document.documentElement.setAttribute("data-has-entity", "1");
+  }
+  if (localStorage.getItem("ueue.hasLogin") === "1") {
+    document.documentElement.setAttribute("data-logged-in", "1");
   }
 } catch {}
 
