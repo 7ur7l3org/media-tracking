@@ -186,14 +186,19 @@ async function updateAuthUI() {
     const settingsRepoHtml = login.settingsRepo
       ? `<a href="${login.settingsRepo}" target="_blank" rel="noopener">${login.settingsRepo}</a> ` +
         `<button type="button" id="pullSettingsBtn" class="btn-ghost">pull</button> ` +
-        `<button type="button" id="pushSettingsBtn" class="btn-ghost">push</button>`
-      : `<input type="text" id="settingsRepoInput" placeholder="https://github.com/owner/ueue-account-settings" style="min-width:220px;"> ` +
-        `<button type="button" id="connectSettingsRepoBtn">Connect</button>`;
+        `<button type="button" id="pushSettingsBtn" class="btn-ghost">push</button> ` +
+        `<button type="button" id="changeSettingsRepoBtn" class="btn-ghost">change</button>`
+      : (isApp
+          ? `<select id="settingsRepoSelect" style="min-width:200px;"><option value="">Loading authorized repos…</option></select> ` +
+            `<button type="button" id="connectSettingsRepoBtn">Connect</button> ` +
+            `<button type="button" id="refreshSettingsReposBtn" class="btn-ghost" title="Refresh authorized repos">↻</button>`
+          : `<input type="text" id="settingsRepoInput" placeholder="https://github.com/owner/ueue-account-settings" style="min-width:220px;"> ` +
+            `<button type="button" id="connectSettingsRepoBtn">Connect</button>`);
     const settingsStatus = window.yew?.settingsSync?.getSettingsSyncStatus?.() || '';
     container.innerHTML = `
       You are logged in to sync queue/consumption data:<br/>
       <p>
-        <b>Tracking Repo:</b> <a href="${login.repo}" target="_blank" rel="noopener">${login.repo}</a><br/>
+        <b>Tracking Repo:</b> <a href="${login.repo}" target="_blank" rel="noopener">${login.repo}</a>${isApp ? ' <button type="button" id="changeTrackingRepoBtn" class="btn-ghost">change</button>' : ''}<span id="trackingRepoPicker"></span><br/>
         <b>Account Settings Repo:</b> ${settingsRepoHtml}${settingsStatus ? ` <span id="settingsSyncMsg" class="small-id">(${settingsStatus})</span>` : ' <span id="settingsSyncMsg" class="small-id"></span>'}<br/>
         <b>Auth:</b> ${authLabel}<br/>
         <b>Token:</b> <span id="patDisplay">${maskedTok}</span> <button type="button" id="togglePatBtn" class="btn-ghost">show</button><br/>
@@ -202,8 +207,57 @@ async function updateAuthUI() {
       </p>
       <button id="logoutButton">Logout</button>
     `;
+
+    // Helper to populate a <select> with repos authorized on the GitHub App
+    const populateAppRepoSelect = async (selEl, preferPattern = null) => {
+      if (!selEl || !window.yew?.githubAuth?.listInstalledRepos) return;
+      selEl.innerHTML = `<option value="">Loading authorized repos…</option>`;
+      try {
+        const repos = await window.yew.githubAuth.listInstalledRepos(login.token);
+        if (!repos.length) {
+          selEl.innerHTML = `<option value="">(no repos authorized yet — click manage repo access ↗)</option>`;
+          return;
+        }
+        selEl.innerHTML = `<option value="">-- select repo --</option>` +
+          repos.map(r => {
+            const match = preferPattern && preferPattern.test(r.fullName);
+            return `<option value="${r.htmlUrl}"${match ? ' selected' : ''}>${r.fullName}${r.private ? ' (private)' : ''}</option>`;
+          }).join('');
+      } catch (err) {
+        selEl.innerHTML = `<option value="">Error loading repos (${err.message || err})</option>`;
+      }
+    };
+
+    const settingsSel = document.getElementById("settingsRepoSelect");
+    if (settingsSel) {
+      populateAppRepoSelect(settingsSel, /account-settings|ueue-config/i);
+    }
+    document.getElementById("refreshSettingsReposBtn")?.addEventListener("click", () => {
+      populateAppRepoSelect(document.getElementById("settingsRepoSelect"), /account-settings|ueue-config/i);
+    });
+    document.getElementById("changeSettingsRepoBtn")?.addEventListener("click", async () => {
+      const updated = { ...login, settingsRepo: "" };
+      await saveLogin(updated);
+      updateAuthUI();
+    });
+    document.getElementById("changeTrackingRepoBtn")?.addEventListener("click", async () => {
+      const span = document.getElementById("trackingRepoPicker");
+      if (!span) return;
+      span.innerHTML = ` <select id="trackingRepoSelect"></select> <button type="button" id="saveTrackingRepoBtn">Use</button>`;
+      const sel = document.getElementById("trackingRepoSelect");
+      await populateAppRepoSelect(sel, /tracking/i);
+      document.getElementById("saveTrackingRepoBtn")?.addEventListener("click", async () => {
+        const val = sel?.value;
+        if (!val) return;
+        const updated = { ...login, repo: val };
+        await saveLogin(updated);
+        if (window.gitSync?.clearLocalRepo) { try { await window.gitSync.clearLocalRepo(); } catch {} }
+        updateAuthUI();
+        if (window.gitSync?.syncRepo) window.gitSync.syncRepo();
+      });
+    });
     document.getElementById("connectSettingsRepoBtn")?.addEventListener("click", async () => {
-      const val = (document.getElementById("settingsRepoInput")?.value || "").trim();
+      const val = (document.getElementById("settingsRepoSelect")?.value || document.getElementById("settingsRepoInput")?.value || "").trim();
       if (!val) return;
       const updated = { ...login, settingsRepo: val };
       await saveLogin(updated);
