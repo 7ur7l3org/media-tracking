@@ -40,13 +40,14 @@ window.addEventListener('popstate', function(event) {
 
 function initFromUrl() {
   const params = new URLSearchParams(window.location.search);
-  if (!params.has("id")) {
-    document.getElementById("searchDetails").setAttribute("open", "");
-    if (!params.has("q")) {
+  const details = document.getElementById("searchDetails");
+  if (!params.has("id") && params.has("q")) {
+    details.setAttribute("open", "");
+  } else {
+    details.removeAttribute("open");
+    if (!params.has("id")) {
       document.getElementById("searchInput")?.focus();
     }
-  } else {
-    document.getElementById("searchDetails").removeAttribute("open");
   }
   if (params.has("q")) {
     const term = params.get("q");

@@ -136,7 +136,6 @@ body > h1 {
   padding-right: var(--page-gutter);
 }
 
-#searchDetails,
 footer.git-info {
   width: calc(100% - (var(--page-gutter) * 2));
   max-width: calc(1100px - (var(--page-gutter) * 2));
@@ -388,36 +387,70 @@ table.backend-table td:first-child {
   width: 220px;
 }
 
-/* Collapsible sections (Search, Property Groups, Series) */
+/* Collapsible Search (identical compact top-left box on both home & entity pages; expands right when [open]) */
 #searchDetails {
+  width: 162px;
+  max-width: calc(100% - (var(--page-gutter) * 2));
+  margin: 0 0 1.25rem max(var(--page-gutter), calc((100% - 1100px) / 2 + var(--page-gutter)));
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: 3px;
   overflow: hidden;
-  margin-bottom: 1.25rem;
+  background: transparent;
+  transition: width 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
+}
+#searchDetails:focus-within {
+  border-color: var(--accent);
+}
+#searchDetails[open] {
+  width: min(calc(1100px - (var(--page-gutter) * 2)), calc(100% - (var(--page-gutter) * 2)));
   background: var(--surface);
 }
 #searchDetails > summary {
   list-style: none;
   cursor: pointer;
-  padding: 0.65rem 1rem;
-  background: var(--surface);
+  padding: 0.15rem 0.3rem 0.15rem 0.45rem;
+  background: transparent;
   display: flex;
   align-items: center;
-  gap: 0.65rem;
-  flex-wrap: wrap;
-  font-size: 11px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+  gap: 0.25rem;
+  flex-wrap: nowrap;
+  font-size: 0; /* hide literal "Search:" text */
   color: var(--muted);
   user-select: none;
+}
+#searchDetails[open] > summary {
+  padding: 0.45rem 0.65rem;
+  background: var(--surface);
 }
 #searchDetails > summary::-webkit-details-marker {
   display: none;
 }
 #searchDetails #searchInput {
-  flex: 1 1 220px;
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  padding: 0.15rem 0.15rem;
+  background: transparent;
+  border: none;
+  color: var(--text);
   text-transform: none;
   letter-spacing: normal;
+}
+#searchDetails #searchInput::placeholder {
+  color: var(--muted);
+}
+#searchDetails #searchButton {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.2rem 0.28rem;
+  background: transparent;
+  border: none;
+  color: var(--muted);
+}
+#searchDetails #searchButton:hover {
+  color: var(--accent);
 }
 
 .group-details > summary,
@@ -1558,12 +1591,17 @@ footer.git-info {
     padding: 0.1rem 0.14rem;
     white-space: nowrap;
   }
-  #searchDetails,
   footer.git-info {
     width: calc(100% - (var(--page-gutter) * 2));
     max-width: none;
     margin-left: auto;
     margin-right: auto;
+  }
+  #searchDetails {
+    width: 138px;
+  }
+  #searchDetails[open] {
+    width: calc(100% - (var(--page-gutter) * 2));
   }
   .git-sync-status {
     font-size: 10.5px;
