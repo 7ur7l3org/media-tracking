@@ -124,7 +124,8 @@ export function initDebugHud({ sparql, onEvent = null }) {
   }
 
   async function computeCodeFingerprint() {
-    // Load build-info.json (commit + timestamp + expected JS fingerprint)
+    // Load build-info.json (commit + timestamp + expected JS fingerprint + canonical file list)
+    let canonicalFiles = null;
     try {
       const biRes = await fetch('build-info.json', { cache: 'no-store' });
       if (biRes.ok) {
@@ -132,6 +133,9 @@ export function initDebugHud({ sparql, onEvent = null }) {
         buildTime = (bi.time || '').replace('T', ' ').slice(0, 16);
         buildCommit = bi.commit || '';
         expectedFingerprint = bi.fingerprint || '';
+        if (Array.isArray(bi.files) && bi.files.length > 0 && typeof bi.files[0] === 'string') {
+          canonicalFiles = bi.files;
+        }
       }
     } catch {}
 
@@ -152,7 +156,9 @@ export function initDebugHud({ sparql, onEvent = null }) {
       const scriptSrcs = Array.from(document.querySelectorAll('script[src]'))
         .map(s => s.getAttribute('src'))
         .filter(s => s && s.startsWith('js/'));
-      const files = Array.from(new Set([...scriptSrcs, ...yewFiles])).sort();
+      const files = canonicalFiles
+        ? [...canonicalFiles].sort()
+        : Array.from(new Set([...scriptSrcs, ...yewFiles])).sort();
       const parts = await Promise.all(files.map(async (f) => {
         const res = await fetch(f, { cache: 'force-cache' });
         const txt = res.ok ? await res.text() : `ERR:${res.status}`;

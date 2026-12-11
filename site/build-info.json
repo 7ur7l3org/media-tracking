@@ -1,6 +1,28 @@
 {
-  "commit": "76c3289",
-  "time": "2026-12-10 23:54",
-  "fingerprint": "b02325a6",
-  "files": 23
+  "commit": "d39e92d",
+  "time": "2026-12-10 23:56",
+  "fingerprint": "c71fbc59",
+  "files": [
+    "js/auth.js",
+    "js/backend.js",
+    "js/cache.js",
+    "js/formatters.js",
+    "js/git-sync.js",
+    "js/main.js",
+    "js/rendering.js",
+    "js/search.js",
+    "js/series.js",
+    "js/theme.js",
+    "js/wikidata.js",
+    "js/yew/bridge.js",
+    "js/yew/config.js",
+    "js/yew/cover-art.js",
+    "js/yew/debug-hud.js",
+    "js/yew/github-auth.js",
+    "js/yew/hierarchy.js",
+    "js/yew/settings-sync.js",
+    "js/yew/sparql.js",
+    "js/yew/transport.js",
+    "js/yew/wisp-http.js"
+  ]
 }
