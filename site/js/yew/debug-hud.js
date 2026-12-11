@@ -225,14 +225,14 @@ export function initDebugHud({ sparql, onEvent = null }) {
   function mount() {
     const footer = document.querySelector('footer.git-info') || document.body;
     // On dedicated settings.html, only mount the subtle version colophon (settings & git log live in the page cards).
-    // On entity/list pages, always mount the collapsed Debug HUD drawer (diagnostics + git log) cleanly above the colophon.
+    // On entity/list pages, mount the colophon first and the collapsed `debug` drawer cleanly beneath it.
+    if (!colophonEl.parentNode) footer.append(colophonEl);
     const showDrawer = !isSettingsPage;
     if (showDrawer && !container.parentNode) {
       footer.append(container);
       const gitLog = document.getElementById('gitLog');
       if (gitLog && gitLog.parentNode !== hudExtra) hudExtra.append(gitLog);
     }
-    if (!colophonEl.parentNode) footer.append(colophonEl);
     render();
     computeCodeFingerprint();
     if (showDrawer && open) refreshCacheStats();
