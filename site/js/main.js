@@ -24,8 +24,21 @@ if (document.readyState === 'loading') {
   queueMicrotask(syncOnPageLoad);
 }
 
-// Listen for history changes.
+// Listen for history changes (Back button collapses expanded search results first).
 window.addEventListener('popstate', function(event) {
+  const det = document.getElementById("searchDetails");
+  if (det && det.open && !event.state?.ueueSearchOpen) {
+    det.open = false;
+    det.removeAttribute("open");
+    document.getElementById("searchInput")?.blur();
+    const params = new URLSearchParams(window.location.search);
+    if (params.has("id") && window.currentEntity?.id === params.get("id")) {
+      return;
+    }
+    if (!params.has("id") && !params.has("q")) {
+      return;
+    }
+  }
   const params = new URLSearchParams(window.location.search);
   if (params.has("id")) {
     const qid = params.get("id");

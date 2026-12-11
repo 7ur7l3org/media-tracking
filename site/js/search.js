@@ -50,8 +50,15 @@ let currentSearchTerm = "";
 
 function performSearch(term, cont) {
   if (!term) return;
-  // Expand the search section
-  document.getElementById("searchDetails").setAttribute("open", "");
+  // Expand the search section (push a lightweight history entry once so mobile Back collapses it)
+  const det = document.getElementById("searchDetails");
+  const wasOpen = Boolean(det?.open);
+  if (det) det.setAttribute("open", "");
+  if (!wasOpen && !history.state?.ueueSearchOpen) {
+    try {
+      history.pushState({ ...(history.state || {}), ueueSearchOpen: true }, "", location.href);
+    } catch {}
+  }
   currentSearchTerm = term;
   const offset = Math.max(0, Number(cont) || 0);
   const limit = searchLimit;
@@ -215,6 +222,9 @@ document.getElementById('searchCloseButton')?.addEventListener('click', function
     det.removeAttribute('open');
   }
   document.getElementById('searchInput')?.blur();
+  if (history.state?.ueueSearchOpen) {
+    try { history.back(); } catch {}
+  }
 });
 
 // Keep #searchInput always editable without clicks or spacebar toggling <details>
