@@ -106,7 +106,8 @@ function parseRepoURL(repoURL) {
  */
 function getGitHttpOptions(login) {
   if (window.yew?.wisp?.getGitTransportMode?.() === 'wisp') {
-    return { http: window.yew.wisp.createWispGitHttp() };
+    // Explicitly pass corsProxy: "" so isomorphic-git ignores any corsProxy saved in .git/config!
+    return { http: window.yew.wisp.createWispGitHttp(), corsProxy: "" };
   }
   return { http: window.GitHttp, corsProxy: login.corsProxy };
 }
@@ -128,19 +129,31 @@ async function cloneOrFetchUpdates() {
     const repoUrl = login.repo;
     const authObj = { username: "x-access-token", password: token, oauth2format: "github" };
 
+    let repoExists = false;
     try {
-      await pfs.readdir(repoDir);
-      updateGitSyncStatus("local repo exists – fetching updates...");
-      await git.fetch({
-        fs: pfs,
-        ...getGitHttpOptions(login),
-        dir: repoDir,
-        onAuth: () => authObj,
-      });
-      updateGitSyncStatus("repo fetched successfully");
-      // After fetching, update the working tree if remote is ahead.
-      updated = await updateLocalWorkingTreeFromRemote();
-    } catch (err) {
+      await pfs.stat(repoDir + "/.git");
+      repoExists = true;
+    } catch {
+      repoExists = false;
+    }
+
+    if (repoExists) {
+      try {
+        updateGitSyncStatus("local repo exists – fetching updates...");
+        await git.fetch({
+          fs: pfs,
+          ...getGitHttpOptions(login),
+          dir: repoDir,
+          onAuth: () => authObj,
+        });
+        updateGitSyncStatus("repo fetched successfully");
+        // After fetching, update the working tree if remote is ahead.
+        updated = await updateLocalWorkingTreeFromRemote();
+      } catch (fetchErr) {
+        console.error("cloneOrFetchUpdates: Error fetching repo:", fetchErr);
+        updateGitSyncStatus("cloneOrFetchUpdates: Error fetching repo: " + fetchErr.message, true);
+      }
+    } else {
       updateGitSyncStatus("cloning repo...");
       try {
         await git.clone({

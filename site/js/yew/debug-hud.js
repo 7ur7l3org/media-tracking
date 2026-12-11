@@ -403,7 +403,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
           headers: { 'User-Agent': 'ueue-wisp-test' },
         }, url);
         const text = (await res.text()).trim();
-        lastNotice = `Wisp+TLS OK (${res.status} in ${Date.now() - t0}ms): "${text}"`;
+        lastNotice = `Wisp+TLS OK (${res.status} in ${Date.now() - t0}ms): rustls-WASM → ${url} → api.github.com:443/zen → "${text}"`;
       } catch (err) {
         lastNotice = `Wisp+TLS FAILED (${Date.now() - t0}ms): ${err?.message || err}`;
       }

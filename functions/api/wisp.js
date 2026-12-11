@@ -57,10 +57,17 @@ function makeDataPacket(streamId, chunk) {
   return out.buffer;
 }
 
-function renderInfoHtml(url) {
+function renderInfoHtml(url, env = {}) {
   const wsProto = url.protocol === 'https:' ? 'wss:' : 'ws:';
   const wsUrl = `${wsProto}//${url.host}${url.pathname}`;
   const hostsList = Array.from(ALLOWED_HOSTS).map(h => `<code>${h}:443</code>`).join(', ');
+  const commitSha = (env.CF_PAGES_COMMIT_SHA || '').slice(0, 8);
+  const srcLink = commitSha
+    ? `https://github.com/7ur7l3org/media-tracking/blob/${env.CF_PAGES_COMMIT_SHA}/functions/api/wisp.js`
+    : `https://github.com/7ur7l3org/media-tracking/blob/mistress/functions/api/wisp.js`;
+  const commitBadge = commitSha
+    ? ` · deployed commit: <a href="${srcLink}" target="_blank" rel="noopener"><code>${commitSha}</code></a>`
+    : ` · <a href="${srcLink}" target="_blank" rel="noopener">source (functions/api/wisp.js)</a>`;
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -82,7 +89,7 @@ function renderInfoHtml(url) {
 </head>
 <body>
   <h1>ueue Wisp Relay</h1>
-  <p class="muted">Zero-trust Wisp v1 WebSocket-to-TCP relay · endpoint: <code>${wsUrl}</code></p>
+  <p class="muted">Zero-trust Wisp v1 WebSocket-to-TCP relay · endpoint: <code>${wsUrl}</code>${commitBadge}</p>
 
   <div class="card">
     <strong>How zero-trust works here</strong>
@@ -106,11 +113,11 @@ function renderInfoHtml(url) {
 }
 
 export async function onRequest(context) {
-  const { request } = context;
+  const { request, env } = context;
   const upgrade = request.headers.get('Upgrade') || '';
 
   if (upgrade.toLowerCase() !== 'websocket') {
-    return new Response(renderInfoHtml(new URL(request.url)), {
+    return new Response(renderInfoHtml(new URL(request.url), env), {
       status: 200,
       headers: {
         'content-type': 'text/html; charset=utf-8',
