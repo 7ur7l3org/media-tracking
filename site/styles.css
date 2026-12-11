@@ -301,7 +301,7 @@ button:hover {
 }
 
 #searchSection.result {
-  background: var(--surface);
+  background: var(--bg);
   border-top: 1px solid var(--border);
   padding: 0.9rem 1rem;
   margin-bottom: 0;
