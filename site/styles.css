@@ -950,7 +950,9 @@ body.has-entity #searchDetails {
   background: transparent;
   transition: width 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
 }
+:root[data-has-entity="1"] #searchDetails:focus-within,
 body.has-entity #searchDetails:focus-within {
+  width: min(calc(1100px - (var(--page-gutter) * 2)), calc(100% - (var(--page-gutter) * 2)));
   border-color: var(--accent);
 }
 :root[data-has-entity="1"] #searchDetails > summary,
