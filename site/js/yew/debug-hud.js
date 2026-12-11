@@ -248,7 +248,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
       buildCommit ? `commit: ${buildCommit}` : '',
     ].filter(Boolean).join(' · ');
     const commitHtml = buildCommit
-      ? `commit: <a href="https://github.com/7ur7l3org/media-tracking/commit/${buildCommit}" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;text-underline-offset:2px;">${buildCommit}</a>`
+      ? `commit: <a href="https://github.com/7ur7l3org/media-tracking/tree/${buildCommit}" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;text-underline-offset:2px;">${buildCommit}</a>`
       : '';
     const versionPartsHtml = [
       buildTime ? `version: ${buildTime}` : '',
