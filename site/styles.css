@@ -387,28 +387,27 @@ table.backend-table td:first-child {
   width: 220px;
 }
 
-/* Collapsible Search (identical compact top-left box on both home & entity pages; expands right when [open]) */
+/* Collapsible Search (sleek single-outline bar; full-width & page-bg on home, compact over hero on entity pages) */
 #searchDetails {
-  width: 162px;
+  width: min(calc(1100px - (var(--page-gutter) * 2)), calc(100% - (var(--page-gutter) * 2)));
   max-width: calc(100% - (var(--page-gutter) * 2));
-  margin: 0 0 1.25rem max(var(--page-gutter), calc((100% - 1100px) / 2 + var(--page-gutter)));
+  margin: 0 auto 1.25rem;
   border: 1px solid var(--border);
   border-radius: 3px;
   overflow: hidden;
-  background: transparent;
+  background: var(--bg);
   transition: width 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
 }
 #searchDetails:focus-within {
   border-color: var(--accent);
 }
 #searchDetails[open] {
-  width: min(calc(1100px - (var(--page-gutter) * 2)), calc(100% - (var(--page-gutter) * 2)));
-  background: var(--surface);
+  background: var(--bg);
 }
 #searchDetails > summary {
   list-style: none;
   cursor: pointer;
-  padding: 0.15rem 0.3rem 0.15rem 0.45rem;
+  padding: 0.3rem 0.4rem 0.3rem 0.6rem;
   background: transparent;
   display: flex;
   align-items: center;
@@ -420,7 +419,7 @@ table.backend-table td:first-child {
 }
 #searchDetails[open] > summary {
   padding: 0.45rem 0.65rem;
-  background: var(--surface);
+  background: transparent;
 }
 #searchDetails > summary::-webkit-details-marker {
   display: none;
@@ -1598,9 +1597,6 @@ footer.git-info {
     margin-right: auto;
   }
   #searchDetails {
-    width: 138px;
-  }
-  #searchDetails[open] {
     width: calc(100% - (var(--page-gutter) * 2));
   }
   .git-sync-status {
