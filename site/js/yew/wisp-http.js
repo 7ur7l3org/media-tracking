@@ -1,0 +1,155 @@
+// site/js/yew/wisp-http.js
+// Zero-trust browser HTTP client over Wisp v1 + Epoxy-TLS (rustls in WASM).
+// Provides both standard wispFetch() (for GitHub Device Flow OAuth, etc.) and
+// an isomorphic-git compatible `http` plugin (eliminating plaintext CORS proxies).
+
+const EPOXY_JS_URL   = 'https://cdn.jsdelivr.net/npm/@mercuryworkshop/epoxy-tls@2.1.20-1/full/epoxy.js';
+const EPOXY_WASM_URL = 'https://cdn.jsdelivr.net/npm/@mercuryworkshop/epoxy-tls@2.1.20-1/full/epoxy.wasm';
+
+const WISP_ENABLED_KEY = 'ueue.gitTransport'; // 'cors' (v1) | 'wisp' (v2)
+const WISP_URL_KEY     = 'ueue.wispUrl';
+
+export function getDefaultWispUrl() {
+  if (typeof location === 'undefined') return 'wss://ueue.7ur.it/api/wisp';
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  // Local dev-server.py doesn't have CF sockets; point local dev to prod relay unless overridden
+  if (location.hostname === '127.0.0.1' || location.hostname === 'localhost') {
+    return 'wss://ueue.7ur.it/api/wisp';
+  }
+  return `${proto}//${location.host}/api/wisp`;
+}
+
+export function getWispUrl() {
+  try {
+    const saved = (localStorage.getItem(WISP_URL_KEY) || '').trim();
+    if (saved) return saved;
+  } catch {}
+  return getDefaultWispUrl();
+}
+
+export function setWispUrl(url) {
+  try {
+    const clean = (url || '').trim();
+    if (clean) localStorage.setItem(WISP_URL_KEY, clean);
+    else localStorage.removeItem(WISP_URL_KEY);
+  } catch {}
+  resetClient();
+}
+
+export function getGitTransportMode() {
+  try {
+    return localStorage.getItem(WISP_ENABLED_KEY) === 'wisp' ? 'wisp' : 'cors';
+  } catch {
+    return 'cors';
+  }
+}
+
+export function setGitTransportMode(mode) {
+  try {
+    localStorage.setItem(WISP_ENABLED_KEY, mode === 'wisp' ? 'wisp' : 'cors');
+  } catch {}
+}
+
+let epoxyModPromise = null;
+let cachedClient = null;
+let cachedClientUrl = '';
+
+async function loadEpoxy() {
+  if (!epoxyModPromise) {
+    epoxyModPromise = (async () => {
+      const mod = await import(EPOXY_JS_URL);
+      await mod.default(EPOXY_WASM_URL);
+      return mod;
+    })().catch(err => {
+      epoxyModPromise = null;
+      throw err;
+    });
+  }
+  return epoxyModPromise;
+}
+
+export function resetClient() {
+  if (cachedClient) {
+    try { cachedClient.free?.(); } catch {}
+    cachedClient = null;
+    cachedClientUrl = '';
+  }
+}
+
+async function getClient(wispUrl = getWispUrl()) {
+  if (cachedClient && cachedClientUrl === wispUrl) return cachedClient;
+  resetClient();
+  const { EpoxyClient, EpoxyClientOptions } = await loadEpoxy();
+  const opts = new EpoxyClientOptions();
+  opts.wisp_v2 = false; // Wisp v1
+  opts.redirect_limit = 5;
+  cachedClient = new EpoxyClient(wispUrl, opts);
+  cachedClientUrl = wispUrl;
+  return cachedClient;
+}
+
+/**
+ * End-to-end encrypted fetch() through Wisp + Epoxy-TLS (rustls in WASM).
+ */
+export async function wispFetch(url, options = {}, wispUrl = getWispUrl()) {
+  const client = await getClient(wispUrl);
+  try {
+    return await client.fetch(url, options);
+  } catch (err) {
+    // WebSocket may have been closed due to idle timeout; retry once with a fresh client
+    resetClient();
+    const retryClient = await getClient(wispUrl);
+    return await retryClient.fetch(url, options);
+  }
+}
+
+async function collectBody(body) {
+  if (!body) return undefined;
+  if (typeof body === 'string' || body instanceof Uint8Array || body instanceof ArrayBuffer) {
+    return body;
+  }
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of body) {
+    const u8 = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
+    chunks.push(u8);
+    total += u8.byteLength;
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    out.set(c, offset);
+    offset += c.byteLength;
+  }
+  return out;
+}
+
+/**
+ * Creates an isomorphic-git compatible `http` plugin backed by Wisp + Epoxy-TLS.
+ * Drop-in replacement for `GitHttp` + `corsProxy` (no plaintext CORS proxy needed!).
+ */
+export function createWispGitHttp(wispUrl = getWispUrl()) {
+  return {
+    async request({ url, method = 'GET', headers = {}, body = undefined }) {
+      const collected = await collectBody(body);
+      const fetchOpts = { method, headers };
+      if (collected !== undefined && method !== 'GET' && method !== 'HEAD') {
+        fetchOpts.body = collected;
+      }
+      const res = await wispFetch(url, fetchOpts, wispUrl);
+      const resHeaders = {};
+      if (res.headers && typeof res.headers.forEach === 'function') {
+        res.headers.forEach((v, k) => { resHeaders[k.toLowerCase()] = v; });
+      }
+      const buf = new Uint8Array(await res.arrayBuffer());
+      return {
+        url: res.url || url,
+        method,
+        statusCode: res.status,
+        statusMessage: res.statusText || '',
+        headers: resHeaders,
+        body: (async function* () { if (buf.byteLength > 0) yield buf; })(),
+      };
+    },
+  };
+}

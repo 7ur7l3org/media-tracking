@@ -145,6 +145,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
         'js/yew/hierarchy.js',
         'js/yew/sparql.js',
         'js/yew/transport.js',
+        'js/yew/wisp-http.js',
       ];
       const scriptSrcs = Array.from(document.querySelectorAll('script[src]'))
         .map(s => s.getAttribute('src'))
@@ -243,6 +244,9 @@ export function initDebugHud({ sparql, onEvent = null }) {
     const inlineIdsMode = (() => { try { return localStorage.getItem('ueue.inlineIds') === 'sup' ? 'sup' : 'off'; } catch { return 'off'; } })();
     const sqidOn = (() => { try { return localStorage.getItem('ueue.sqid') === '1'; } catch { return false; } })();
     const tvdbKey = (() => { try { return localStorage.getItem('ueue.tvdbKey') || ''; } catch { return ''; } })();
+    const gitTransport = window.yew?.wisp?.getGitTransportMode?.() || 'cors';
+    const wispUrl = window.yew?.wisp?.getWispUrl?.() || 'wss://ueue.7ur.it/api/wisp';
+    const defaultWispUrl = window.yew?.wisp?.getDefaultWispUrl?.() || 'wss://ueue.7ur.it/api/wisp';
     const toolsBar = `
       <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;">
         <label style="cursor:pointer;"><input type="checkbox" data-act="edge-cache" ${edgeOn ? 'checked' : ''}> Cloudflare edge cache</label>
@@ -262,6 +266,15 @@ export function initDebugHud({ sparql, onEvent = null }) {
         </span>
         <button type="button" data-act="reload-assets" title="Force browser to re-fetch all JS/HTML assets">↻ Reload Assets</button>
         <a href="test.html" style="margin-left:auto;">[test.html]</a>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;padding:6px 8px;border:1px solid var(--border);border-radius:4px;">
+        <span class="small-id" style="text-transform:uppercase;letter-spacing:0.08em;">Git pipe</span>
+        <button type="button" data-act="git-transport" data-val="cors" ${gitTransport === 'cors' ? 'style="border-color:var(--accent);color:var(--accent);"' : ''}>CORS v1</button>
+        <button type="button" data-act="git-transport" data-val="wisp" ${gitTransport === 'wisp' ? 'style="border-color:var(--accent);color:var(--accent);"' : ''}>Wisp+TLS v2</button>
+        <input type="text" data-act="wisp-url" placeholder="${defaultWispUrl}" value="${wispUrl.replace(/"/g, '&quot;')}" style="flex:1;min-width:180px;">
+        <button type="button" data-act="wisp-save">Save</button>
+        <button type="button" data-act="wisp-test">Test TLS</button>
+        <a href="/api/wisp" target="_blank" rel="noopener" class="small-id">info &amp; self-host ↗</a>
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;padding:6px 8px;border:1px solid var(--border);border-radius:4px;">
         <span class="small-id" style="text-transform:uppercase;letter-spacing:0.08em;">TVDB v4 key (local)</span>
@@ -366,6 +379,36 @@ export function initDebugHud({ sparql, onEvent = null }) {
       lastNotice = `sqid links ${e.target.checked ? 'enabled' : 'hidden'}`;
       render();
     });
+    container.querySelectorAll('[data-act="git-transport"]').forEach(btn => btn.addEventListener('click', () => {
+      const val = btn.getAttribute('data-val') || 'cors';
+      window.yew?.wisp?.setGitTransportMode?.(val);
+      lastNotice = `Git pipe set to ${val === 'wisp' ? 'Wisp + Epoxy TLS (v2)' : 'CORS proxy (v1)'}`;
+      render();
+    }));
+    container.querySelector('[data-act="wisp-save"]')?.addEventListener('click', () => {
+      const inp = container.querySelector('[data-act="wisp-url"]');
+      const val = (inp?.value || '').trim();
+      window.yew?.wisp?.setWispUrl?.(val);
+      lastNotice = val ? `Wisp relay URL saved: ${val}` : 'Wisp relay URL reset to default';
+      render();
+    });
+    container.querySelector('[data-act="wisp-test"]')?.addEventListener('click', async () => {
+      const inp = container.querySelector('[data-act="wisp-url"]');
+      const url = (inp?.value || '').trim() || window.yew?.wisp?.getWispUrl?.();
+      lastNotice = `Testing end-to-end TLS to github.com via ${url}…`;
+      render();
+      const t0 = Date.now();
+      try {
+        const res = await window.yew.wisp.wispFetch('https://api.github.com/zen', {
+          headers: { 'User-Agent': 'ueue-wisp-test' },
+        }, url);
+        const text = (await res.text()).trim();
+        lastNotice = `Wisp+TLS OK (${res.status} in ${Date.now() - t0}ms): "${text}"`;
+      } catch (err) {
+        lastNotice = `Wisp+TLS FAILED (${Date.now() - t0}ms): ${err?.message || err}`;
+      }
+      render();
+    });
     container.querySelector('[data-act="tvdb-save"]')?.addEventListener('click', () => {
       const inp = container.querySelector('[data-act="tvdb-input"]');
       const val = (inp?.value || '').trim();
@@ -423,7 +466,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
       try {
         const yewFiles = [
           'js/yew/bridge.js', 'js/yew/config.js', 'js/yew/cover-art.js', 'js/yew/debug-hud.js',
-          'js/yew/hierarchy.js', 'js/yew/sparql.js', 'js/yew/transport.js',
+          'js/yew/hierarchy.js', 'js/yew/sparql.js', 'js/yew/transport.js', 'js/yew/wisp-http.js',
         ];
         const scriptSrcs = Array.from(document.querySelectorAll('script[src]'))
           .map(s => s.getAttribute('src'))

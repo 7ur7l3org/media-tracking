@@ -49,6 +49,7 @@ In-place evolution of `media-tracking` (`mattress` branch). Reference prototypes
 - [ ] Never nuke/re-init repo on JSON syntax error; nuke local repo cleanly on logout; add "reset to mistress" button
 - [ ] Repo-backed `config.json` + synced private API tokens (TVDB/TMDB/etc.) + private extension/plugin loading
 - [ ] Explore proper GitHub App / Device Flow auth + Wisp/Epoxy TLS-in-WASM transport (eliminating plaintext CORS proxy)
+- [ ] Test non-GitHub Git remotes (Codeberg / Forgejo / self-hosted) behind a clean `GitHostAdapter` seam (free private-repo branch protection!)
 
 ### Phase 4 — Search, Upstream Wikidata Contribution & Optional SSR
 - [ ] **Explore Wikimedia Vector Search API + Wikibase GraphQL API** (semantic/typo-tolerant search without Google API keys + cleaner entity graph fetches)

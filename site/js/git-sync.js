@@ -104,6 +104,13 @@ function parseRepoURL(repoURL) {
  * After fetching, it calls updateLocalWorkingTreeFromRemote() to update the working tree if remote is ahead.
  * Returns true if an update occurred.
  */
+function getGitHttpOptions(login) {
+  if (window.yew?.wisp?.getGitTransportMode?.() === 'wisp') {
+    return { http: window.yew.wisp.createWispGitHttp() };
+  }
+  return { http: window.GitHttp, corsProxy: login.corsProxy };
+}
+
 async function cloneOrFetchUpdates() {
   if (clonePromise) return clonePromise;
   clonePromise = (async () => {
@@ -126,10 +133,9 @@ async function cloneOrFetchUpdates() {
       updateGitSyncStatus("local repo exists – fetching updates...");
       await git.fetch({
         fs: pfs,
-        http: window.GitHttp,
+        ...getGitHttpOptions(login),
         dir: repoDir,
         onAuth: () => authObj,
-        corsProxy: login.corsProxy,
       });
       updateGitSyncStatus("repo fetched successfully");
       // After fetching, update the working tree if remote is ahead.
@@ -139,13 +145,12 @@ async function cloneOrFetchUpdates() {
       try {
         await git.clone({
           fs: pfs,
-          http: window.GitHttp,
+          ...getGitHttpOptions(login),
           dir: repoDir,
           url: repoUrl,
           singleBranch: true,
           depth: 1,
           onAuth: () => authObj,
-          corsProxy: login.corsProxy,
         });
         updateGitSyncStatus("repo cloned successfully");
         updated = true; // Fresh clone implies new data.
@@ -331,11 +336,10 @@ async function pushOrDivergeAndPush() {
     updateGitSyncStatus("pushing changes to GitHub...");
     await git.push({
       fs: pfs,
-      http: window.GitHttp,
+      ...getGitHttpOptions(login),
       dir: repoDir,
       ref: branch,
       onAuth: () => authObj,
-      corsProxy: login.corsProxy,
     });
     updateGitSyncStatus("push complete.", false, "green");
   } catch (err) {
@@ -349,13 +353,12 @@ async function pushOrDivergeAndPush() {
         updateGitSyncStatus("pushOrDivergeAndPush: Switched to branch: " + sessionBranch, true);
         await git.push({
           fs: pfs,
-          http: window.GitHttp,
+          ...getGitHttpOptions(login),
           dir: repoDir,
           ref: sessionBranch,
           remoteRef: sessionBranch,
           setUpstream: true,
           onAuth: () => authObj,
-          corsProxy: login.corsProxy,
         });
         updateGitSyncStatus("pushOrDivergeAndPush: Sync complete: diverged changes are now pushed to branch " + sessionBranch + ".", false, "orange");
         getOrCreatePRForBranch(sessionBranch);

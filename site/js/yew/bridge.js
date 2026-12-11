@@ -7,6 +7,7 @@ import { createSparqlClient } from './sparql.js';
 import { createHierarchyService, pickLabel } from './hierarchy.js';
 import { createCoverArtService } from './cover-art.js';
 import { initDebugHud, nukeAllCaches } from './debug-hud.js';
+import * as wisp from './wisp-http.js';
 
 function createIndexedDBSwrCache({ freshMs, maxStaleMs }) {
   const DB_NAME = 'yewSwrCache';
@@ -154,5 +155,6 @@ window.yew = {
   coverArt,
   pickLabel,
   debug,
+  wisp,
   nukeAllCaches,
 };
