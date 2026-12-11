@@ -182,19 +182,28 @@ export function initDebugHud({ sparql, onEvent = null }) {
   const container = document.createElement('details');
   container.id = 'yewDebugHud';
   container.open = open;
-  container.style.cssText = 'margin:1rem 0;padding:0.75rem 1rem;border:1px solid var(--border);border-radius:4px;background:var(--surface);font-family:var(--font-family);font-size:12px;';
 
   const summaryEl = document.createElement('summary');
-  summaryEl.style.cssText = 'cursor:pointer;';
   const hudTop = document.createElement('div');
   const hudExtra = document.createElement('div');
   hudExtra.style.cssText = 'margin-top:8px;';
   container.append(summaryEl, hudTop, hudExtra);
 
+  function syncContainerChrome() {
+    if (open) {
+      container.style.cssText = 'margin:0.65rem 0;padding:0.65rem 0.85rem;border:1px solid var(--border);border-radius:4px;background:var(--surface);font-family:var(--font-family);font-size:11.5px;text-align:left;';
+      summaryEl.style.cssText = 'cursor:pointer;opacity:0.9;';
+    } else {
+      container.style.cssText = 'margin:0.35rem 0 0;padding:0;border:none;background:transparent;font-family:var(--font-family);font-size:11px;text-align:center;';
+      summaryEl.style.cssText = 'cursor:pointer;display:inline-block;opacity:0.65;font-size:11px;';
+    }
+  }
+  syncContainerChrome();
+
   const colophonEl = document.createElement('div');
   colophonEl.id = 'yewVersionColophon';
   colophonEl.className = 'small-id';
-  colophonEl.style.cssText = 'text-align:center;margin:0.65rem 0 0;opacity:0.75;font-size:11px;';
+  colophonEl.style.cssText = 'text-align:center;margin:0.3rem 0 0;opacity:0.65;font-size:10.5px;';
 
   container.addEventListener('toggle', () => {
     open = container.open;
@@ -229,6 +238,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
   }
 
   function render() {
+    syncContainerChrome();
     const ver = window.yew?.getConfig?.().versions?.hierarchy || 'v2';
     const isStale = Boolean(expectedFingerprint && codeFingerprint.length === 8 && codeFingerprint !== expectedFingerprint);
     const versionParts = [
