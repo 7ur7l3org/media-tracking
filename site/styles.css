@@ -403,7 +403,7 @@ table.backend-table td:first-child {
 }
 
 /* Unified Search Row inside .site-header (identical across all screen sizes):
-   quiet 🔍 icon at rest on entity pages, smoothly expands to full-width bar on focus/open (and on home screen) */
+   full-width tap target; at rest on entity pages, shows 🔍 on the right with a hairline outline fading left to transparent */
 #searchDetails {
   position: static;
   flex: 1 0 100%;
@@ -414,19 +414,21 @@ table.backend-table td:first-child {
   border: 1px solid var(--border);
   border-radius: 3px;
   background: transparent;
-  transition: width 0.2s ease, border-color 0.15s ease;
+  transition: border-color 0.15s ease;
 }
 :root[data-has-entity="1"] #searchDetails:not(:focus-within):not([open]),
 body.has-entity #searchDetails:not(:focus-within):not([open]) {
-  flex: 0 0 auto;
-  width: 22px;
-  margin-left: calc(100% - 22px);
-  border-color: transparent;
+  border: 1px solid transparent;
+  border-image: linear-gradient(to left, rgba(255, 255, 255, 0.28) 0%, rgba(255, 255, 255, 0.09) 35%, transparent 72%) 1;
+}
+:root[data-theme="light"][data-has-entity="1"] #searchDetails:not(:focus-within):not([open]),
+:root[data-theme="light"] body.has-entity #searchDetails:not(:focus-within):not([open]) {
+  border: 1px solid transparent;
+  border-image: linear-gradient(to left, rgba(28, 28, 32, 0.26) 0%, rgba(28, 28, 32, 0.08) 35%, transparent 72%) 1;
 }
 :root[data-has-entity="1"] #searchDetails:not(:focus-within):not([open]) > summary,
 body.has-entity #searchDetails:not(:focus-within):not([open]) > summary {
-  padding: 0;
-  justify-content: flex-end;
+  padding: 0.15rem 0 0.15rem 0.45rem;
 }
 :root[data-has-entity="1"] #searchDetails:not(:focus-within):not([open]) #searchButton,
 body.has-entity #searchDetails:not(:focus-within):not([open]) #searchButton {
@@ -434,11 +436,14 @@ body.has-entity #searchDetails:not(:focus-within):not([open]) #searchButton {
 }
 :root[data-has-entity="1"] #searchDetails:not(:focus-within):not([open]) #searchInput,
 body.has-entity #searchDetails:not(:focus-within):not([open]) #searchInput {
-  width: 0;
-  flex: 0 0 0;
-  padding: 0;
   opacity: 0;
-  pointer-events: none;
+}
+:root[data-has-entity="1"] #searchDetails:focus-within,
+:root[data-has-entity="1"] #searchDetails[open],
+body.has-entity #searchDetails:focus-within,
+body.has-entity #searchDetails[open] {
+  border-image: none;
+  border-color: var(--accent);
 }
 #searchDetails:focus-within,
 #searchDetails[open] {
