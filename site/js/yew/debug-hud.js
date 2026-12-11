@@ -114,6 +114,8 @@ export function initDebugHud({ sparql, onEvent = null }) {
   let codeFingerprint = '…';
   let expectedFingerprint = '';
   let upstreamFingerprint = '';
+  let upstreamTimestamp = 0;
+  let buildTimestamp = 0;
   let deployPollTimer = null;
   let buildTime = '';
   let buildCommit = '';
@@ -132,10 +134,11 @@ export function initDebugHud({ sparql, onEvent = null }) {
     // Load build-info.json (commit + timestamp + expected JS fingerprint + canonical file list)
     let canonicalFiles = null;
     try {
-      const biRes = await fetch('build-info.json', { cache: 'no-store' });
+      const biRes = await fetch(`build-info.json?_=${Date.now()}`, { cache: 'no-store' });
       if (biRes.ok) {
         const bi = await biRes.json();
         buildTime = (bi.time || '').replace('T', ' ').slice(0, 16);
+        buildTimestamp = Number(bi.timestamp || 0);
         buildCommit = bi.commit || '';
         expectedFingerprint = bi.fingerprint || '';
         if (Array.isArray(bi.files) && bi.files.length > 0 && typeof bi.files[0] === 'string') {
@@ -189,12 +192,22 @@ export function initDebugHud({ sparql, onEvent = null }) {
       if (!upRes.ok) return;
       const up = await upRes.json();
       upstreamFingerprint = up?.fingerprint || '';
+      upstreamTimestamp = Number(up?.timestamp || 0);
+      const isNewerUpstream = Boolean(
+        upstreamFingerprint &&
+        expectedFingerprint &&
+        upstreamFingerprint !== expectedFingerprint &&
+        (!buildTimestamp || !upstreamTimestamp || upstreamTimestamp > buildTimestamp)
+      );
+      if (!isNewerUpstream) {
+        upstreamFingerprint = '';
+      }
       render();
-      if (upstreamFingerprint && expectedFingerprint && upstreamFingerprint !== expectedFingerprint) {
+      if (isNewerUpstream) {
         let tries = 0;
         deployPollTimer = setInterval(async () => {
           tries++;
-          if (tries > 12) { clearInterval(deployPollTimer); deployPollTimer = null; return; }
+          if (tries > 40) { clearInterval(deployPollTimer); deployPollTimer = null; return; }
           try {
             const biRes = await fetch(`build-info.json?_=${Date.now()}`, { cache: 'no-store' });
             if (biRes.ok) {
@@ -202,8 +215,10 @@ export function initDebugHud({ sparql, onEvent = null }) {
               if (bi?.fingerprint && bi.fingerprint !== expectedFingerprint) {
                 expectedFingerprint = bi.fingerprint;
                 buildTime = (bi.time || '').replace('T', ' ').slice(0, 16);
+                buildTimestamp = Number(bi.timestamp || 0);
                 buildCommit = bi.commit || buildCommit;
-                if (expectedFingerprint === upstreamFingerprint) {
+                if (expectedFingerprint === upstreamFingerprint || (buildTimestamp && upstreamTimestamp && buildTimestamp >= upstreamTimestamp)) {
+                  upstreamFingerprint = '';
                   clearInterval(deployPollTimer);
                   deployPollTimer = null;
                 }
@@ -211,7 +226,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
               }
             }
           } catch {}
-        }, 5000);
+        }, 1500);
       }
     } catch {}
   }

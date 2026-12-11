@@ -24,6 +24,6 @@ const time = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate(
 const proc = new Deno.Command("git", { args: ["rev-parse", "--short", "HEAD"] });
 const commit = new TextDecoder().decode((await proc.output()).stdout).trim();
 
-const info = { commit, time, fingerprint, files };
+const info = { commit, time, timestamp: Date.now(), fingerprint, files };
 await Deno.writeTextFile("site/build-info.json", JSON.stringify(info, null, 2) + "\n");
 console.log("Stamped site/build-info.json:", { commit, time, fingerprint, fileCount: files.length });
