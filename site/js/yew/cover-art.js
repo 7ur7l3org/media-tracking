@@ -132,11 +132,16 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
     if (!entity) return null;
     if (entity.id) visited.add(entity.id);
 
-    // 0. Optional TVDB v4 (high-res poster + dedicated widescreen backdrop)
+    // 0. Optional TVDB v4 (check synced private settings-repo cache first, then live client-side API)
     if (tvdbKey && transport) {
+      const synced = typeof window !== 'undefined' ? window.yew?.settingsSync?.getSyncedTvdbCover?.(entity.id) : null;
+      if (synced) return synced;
       try {
         const hit = await fetchTvdbArtwork(entity, tvdbKey);
-        if (hit) return hit;
+        if (hit) {
+          if (typeof window !== 'undefined') window.yew?.settingsSync?.recordTvdbCover?.(entity.id, hit);
+          return hit;
+        }
       } catch {}
     }
 
@@ -224,7 +229,13 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
   }
 
   async function getCachedCoverUrl(qid) {
-    if (!cache || !qid) return null;
+    if (!qid) return null;
+    const synced = typeof window !== 'undefined' ? window.yew?.settingsSync?.getSyncedTvdbCover?.(qid) : null;
+    if (synced) {
+      const url = synced.thumbUrl || synced.fullUrl || synced.backgroundUrl;
+      if (url) return { url, isTvdb: true };
+    }
+    if (!cache) return null;
     const tvdbKey = (typeof getTvdbKey === 'function' ? getTvdbKey() : '')?.trim() || '';
     const keys = tvdbKey
       ? [`yew:cover:v3:tvdb:${qid}`, `yew:cover:v3:${qid}`]
@@ -240,12 +251,15 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
   async function resolveTvdbThumb(qid, claims) {
     const tvdbKey = (typeof getTvdbKey === 'function' ? getTvdbKey() : '')?.trim() || '';
     if (!tvdbKey || !transport || !qid || !claims) return null;
+    const synced = typeof window !== 'undefined' ? window.yew?.settingsSync?.getSyncedTvdbCover?.(qid) : null;
+    if (synced) return synced.thumbUrl || synced.fullUrl || synced.backgroundUrl || null;
     const entity = { id: qid, claims };
     if (!firstStringClaim(entity, 'P12196') && !firstStringClaim(entity, 'P4835')) return null;
     const cacheKey = `yew:cover:v3:tvdb:${qid}`;
     if (cache) {
       const hit = await cache.get(cacheKey);
       if (hit && (hit.fresh || hit.stale) && hit.data) {
+        if (typeof window !== 'undefined') window.yew?.settingsSync?.recordTvdbCover?.(qid, hit.data);
         return hit.data.thumbUrl || hit.data.fullUrl || hit.data.backgroundUrl || null;
       }
     }
@@ -253,6 +267,7 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
       const fresh = await fetchTvdbArtwork(entity, tvdbKey);
       if (fresh) {
         if (cache) await cache.set(cacheKey, fresh);
+        if (typeof window !== 'undefined') window.yew?.settingsSync?.recordTvdbCover?.(qid, fresh);
         return fresh.thumbUrl || fresh.fullUrl || fresh.backgroundUrl || null;
       }
     } catch {}

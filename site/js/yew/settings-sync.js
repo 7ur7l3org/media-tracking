@@ -7,6 +7,7 @@ import { createWispGitHttp, getGitTransportMode, getWispUrl, setGitTransportMode
 
 export const SETTINGS_REPO_DIR = '/settings-repo';
 const CONFIG_FILENAME = 'ueue-config.json';
+const TVDB_COVERS_FILENAME = 'tvdb-covers.json';
 const SETTINGS_DIRTY_KEY = 'ueue.settingsDirty';
 
 export function isSettingsDirty() {
@@ -28,10 +29,68 @@ function withSettingsLock(fn) {
 }
 
 let cachedConfig = null;
+let cachedTvdbCovers = {};
+let tvdbCoversDirty = false;
 let lastSyncStatus = '';
 
 export function getCachedAccountConfig() {
   return cachedConfig;
+}
+
+export function getSyncedTvdbCover(qid) {
+  return qid ? (cachedTvdbCovers[qid] || null) : null;
+}
+
+export function getSyncedTvdbCoverCount() {
+  return Object.keys(cachedTvdbCovers).length;
+}
+
+export function recordTvdbCover(qid, cover) {
+  if (!qid || !cover || !String(cover.source || '').startsWith('tvdb')) return;
+  const entry = {
+    thumbUrl: cover.thumbUrl || null,
+    fullUrl: cover.fullUrl || null,
+    backgroundUrl: cover.backgroundUrl || null,
+    source: cover.source,
+  };
+  const prev = cachedTvdbCovers[qid];
+  if (
+    prev &&
+    prev.thumbUrl === entry.thumbUrl &&
+    prev.fullUrl === entry.fullUrl &&
+    prev.backgroundUrl === entry.backgroundUrl &&
+    prev.source === entry.source
+  ) {
+    return;
+  }
+  cachedTvdbCovers[qid] = entry;
+  tvdbCoversDirty = true;
+  // Persist quietly into local LightningFS /settings-repo so it's included on next Settings push
+  const pfs = window.gitSync?.pfs;
+  if (pfs) {
+    withSettingsLock(async () => {
+      try {
+        await pfs.stat(`${SETTINGS_REPO_DIR}/.git`);
+        const sorted = Object.fromEntries(Object.keys(cachedTvdbCovers).sort().map(k => [k, cachedTvdbCovers[k]]));
+        await pfs.writeFile(`${SETTINGS_REPO_DIR}/${TVDB_COVERS_FILENAME}`, JSON.stringify(sorted, null, 2) + '\n', 'utf8');
+      } catch {}
+    });
+  }
+}
+
+export async function loadLocalTvdbCovers() {
+  const pfs = window.gitSync?.pfs;
+  if (!pfs) return {};
+  try {
+    const raw = await pfs.readFile(`${SETTINGS_REPO_DIR}/${TVDB_COVERS_FILENAME}`, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      // Merge (preserve any newly discovered local entries not yet pushed)
+      cachedTvdbCovers = { ...parsed, ...cachedTvdbCovers };
+      return cachedTvdbCovers;
+    }
+  } catch {}
+  return cachedTvdbCovers;
 }
 
 export function getSettingsSyncStatus() {
@@ -190,6 +249,7 @@ export async function syncSettingsRepo(login, { force = false } = {}) {
 
     // 1. Immediately hydrate from offline cache if already cloned (unless user has unpushed local edits)
     const offlineCfg = await loadLocalSettingsConfig();
+    await loadLocalTvdbCovers();
     if (offlineCfg && !preserveLocal) applyConfigToLocal(offlineCfg);
 
     let exists = false;
@@ -233,6 +293,7 @@ export async function syncSettingsRepo(login, { force = false } = {}) {
         }
       }
       const freshCfg = await loadLocalSettingsConfig();
+      await loadLocalTvdbCovers();
       if (preserveLocal) {
         setStatus('Unpushed local changes (remote not applied)');
       } else if (freshCfg) {
@@ -281,19 +342,35 @@ export async function pushLocalSettings(message = 'Update ueue-config.json') {
         });
       }
       const existing = (await loadLocalSettingsConfig()) || cachedConfig || {};
+      await loadLocalTvdbCovers();
       const nextCfg = snapshotLocalSettings(existing);
       const nextText = JSON.stringify(nextCfg, null, 2) + '\n';
       let prevText = '';
       try { prevText = await pfs.readFile(`${SETTINGS_REPO_DIR}/${CONFIG_FILENAME}`, 'utf8'); } catch {}
-      if (prevText === nextText) {
+
+      const sortedCovers = Object.fromEntries(Object.keys(cachedTvdbCovers).sort().map(k => [k, cachedTvdbCovers[k]]));
+      const hasCovers = Object.keys(sortedCovers).length > 0;
+      const nextCoversText = hasCovers ? JSON.stringify(sortedCovers, null, 2) + '\n' : '';
+      let prevCoversText = '';
+      try { prevCoversText = await pfs.readFile(`${SETTINGS_REPO_DIR}/${TVDB_COVERS_FILENAME}`, 'utf8'); } catch {}
+
+      const configChanged = prevText !== nextText;
+      const coversChanged = hasCovers && prevCoversText !== nextCoversText;
+      if (!configChanged && !coversChanged && !tvdbCoversDirty) {
         setSettingsDirty(false);
         setStatus('Settings already up to date');
         return true;
       }
 
-      setStatus('Committing ueue-config.json…');
-      await pfs.writeFile(`${SETTINGS_REPO_DIR}/${CONFIG_FILENAME}`, nextText, 'utf8');
-      await window.git.add({ fs: pfs, dir: SETTINGS_REPO_DIR, filepath: CONFIG_FILENAME });
+      setStatus('Committing settings…');
+      if (configChanged || !prevText) {
+        await pfs.writeFile(`${SETTINGS_REPO_DIR}/${CONFIG_FILENAME}`, nextText, 'utf8');
+        await window.git.add({ fs: pfs, dir: SETTINGS_REPO_DIR, filepath: CONFIG_FILENAME });
+      }
+      if (coversChanged || (hasCovers && tvdbCoversDirty)) {
+        await pfs.writeFile(`${SETTINGS_REPO_DIR}/${TVDB_COVERS_FILENAME}`, nextCoversText, 'utf8');
+        await window.git.add({ fs: pfs, dir: SETTINGS_REPO_DIR, filepath: TVDB_COVERS_FILENAME });
+      }
       const newOid = await window.git.commit({
         fs: pfs,
         dir: SETTINGS_REPO_DIR,
@@ -312,6 +389,7 @@ export async function pushLocalSettings(message = 'Update ueue-config.json') {
         onAuth: () => authObj,
       });
       cachedConfig = nextCfg;
+      tvdbCoversDirty = false;
       setSettingsDirty(false);
       setStatus(`Settings pushed (${shortOid})`);
       return true;
@@ -339,6 +417,8 @@ async function rmDirRec(pfs, dirPath) {
 export async function clearSettingsRepo() {
   const pfs = window.gitSync?.pfs;
   cachedConfig = null;
+  cachedTvdbCovers = {};
+  tvdbCoversDirty = false;
   lastSyncStatus = '';
   setSettingsDirty(false);
   if (!pfs) return;

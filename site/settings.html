@@ -338,7 +338,9 @@
       const tvdb = localStorage.getItem('ueue.tvdbKey') || '';
       document.getElementById('prefTvdbKey').value = tvdb;
       const tvdbSt = document.getElementById('prefTvdbStatus');
-      tvdbSt.textContent = tvdb ? '● active' : '○ none (using enwiki)';
+      const syncedCoverCount = window.yew?.settingsSync?.getSyncedTvdbCoverCount?.() || 0;
+      const coverCountNote = syncedCoverCount ? ` · ${syncedCoverCount} cached in repo` : '';
+      tvdbSt.textContent = tvdb ? `● active${coverCountNote}` : `○ none (using enwiki)${coverCountNote}`;
       tvdbSt.style.color = tvdb ? 'var(--accent)' : 'var(--muted)';
 
       const pipe = window.yew?.wisp?.getGitTransportMode?.() || 'cors';
@@ -551,6 +553,7 @@
     async function initSettingsPage() {
       // Wait a tick for window.yew & auth.js
       await new Promise(r => setTimeout(r, 60));
+      await window.yew?.settingsSync?.loadLocalTvdbCovers?.();
       bindAll();
       refreshControls();
       refreshCaches();
