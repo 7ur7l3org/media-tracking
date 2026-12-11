@@ -1396,6 +1396,107 @@ body.has-entity #searchDetails[open] #searchSection {
   margin: 0;
 }
 
+/* Light Mode: Watercolor-Washed Warm Editorial Paper Hero */
+:root[data-theme="light"] #heroSlot:empty {
+  background: linear-gradient(135deg, #eae6dc 0%, #f6f5f1 100%);
+}
+:root[data-theme="light"] .entity-hero {
+  background: linear-gradient(135deg, #eae6dc 0%, #f6f5f1 100%);
+  color: #1c1c20;
+}
+:root[data-theme="light"] .entity-hero::before {
+  background: linear-gradient(180deg, rgba(246, 245, 241, 0.72) 0%, rgba(246, 245, 241, 0) 100%);
+}
+:root[data-theme="light"] .entity-hero::after {
+  background: linear-gradient(0deg, rgba(246, 245, 241, 0.94) 0%, rgba(246, 245, 241, 0.45) 50%, rgba(246, 245, 241, 0.08) 100%);
+}
+:root[data-theme="light"] .entity-hero-bg {
+  filter: saturate(0.95) brightness(1.06) contrast(0.92);
+}
+:root[data-theme="light"] .entity-hero.has-cover .entity-hero-bg {
+  opacity: 0.30;
+}
+:root[data-theme="light"] .entity-hero.has-cover.poster-only-bg .entity-hero-bg {
+  filter: blur(24px) saturate(1.15) brightness(1.08);
+  opacity: 0.28;
+}
+:root[data-theme="light"] .entity-hero-poster-wrap {
+  border-color: rgba(28, 28, 32, 0.14);
+  box-shadow: 0 10px 28px rgba(28, 28, 32, 0.18), 0 2px 6px rgba(28, 28, 32, 0.08);
+  background: #e8e4da;
+}
+:root[data-theme="light"] .poster-placeholder {
+  background: rgba(232, 228, 218, 0.85);
+  color: #7a7770;
+  border-color: rgba(28, 28, 32, 0.12);
+}
+:root[data-theme="light"] .qid-badge {
+  color: #6c6a66;
+}
+:root[data-theme="light"] .qid-badge a {
+  color: #9e7834;
+}
+:root[data-theme="light"] .qid-badge .qid-ext {
+  color: #6c6a66;
+}
+:root[data-theme="light"] .qid-badge .qid-ext:hover {
+  color: #9e7834;
+}
+:root[data-theme="light"] .entity-hero-text h1,
+:root[data-theme="light"] .entity-hero-text h1 a {
+  color: #1c1c20;
+  text-shadow: 0 1px 10px rgba(246, 245, 241, 0.85);
+}
+:root[data-theme="light"] .entity-hero-text h1 a:hover {
+  color: #9e7834;
+}
+:root[data-theme="light"] .entity-hero-desc {
+  color: #4a4844;
+  text-shadow: 0 1px 8px rgba(246, 245, 241, 0.8);
+}
+:root[data-theme="light"] .entity-hero-aliases {
+  color: #6c6a66;
+}
+:root[data-theme="light"][data-has-entity="1"] .site-title,
+:root[data-theme="light"] body.has-entity .site-title {
+  color: #1c1c20;
+  text-shadow: 0 1px 6px rgba(246, 245, 241, 0.85);
+}
+:root[data-theme="light"][data-has-entity="1"] .site-nav,
+:root[data-theme="light"][data-has-entity="1"] .site-nav a,
+:root[data-theme="light"] body.has-entity .site-nav,
+:root[data-theme="light"] body.has-entity .site-nav a {
+  color: rgba(28, 28, 32, 0.74);
+}
+:root[data-theme="light"][data-has-entity="1"] .site-nav a:hover,
+:root[data-theme="light"][data-has-entity="1"] .site-nav a.active,
+:root[data-theme="light"] body.has-entity .site-nav a:hover,
+:root[data-theme="light"] body.has-entity .site-nav a.active {
+  color: #9e7834;
+}
+:root[data-theme="light"][data-has-entity="1"] #searchDetails,
+:root[data-theme="light"] body.has-entity #searchDetails {
+  border-color: rgba(28, 28, 32, 0.22);
+  background: rgba(246, 245, 241, 0.55);
+}
+:root[data-theme="light"][data-has-entity="1"] #searchDetails #searchInput,
+:root[data-theme="light"] body.has-entity #searchDetails #searchInput {
+  color: #1c1c20;
+}
+:root[data-theme="light"][data-has-entity="1"] #searchDetails #searchInput::placeholder,
+:root[data-theme="light"] body.has-entity #searchDetails #searchInput::placeholder {
+  color: rgba(28, 28, 32, 0.5);
+}
+:root[data-theme="light"][data-has-entity="1"] #searchDetails #searchButton,
+:root[data-theme="light"] body.has-entity #searchDetails #searchButton {
+  color: rgba(28, 28, 32, 0.58);
+}
+:root[data-theme="light"] body.has-entity #searchDetails[open] {
+  background: var(--surface);
+  border-color: var(--border);
+  box-shadow: 0 14px 36px rgba(28, 28, 32, 0.18);
+}
+
 /* Hide raw #gitLog / #authFooter until debug-hud.js tucks them inside Settings (prevents flash) */
 footer.git-info > #gitLog,
 footer.git-info > #authFooter {

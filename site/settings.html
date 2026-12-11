@@ -10,7 +10,7 @@
   <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=DM+Mono:ital,wght@0,300;0,400;0,500;1,400&display=swap" rel="stylesheet">
   <meta name="color-scheme" content="set-by-theme-js">
   <script src="js/theme.js"></script>
-  <link rel="stylesheet" href="styles.css?v=50">
+  <link rel="stylesheet" href="styles.css?v=51">
   <script src="external/@isomorphic-git_lightning-fs@4.6.1_dist_lightning-fs.min.js" defer></script>
   <script src="external/isomorphic-git@1.30.1_index.umd.min.js" defer></script>
   <script src="external/isomorphic-git@1.30.1_http_web_index.umd.js" defer></script>
@@ -103,6 +103,33 @@
     .unsaved-banner.visible {
       display: flex;
     }
+    .settings-feedback {
+      display: none;
+      padding: 0.55rem 0.85rem;
+      margin-bottom: 1rem;
+      border-radius: 4px;
+      font-size: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+    }
+    .settings-feedback.visible {
+      display: block;
+    }
+    .settings-feedback.ok {
+      border-color: rgba(126, 163, 138, 0.55);
+      color: #5b8a6b;
+    }
+    :root[data-theme="dark"] .settings-feedback.ok {
+      color: #8bc49c;
+    }
+    .settings-feedback.err {
+      border-color: var(--git-sync-status-error-color);
+      color: var(--git-sync-status-error-color);
+    }
+    .settings-feedback.info {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
   </style>
 </head>
 <body>
@@ -132,6 +159,7 @@
         <button type="button" id="bannerDiscardBtn" class="btn-ghost">Discard &amp; Pull</button>
       </span>
     </div>
+    <div id="settingsFeedback" class="settings-feedback" role="status" aria-live="polite"></div>
 
     <div class="settings-card">
       <div class="settings-card-header">
@@ -391,30 +419,69 @@
           notice.textContent = `Wisp+TLS FAILED (${Date.now() - t0}ms): ${err?.message || err}`;
         }
       });
-      const doPushSettings = async () => {
+      const showFeedback = (msg, kind = 'info') => {
+        const fb = document.getElementById('settingsFeedback');
         const notice = document.getElementById('prefsNotice');
+        if (fb) {
+          fb.textContent = msg;
+          fb.className = `settings-feedback visible ${kind}`;
+        }
+        if (notice) notice.textContent = msg;
+      };
+      const setPushBusy = (busy) => {
+        for (const id of ['savePushSettingsBtn', 'bannerPushBtn']) {
+          const el = document.getElementById(id);
+          if (!el) continue;
+          el.disabled = busy;
+          el.textContent = busy ? 'Pushing…' : 'Save & Push Settings';
+        }
+      };
+      const doPushSettings = async () => {
         const login = typeof window.getLogin === 'function' ? await window.getLogin() : window.currentLogin;
         if (!login?.settingsRepo) {
-          notice.textContent = 'Connect an Account Settings Repo above first to sync across devices (changes are already saved locally).';
+          showFeedback('Connect an Account Settings Repo below first to sync across devices (changes are already saved locally).', 'err');
           return;
         }
-        notice.textContent = 'Committing & pushing ueue-config.json over Wisp+TLS…';
-        const ok = await window.yew.settingsSync.pushLocalSettings('Update ueue-config.json from Settings page');
-        notice.textContent = window.yew.settingsSync.getSettingsSyncStatus() || (ok ? 'Settings pushed.' : 'Push failed.');
-        if (ok) markSynced();
+        setPushBusy(true);
+        showFeedback(`Committing & pushing ueue-config.json to ${login.settingsRepo.replace(/^https?:\/\/github\.com\//, '')}…`, 'info');
+        try {
+          const ok = await window.yew.settingsSync.pushLocalSettings('Update ueue-config.json from Settings page');
+          const status = window.yew.settingsSync.getSettingsSyncStatus() || (ok ? 'Settings pushed.' : 'Push failed.');
+          const ts = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+          if (ok) {
+            markSynced(`● synced (${ts})`);
+            showFeedback(`✓ ${status} (${ts})`, 'ok');
+          } else {
+            showFeedback(`✗ ${status}`, 'err');
+          }
+        } catch (err) {
+          showFeedback(`✗ Push error: ${err?.message || err}`, 'err');
+        } finally {
+          setPushBusy(false);
+        }
       };
       const doPullSettings = async () => {
-        const notice = document.getElementById('prefsNotice');
         const login = typeof window.getLogin === 'function' ? await window.getLogin() : window.currentLogin;
         if (!login?.settingsRepo) {
-          notice.textContent = 'Connect an Account Settings Repo above first.';
+          showFeedback('Connect an Account Settings Repo below first.', 'err');
           return;
         }
-        notice.textContent = 'Pulling ueue-config.json (replacing local changes)…';
-        await window.yew.settingsSync.syncSettingsRepo(login, { force: true });
-        refreshControls();
-        notice.textContent = window.yew.settingsSync.getSettingsSyncStatus() || 'Pulled.';
-        markSynced();
+        showFeedback(`Pulling ueue-config.json from ${login.settingsRepo.replace(/^https?:\/\/github\.com\//, '')}…`, 'info');
+        try {
+          await window.yew.settingsSync.syncSettingsRepo(login, { force: true });
+          refreshControls();
+          const status = window.yew.settingsSync.getSettingsSyncStatus() || 'Pulled.';
+          const isErr = /error|fail/i.test(status);
+          const ts = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+          if (isErr) {
+            showFeedback(`✗ ${status}`, 'err');
+          } else {
+            markSynced(`● synced (${ts})`);
+            showFeedback(`✓ ${status} (${ts})`, 'ok');
+          }
+        } catch (err) {
+          showFeedback(`✗ Pull error: ${err?.message || err}`, 'err');
+        }
       };
       document.getElementById('savePushSettingsBtn').addEventListener('click', doPushSettings);
       document.getElementById('bannerPushBtn').addEventListener('click', doPushSettings);
@@ -426,7 +493,7 @@
       });
       document.getElementById('settingsRefreshCaches').addEventListener('click', refreshCaches);
       document.getElementById('settingsReloadAssets').addEventListener('click', async () => {
-        const targets = ['/', 'settings.html', 'queues.html', 'consumptions.html', 'styles.css?v=50', 'build-info.json'];
+        const targets = ['/', 'settings.html', 'queues.html', 'consumptions.html', 'styles.css?v=51', 'build-info.json'];
         try {
           const biRes = await fetch('build-info.json', { cache: 'reload' });
           if (biRes.ok) {
