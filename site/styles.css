@@ -215,6 +215,7 @@ button:hover {
 
 /* Common header styles */
 .site-header {
+  position: relative;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -387,39 +388,50 @@ table.backend-table td:first-child {
   width: 220px;
 }
 
-/* Collapsible Search (sleek single-outline bar; full-width & page-bg on home, compact over hero on entity pages) */
+/* Inline Top-Bar Search (sits inline in .site-header on all pages; results drop cleanly below header) */
 #searchDetails {
-  width: min(calc(1100px - (var(--page-gutter) * 2)), calc(100% - (var(--page-gutter) * 2)));
-  max-width: calc(100% - (var(--page-gutter) * 2));
-  margin: 0 auto 1.25rem;
+  flex: 0 1 200px;
+  min-width: 120px;
+  margin: 0;
   border: 1px solid var(--border);
   border-radius: 3px;
-  overflow: hidden;
-  background: var(--bg);
-  transition: width 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
+  background: transparent;
+  transition: flex-basis 0.2s ease, border-color 0.15s ease;
 }
-#searchDetails:focus-within {
-  border-color: var(--accent);
-}
+#searchDetails:focus-within,
 #searchDetails[open] {
-  background: var(--bg);
+  flex: 1 1 320px;
+  max-width: 520px;
+  border-color: var(--accent);
 }
 #searchDetails > summary {
   list-style: none;
   cursor: pointer;
-  padding: 0.3rem 0.4rem 0.3rem 0.6rem;
+  padding: 0.15rem 0.3rem 0.15rem 0.45rem;
   background: transparent;
   display: flex;
   align-items: center;
-  gap: 0.25rem;
+  gap: 0.2rem;
   flex-wrap: nowrap;
   font-size: 0; /* hide literal "Search:" text */
   color: var(--muted);
   user-select: none;
 }
 #searchDetails[open] > summary {
-  padding: 0.45rem 0.65rem;
   background: transparent;
+}
+#searchDetails[open] #searchSection.result {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: var(--page-gutter);
+  right: var(--page-gutter);
+  z-index: 40;
+  max-height: 70vh;
+  overflow-y: auto;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.35);
 }
 #searchDetails > summary::-webkit-details-marker {
   display: none;
@@ -930,91 +942,39 @@ body.has-entity .entity-hero.has-cover {
   min-height: 340px;
 }
 body.has-entity .entity-hero-inner {
-  padding: 5.1rem var(--page-gutter) 1.5rem;
+  padding: 3.8rem var(--page-gutter) 1.5rem;
 }
 
-/* Minimal thin-outlined search box tucked under top-left title on entity pages;
-   expands straight right as a solid obsidian results panel when [open] */
+/* Over dark entity hero: light ink & hairline border on inline top-bar search */
 :root[data-has-entity="1"] #searchDetails,
 body.has-entity #searchDetails {
-  position: absolute;
-  top: 3.1rem;
-  left: max(var(--page-gutter), calc((100% - 1100px) / 2 + var(--page-gutter)));
-  right: auto;
-  z-index: 30;
-  margin: 0;
-  width: 162px;
-  max-width: calc(100% - (var(--page-gutter) * 2));
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  border-radius: 3px;
+  border-color: rgba(255, 255, 255, 0.22);
   background: transparent;
-  transition: width 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
 }
 :root[data-has-entity="1"] #searchDetails:focus-within,
 body.has-entity #searchDetails:focus-within {
-  width: min(calc(1100px - (var(--page-gutter) * 2)), calc(100% - (var(--page-gutter) * 2)));
   border-color: var(--accent);
-}
-:root[data-has-entity="1"] #searchDetails > summary,
-body.has-entity #searchDetails > summary {
-  padding: 0.15rem 0.3rem 0.15rem 0.45rem;
-  gap: 0.25rem;
-  flex-wrap: nowrap;
-  background: transparent;
-  font-size: 0; /* hide literal "Search:" text */
 }
 :root[data-has-entity="1"] #searchDetails #searchInput,
 body.has-entity #searchDetails #searchInput {
-  flex: 1 1 auto;
-  min-width: 0;
-  font-size: 12px;
-  padding: 0.15rem 0.15rem;
-  background: transparent;
-  border: none;
   color: #e8e8ec;
 }
 :root[data-has-entity="1"] #searchDetails #searchInput::placeholder,
 body.has-entity #searchDetails #searchInput::placeholder {
-  color: rgba(232, 232, 236, 0.5);
+  color: rgba(232, 232, 236, 0.55);
 }
 :root[data-has-entity="1"] #searchDetails #searchButton,
 body.has-entity #searchDetails #searchButton {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0.2rem 0.28rem;
-  background: transparent;
-  border: none;
-  color: rgba(232, 232, 236, 0.55);
+  color: rgba(232, 232, 236, 0.65);
 }
 body.has-entity #searchDetails #searchButton:hover {
   color: var(--accent);
 }
-:root[data-has-entity="1"] #searchDetails[open],
-body.has-entity #searchDetails[open] {
-  width: min(calc(1100px - (var(--page-gutter) * 2)), calc(100% - (var(--page-gutter) * 2)));
-  background: transparent;
-  border-color: rgba(255, 255, 255, 0.22);
-  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.55);
-}
-:root[data-has-entity="1"] #searchDetails[open] > summary,
-body.has-entity #searchDetails[open] > summary {
-  padding: 0.15rem 0.3rem 0.15rem 0.45rem;
-  background: transparent;
-}
 :root[data-has-entity="1"] #searchDetails[open] #searchSection.result,
 body.has-entity #searchDetails[open] #searchSection.result {
+  left: max(var(--page-gutter), calc((100% - 1100px) / 2 + var(--page-gutter)));
+  right: max(var(--page-gutter), calc((100% - 1100px) / 2 + var(--page-gutter)));
   background: var(--bg);
-}
-body.has-entity #searchDetails[open] #searchInput {
-  color: var(--text);
-}
-body.has-entity #searchDetails[open] #searchInput::placeholder {
-  color: var(--muted);
-}
-body.has-entity #searchDetails[open] #searchButton {
-  color: var(--muted);
 }
 #searchClearButton {
   flex-shrink: 0;
@@ -1546,12 +1506,9 @@ body.has-entity #searchDetails[open] #searchSection {
 }
 :root[data-theme="light"][data-has-entity="1"] #searchDetails #searchButton,
 :root[data-theme="light"] body.has-entity #searchDetails #searchButton {
-  color: rgba(28, 28, 32, 0.58);
+  color: rgba(28, 28, 32, 0.62);
 }
-:root[data-theme="light"][data-has-entity="1"] #searchDetails[open],
-:root[data-theme="light"] body.has-entity #searchDetails[open] {
-  background: transparent;
-  border-color: rgba(28, 28, 32, 0.22);
+:root[data-theme="light"] #searchDetails[open] #searchSection.result {
   box-shadow: 0 14px 36px rgba(28, 28, 32, 0.16);
 }
 
@@ -1613,8 +1570,67 @@ footer.git-info {
     margin-left: auto;
     margin-right: auto;
   }
-  #searchDetails {
-    width: calc(100% - (var(--page-gutter) * 2));
+  /* Narrow screens: compact 🔍 icon inline in header; expands across full header width on focus/open */
+  #searchDetails,
+  :root[data-has-entity="1"] #searchDetails,
+  body.has-entity #searchDetails {
+    flex: 0 0 auto;
+    min-width: 0;
+    width: 28px;
+    border-color: transparent;
+  }
+  #searchDetails > summary {
+    padding: 0.1rem;
+    justify-content: center;
+  }
+  #searchDetails #searchInput {
+    width: 0;
+    flex: 0 0 0;
+    padding: 0;
+    opacity: 0;
+    pointer-events: none;
+  }
+  #searchDetails:focus-within,
+  #searchDetails[open],
+  :root[data-has-entity="1"] #searchDetails:focus-within,
+  :root[data-has-entity="1"] #searchDetails[open],
+  body.has-entity #searchDetails:focus-within,
+  body.has-entity #searchDetails[open] {
+    position: absolute;
+    left: var(--page-gutter);
+    right: var(--page-gutter);
+    top: 50%;
+    transform: translateY(-50%);
+    width: auto;
+    max-width: none;
+    z-index: 50;
+    background: var(--bg);
+    border-color: var(--accent);
+  }
+  #searchDetails:focus-within > summary,
+  #searchDetails[open] > summary {
+    padding: 0.2rem 0.35rem 0.2rem 0.5rem;
+    justify-content: flex-start;
+  }
+  #searchDetails:focus-within #searchInput,
+  #searchDetails[open] #searchInput {
+    width: auto;
+    flex: 1 1 auto;
+    padding: 0.15rem;
+    opacity: 1;
+    pointer-events: auto;
+    color: var(--text);
+  }
+  #searchDetails:focus-within #searchButton,
+  #searchDetails[open] #searchButton {
+    color: var(--muted);
+  }
+  #searchDetails[open] #searchSection.result,
+  :root[data-has-entity="1"] #searchDetails[open] #searchSection.result,
+  body.has-entity #searchDetails[open] #searchSection.result {
+    left: 0;
+    right: 0;
+    top: calc(100% + 6px);
   }
   .git-sync-status {
     font-size: 10.5px;
@@ -1633,20 +1649,9 @@ footer.git-info {
     min-height: 320px;
   }
   body.has-entity .entity-hero-inner {
-    padding: 5.5rem var(--page-gutter) 0.75rem;
+    padding: 3.5rem var(--page-gutter) 0.75rem;
     gap: 1rem;
     align-items: flex-end;
-  }
-  :root[data-has-entity="1"] #searchDetails,
-  body.has-entity #searchDetails {
-    top: 3.35rem;
-    width: 138px;
-  }
-  #searchDetails > summary {
-    flex-wrap: nowrap;
-  }
-  #searchDetails #searchInput {
-    min-width: 0;
   }
   .entity-hero-poster-wrap,
   .poster-placeholder {
@@ -1665,13 +1670,13 @@ footer.git-info {
     font-size: 12px;
   }
   body.has-entity .entity-hero {
-    min-height: 255px;
+    min-height: 225px;
   }
   body.has-entity .entity-hero.has-cover {
-    min-height: 285px;
+    min-height: 270px;
   }
   body.has-entity .entity-hero-inner {
-    padding-top: 6.2rem;
+    padding-top: 3.5rem;
   }
   .quick-log-label {
     min-width: auto;

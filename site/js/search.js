@@ -187,7 +187,13 @@ function performSearch(term, cont) {
 document.getElementById('searchButton').addEventListener('click', function(e) {
   e.preventDefault();
   e.stopPropagation();
-  performSearch(document.getElementById('searchInput').value.trim(), 0);
+  const inp = document.getElementById('searchInput');
+  const q = inp ? inp.value.trim() : '';
+  if (!q) {
+    inp?.focus();
+    return;
+  }
+  performSearch(q, 0);
 });
 
 document.getElementById('searchClearButton')?.addEventListener('click', function(e) {
@@ -208,9 +214,20 @@ document.getElementById('searchCloseButton')?.addEventListener('click', function
     det.open = false;
     det.removeAttribute('open');
   }
+  document.getElementById('searchInput')?.blur();
 });
 
 // Keep #searchInput always editable without clicks or spacebar toggling <details>
+const _searchSummaryEl = document.querySelector('#searchDetails > summary');
+if (_searchSummaryEl) {
+  _searchSummaryEl.addEventListener('click', (e) => {
+    const det = document.getElementById('searchDetails');
+    if (det && !det.open) {
+      e.preventDefault();
+      document.getElementById('searchInput')?.focus();
+    }
+  });
+}
 const _searchInputEl = document.getElementById('searchInput');
 if (_searchInputEl) {
   _searchInputEl.addEventListener('click', (e) => e.stopPropagation());
