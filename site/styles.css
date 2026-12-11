@@ -420,7 +420,7 @@ table.backend-table td:first-child {
 body.has-entity #searchDetails:not(:focus-within):not([open]) {
   flex: 0 0 auto;
   width: 28px;
-  margin-right: calc(100% - 28px);
+  margin-left: calc(100% - 28px);
   border-color: transparent;
 }
 :root[data-has-entity="1"] #searchDetails:not(:focus-within):not([open]) > summary,
