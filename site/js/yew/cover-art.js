@@ -223,5 +223,19 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
     return fresh;
   }
 
-  return { resolveCover };
+  async function getCachedCoverUrl(qid) {
+    if (!cache || !qid) return null;
+    const tvdbKey = (typeof getTvdbKey === 'function' ? getTvdbKey() : '')?.trim() || '';
+    const keys = tvdbKey
+      ? [`yew:cover:v3:tvdb:${qid}`, `yew:cover:v3:${qid}`]
+      : [`yew:cover:v3:${qid}`, `yew:cover:v3:tvdb:${qid}`];
+    for (const k of keys) {
+      const hit = await cache.get(k);
+      const url = hit?.data?.posterUrl || hit?.data?.backdropUrl;
+      if (url) return url;
+    }
+    return null;
+  }
+
+  return { resolveCover, getCachedCoverUrl };
 }
