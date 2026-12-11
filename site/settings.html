@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Account &amp; Settings - ueue🫵</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%20100%20100'%3E%3Ctext%20x='50'%20y='75'%20font-size='75'%20text-anchor='middle'%3E🫵%3C/text%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=DM+Mono:ital,wght@0,300;0,400;0,500;1,400&display=swap" rel="stylesheet">
+  <meta name="color-scheme" content="set-by-theme-js">
+  <script src="js/theme.js"></script>
+  <link rel="stylesheet" href="styles.css?v=50">
+  <script src="external/@isomorphic-git_lightning-fs@4.6.1_dist_lightning-fs.min.js" defer></script>
+  <script src="external/isomorphic-git@1.30.1_index.umd.min.js" defer></script>
+  <script src="external/isomorphic-git@1.30.1_http_web_index.umd.js" defer></script>
+  <script src="js/auth.js" defer></script>
+  <script src="js/git-sync.js" defer></script>
+  <script src="js/cache.js" defer></script>
+  <script type="module" src="js/yew/bridge.js"></script>
+  <script src="js/backend.js" defer></script>
+  <style>
+    .settings-wrap {
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 0 var(--page-gutter) 2rem;
+    }
+    .settings-page-title {
+      font-family: var(--font-serif);
+      font-size: 2rem;
+      font-weight: 400;
+      margin: 0.5rem 0 1.25rem;
+      color: var(--text);
+    }
+    .settings-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 1rem 1.15rem;
+      margin-bottom: 1.15rem;
+    }
+    .settings-card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+      margin-bottom: 0.75rem;
+      padding-bottom: 0.55rem;
+      border-bottom: 1px solid var(--border);
+    }
+    .settings-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.65rem;
+      margin-bottom: 0.65rem;
+    }
+    .settings-row:last-child {
+      margin-bottom: 0;
+    }
+    .settings-row-label {
+      font-size: 11px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+      min-width: 120px;
+    }
+    .sync-pill {
+      font-size: 11px;
+      padding: 1px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .sync-pill.dirty {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    .sync-pill.synced {
+      border-color: rgba(126, 163, 138, 0.45);
+      color: #7ea38a;
+    }
+    .settings-notice {
+      font-size: 12px;
+      color: var(--accent);
+      margin-top: 0.5rem;
+    }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <div class="site-title"><a href="./">ueue🫵<span class="site-subtitle"> - Wikidata Media Tracker</span></a></div>
+    <span id="branchIndicator"></span>
+    <div class="site-header-right">
+      <nav class="site-nav">
+        <a href="./">Media</a>
+        <span class="nav-sep">·</span>
+        <a href="queues.html">Queues</a>
+        <span class="nav-sep">·</span>
+        <a href="consumptions.html">Consumptions</a>
+        <span class="nav-sep">·</span>
+        <a href="settings.html" class="nav-user-link active" title="Account &amp; Settings" aria-label="Account &amp; Settings"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="settings-wrap">
+    <h1 class="settings-page-title">Account &amp; Settings</h1>
+
+    <div class="settings-card">
+      <div class="settings-card-header">
+        <span class="section-label">Account &amp; Repositories</span>
+        <span id="gitSyncStatus" class="small-id"></span>
+      </div>
+      <div id="authFooter"><span class="small-id">Loading account…</span></div>
+    </div>
+
+    <div class="settings-card">
+      <div class="settings-card-header">
+        <span class="section-label">Preferences &amp; Cover Art</span>
+        <span style="display:inline-flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+          <span id="settingsDirtyBadge" class="sync-pill">local only</span>
+          <button type="button" id="savePushSettingsBtn" style="border-color:var(--accent);color:var(--accent);">Save &amp; Push Settings</button>
+          <button type="button" id="pullRemoteSettingsBtn" class="btn-ghost">Pull</button>
+        </span>
+      </div>
+
+      <div class="settings-row">
+        <span class="settings-row-label">Theme</span>
+        <button type="button" data-pref-theme="">Auto</button>
+        <button type="button" data-pref-theme="dark">Dark</button>
+        <button type="button" data-pref-theme="light">Light</button>
+      </div>
+
+      <div class="settings-row">
+        <span class="settings-row-label">Inline IDs</span>
+        <button type="button" data-pref-ids="off">Off</button>
+        <button type="button" data-pref-ids="sup">Superscript</button>
+        <label style="cursor:pointer;margin-left:0.5rem;"><input type="checkbox" id="prefSqid"> Show sqid links</label>
+      </div>
+
+      <div class="settings-row">
+        <span class="settings-row-label">TVDB v4 Key</span>
+        <input type="password" id="prefTvdbKey" placeholder="paste v4 project api key (optional)" style="flex:1;min-width:190px;">
+        <button type="button" id="prefTvdbApply">Apply Local</button>
+        <button type="button" id="prefTvdbClear" class="btn-ghost">Clear</button>
+        <span id="prefTvdbStatus" class="small-id"></span>
+      </div>
+
+      <div class="settings-row">
+        <span class="settings-row-label">Network &amp; Debug</span>
+        <label style="cursor:pointer;"><input type="checkbox" id="prefEdgeCache"> Cloudflare edge cache</label>
+        <label style="cursor:pointer;"><input type="checkbox" id="prefInlineDebug"> Show inline debug HUD</label>
+        <label style="cursor:pointer;"><input type="checkbox" id="prefEruda"> Eruda console on load</label>
+      </div>
+
+      <div id="prefsNotice" class="settings-notice"></div>
+    </div>
+
+    <div class="settings-card">
+      <div class="settings-card-header">
+        <span class="section-label">Zero-Trust Git Pipe (Wisp + Epoxy-TLS)</span>
+        <a href="/api/wisp" target="_blank" rel="noopener" class="small-id">info &amp; self-host ↗</a>
+      </div>
+      <div class="settings-row">
+        <span class="settings-row-label">Transport</span>
+        <button type="button" data-pref-pipe="cors">CORS v1</button>
+        <button type="button" data-pref-pipe="wisp">Wisp+TLS v2</button>
+      </div>
+      <div class="settings-row">
+        <span class="settings-row-label">Wisp Relay</span>
+        <input type="text" id="prefWispUrl" style="flex:1;min-width:200px;">
+        <button type="button" id="prefWispSave">Apply Local</button>
+        <button type="button" id="prefWispTest">Test TLS</button>
+      </div>
+      <div id="pipeNotice" class="settings-notice"></div>
+    </div>
+
+    <div class="settings-card">
+      <div class="settings-card-header">
+        <span class="section-label">Caches &amp; Diagnostics</span>
+        <span style="display:inline-flex;gap:0.5rem;align-items:center;">
+          <button type="button" id="settingsReloadAssets">↻ Reload Assets</button>
+          <a href="test.html" class="small-id">[test.html]</a>
+        </span>
+      </div>
+      <div id="settingsCachesArea" class="small-id">Inspecting caches…</div>
+      <div style="margin-top:0.6rem;display:flex;gap:0.5rem;flex-wrap:wrap;">
+        <button type="button" id="settingsNukeCaches">Nuke All Caches</button>
+        <button type="button" id="settingsRefreshCaches" class="btn-ghost">↻ Refresh Stats</button>
+      </div>
+      <details id="gitLog" style="margin-top:0.9rem;">
+        <summary class="small-id" style="cursor:pointer;">Git Operations Log</summary>
+        <pre id="gitLogContent" style="max-height:200px;overflow:auto;font-size:11px;margin:0.4rem 0 0;"></pre>
+      </details>
+    </div>
+  </div>
+
+  <footer class="git-info"></footer>
+
+  <script type="module">
+    function markDirty() {
+      const badge = document.getElementById('settingsDirtyBadge');
+      const hasSettingsRepo = Boolean(window.currentLogin?.settingsRepo);
+      if (!badge) return;
+      if (hasSettingsRepo) {
+        badge.textContent = '○ local changes (not pushed)';
+        badge.className = 'sync-pill dirty';
+      } else {
+        badge.textContent = 'local only (no settings repo)';
+        badge.className = 'sync-pill';
+      }
+    }
+
+    function markSynced(label = '● synced with settings repo') {
+      const badge = document.getElementById('settingsDirtyBadge');
+      if (!badge) return;
+      badge.textContent = label;
+      badge.className = 'sync-pill synced';
+    }
+
+    function refreshControls() {
+      const theme = localStorage.getItem('theme') || '';
+      document.querySelectorAll('[data-pref-theme]').forEach(b => {
+        const active = b.getAttribute('data-pref-theme') === theme;
+        b.style.borderColor = active ? 'var(--accent)' : '';
+        b.style.color = active ? 'var(--accent)' : '';
+      });
+      const ids = localStorage.getItem('ueue.inlineIds') === 'sup' ? 'sup' : 'off';
+      document.querySelectorAll('[data-pref-ids]').forEach(b => {
+        const active = b.getAttribute('data-pref-ids') === ids;
+        b.style.borderColor = active ? 'var(--accent)' : '';
+        b.style.color = active ? 'var(--accent)' : '';
+      });
+      document.getElementById('prefSqid').checked = localStorage.getItem('ueue.sqid') === '1';
+      document.getElementById('prefEdgeCache').checked = localStorage.getItem('ueue.edgeCache') !== '0';
+      document.getElementById('prefInlineDebug').checked = localStorage.getItem('ueue.debug.inline') === '1';
+      document.getElementById('prefEruda').checked = localStorage.getItem('ueue.eruda') === '1';
+
+      const tvdb = localStorage.getItem('ueue.tvdbKey') || '';
+      document.getElementById('prefTvdbKey').value = tvdb;
+      const tvdbSt = document.getElementById('prefTvdbStatus');
+      tvdbSt.textContent = tvdb ? '● active' : '○ none (using enwiki)';
+      tvdbSt.style.color = tvdb ? 'var(--accent)' : 'var(--muted)';
+
+      const pipe = window.yew?.wisp?.getGitTransportMode?.() || 'cors';
+      document.querySelectorAll('[data-pref-pipe]').forEach(b => {
+        const active = b.getAttribute('data-pref-pipe') === pipe;
+        b.style.borderColor = active ? 'var(--accent)' : '';
+        b.style.color = active ? 'var(--accent)' : '';
+      });
+      const wispInput = document.getElementById('prefWispUrl');
+      if (wispInput && window.yew?.wisp) {
+        wispInput.placeholder = window.yew.wisp.getDefaultWispUrl();
+        wispInput.value = window.yew.wisp.getWispUrl();
+      }
+    }
+
+    async function inspectStore(dbName, storeName) {
+      return new Promise((resolve) => {
+        const req = indexedDB.open(dbName);
+        req.onerror = () => resolve({ count: 0, bytes: 0 });
+        req.onsuccess = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(storeName)) { db.close(); return resolve({ count: 0, bytes: 0 }); }
+          const getAll = db.transaction(storeName, 'readonly').objectStore(storeName).getAll();
+          getAll.onsuccess = () => {
+            const rows = getAll.result || [];
+            let bytes = 0;
+            for (const r of rows) { try { bytes += JSON.stringify(r).length; } catch {} }
+            db.close();
+            resolve({ count: rows.length, bytes });
+          };
+          getAll.onerror = () => { db.close(); resolve({ count: 0, bytes: 0 }); };
+        };
+      });
+    }
+    function fmtBytes(b) {
+      if (!b) return '0 B';
+      if (b < 1024) return `${b} B`;
+      if (b < 1048576) return `${(b / 1024).toFixed(1)} KB`;
+      return `${(b / 1048576).toFixed(2)} MB`;
+    }
+    async function refreshCaches() {
+      const [wd, swr] = await Promise.all([
+        inspectStore('wikidataCache', 'cache'),
+        inspectStore('yewSwrCache', 'entries'),
+      ]);
+      document.getElementById('settingsCachesArea').innerHTML =
+        `wikidataCache: <strong>${wd.count}</strong> entries (${fmtBytes(wd.bytes)}) · ` +
+        `yewSwrCache: <strong>${swr.count}</strong> entries (${fmtBytes(swr.bytes)})`;
+    }
+
+    function bindAll() {
+      document.querySelectorAll('[data-pref-theme]').forEach(btn => btn.addEventListener('click', () => {
+        window.setTheme?.(btn.getAttribute('data-pref-theme') || '');
+        refreshControls();
+        markDirty();
+      }));
+      document.querySelectorAll('[data-pref-ids]').forEach(btn => btn.addEventListener('click', () => {
+        window.setInlineIdsMode?.(btn.getAttribute('data-pref-ids') || 'off');
+        refreshControls();
+        markDirty();
+      }));
+      document.getElementById('prefSqid').addEventListener('change', (e) => {
+        window.setSqidMode?.(e.target.checked);
+        markDirty();
+      });
+      document.getElementById('prefEdgeCache').addEventListener('change', (e) => {
+        localStorage.setItem('ueue.edgeCache', e.target.checked ? '1' : '0');
+        markDirty();
+      });
+      document.getElementById('prefInlineDebug').addEventListener('change', (e) => {
+        localStorage.setItem('ueue.debug.inline', e.target.checked ? '1' : '0');
+        markDirty();
+      });
+      document.getElementById('prefEruda').addEventListener('change', (e) => {
+        localStorage.setItem('ueue.eruda', e.target.checked ? '1' : '0');
+      });
+      document.getElementById('prefTvdbApply').addEventListener('click', () => {
+        const v = (document.getElementById('prefTvdbKey').value || '').trim();
+        if (v) localStorage.setItem('ueue.tvdbKey', v);
+        else localStorage.removeItem('ueue.tvdbKey');
+        document.getElementById('prefsNotice').textContent = v ? 'TVDB key applied locally (click Save & Push Settings to sync).' : 'TVDB key cleared locally.';
+        refreshControls();
+        markDirty();
+      });
+      document.getElementById('prefTvdbClear').addEventListener('click', () => {
+        localStorage.removeItem('ueue.tvdbKey');
+        document.getElementById('prefsNotice').textContent = 'TVDB key cleared locally.';
+        refreshControls();
+        markDirty();
+      });
+      document.querySelectorAll('[data-pref-pipe]').forEach(btn => btn.addEventListener('click', () => {
+        window.yew?.wisp?.setGitTransportMode?.(btn.getAttribute('data-pref-pipe'));
+        refreshControls();
+        markDirty();
+      }));
+      document.getElementById('prefWispSave').addEventListener('click', () => {
+        const v = (document.getElementById('prefWispUrl').value || '').trim();
+        window.yew?.wisp?.setWispUrl?.(v);
+        document.getElementById('pipeNotice').textContent = v ? `Wisp URL applied locally: ${v}` : 'Wisp URL reset to default.';
+        refreshControls();
+        markDirty();
+      });
+      document.getElementById('prefWispTest').addEventListener('click', async () => {
+        const url = (document.getElementById('prefWispUrl').value || '').trim() || window.yew?.wisp?.getWispUrl?.();
+        const notice = document.getElementById('pipeNotice');
+        notice.textContent = `Testing end-to-end TLS via ${url}…`;
+        const t0 = Date.now();
+        try {
+          const res = await window.yew.wisp.wispFetch('https://api.github.com/zen', { headers: { 'User-Agent': 'ueue-wisp-test' } }, url);
+          const txt = (await res.text()).trim();
+          notice.textContent = `Wisp+TLS OK (${res.status} in ${Date.now() - t0}ms): rustls-WASM → ${url} → api.github.com:443/zen → "${txt}"`;
+        } catch (err) {
+          notice.textContent = `Wisp+TLS FAILED (${Date.now() - t0}ms): ${err?.message || err}`;
+        }
+      });
+      document.getElementById('savePushSettingsBtn').addEventListener('click', async () => {
+        const notice = document.getElementById('prefsNotice');
+        const login = typeof window.getLogin === 'function' ? await window.getLogin() : window.currentLogin;
+        if (!login?.settingsRepo) {
+          notice.textContent = 'Connect an Account Settings Repo above first to sync across devices (changes are already saved locally).';
+          return;
+        }
+        notice.textContent = 'Committing & pushing ueue-config.json over Wisp+TLS…';
+        const ok = await window.yew.settingsSync.pushLocalSettings('Update ueue-config.json from Settings page');
+        notice.textContent = window.yew.settingsSync.getSettingsSyncStatus() || (ok ? 'Settings pushed.' : 'Push failed.');
+        if (ok) markSynced();
+      });
+      document.getElementById('pullRemoteSettingsBtn').addEventListener('click', async () => {
+        const notice = document.getElementById('prefsNotice');
+        const login = typeof window.getLogin === 'function' ? await window.getLogin() : window.currentLogin;
+        if (!login?.settingsRepo) {
+          notice.textContent = 'Connect an Account Settings Repo above first.';
+          return;
+        }
+        notice.textContent = 'Pulling ueue-config.json…';
+        await window.yew.settingsSync.syncSettingsRepo(login);
+        refreshControls();
+        notice.textContent = window.yew.settingsSync.getSettingsSyncStatus() || 'Pulled.';
+        markSynced();
+      });
+      document.getElementById('settingsNukeCaches').addEventListener('click', async () => {
+        await window.yew?.nukeAllCaches?.();
+        await refreshCaches();
+      });
+      document.getElementById('settingsRefreshCaches').addEventListener('click', refreshCaches);
+      document.getElementById('settingsReloadAssets').addEventListener('click', async () => {
+        const targets = ['/', 'settings.html', 'styles.css?v=50', 'build-info.json'];
+        await Promise.all(targets.map(u => fetch(u, { cache: 'reload' }).catch(() => {})));
+        location.reload();
+      });
+    }
+
+    window.addEventListener('DOMContentLoaded', async () => {
+      // Wait a tick for window.yew & auth.js
+      await new Promise(r => setTimeout(r, 60));
+      bindAll();
+      refreshControls();
+      refreshCaches();
+      const login = typeof window.getLogin === 'function' ? await window.getLogin() : null;
+      if (login?.settingsRepo) {
+        markSynced('● settings repo connected');
+      } else {
+        markDirty();
+      }
+    });
+  </script>
+</body>
+</html>

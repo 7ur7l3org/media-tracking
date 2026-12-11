@@ -204,18 +204,25 @@ export function initDebugHud({ sparql, onEvent = null }) {
     render();
   });
 
+  const isSettingsPage = typeof location !== 'undefined' && /\/settings\.html$/i.test(location.pathname);
+
   function mount() {
     const footer = document.querySelector('footer.git-info') || document.body;
-    if (!container.parentNode) footer.append(container);
+    // On dedicated settings.html, only mount the subtle version colophon (settings UI lives in the page cards).
+    // On index.html, only show the inline Debug/Settings accordion when inlineDebug or ?debug=1 is enabled;
+    // otherwise keep entity pages distraction-free with just the clean bottom colophon!
+    const showDrawer = !isSettingsPage && (inlineDebug || open);
+    if (showDrawer && !container.parentNode) {
+      footer.append(container);
+      const gitLog = document.getElementById('gitLog');
+      const authFooter = document.getElementById('authFooter');
+      if (gitLog && gitLog.parentNode !== hudExtra) hudExtra.append(gitLog);
+      if (authFooter && authFooter.parentNode !== hudExtra) hudExtra.append(authFooter);
+    }
     if (!colophonEl.parentNode) footer.append(colophonEl);
-    // Tuck existing #gitLog and #authFooter into the static hudExtra slot (never wiped on re-render)
-    const gitLog = document.getElementById('gitLog');
-    const authFooter = document.getElementById('authFooter');
-    if (gitLog && gitLog.parentNode !== hudExtra) hudExtra.append(gitLog);
-    if (authFooter && authFooter.parentNode !== hudExtra) hudExtra.append(authFooter);
     render();
     computeCodeFingerprint();
-    if (open) refreshCacheStats();
+    if (showDrawer && open) refreshCacheStats();
   }
 
   function render() {
@@ -238,9 +245,9 @@ export function initDebugHud({ sparql, onEvent = null }) {
       ? ` <span style="color:var(--git-sync-status-warning-color);font-weight:500;">(stale! expected ${expectedFingerprint})</span> <button type="button" data-act="reload-assets">↻ Reload</button>`
       : '';
     const copyIcon = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
-    summaryEl.innerHTML = `<span class="section-label">Settings</span>${staleWarn}`;
+    summaryEl.innerHTML = `<span class="section-label">Debug HUD</span>${staleWarn}`;
     colophonEl.innerHTML = (codeFingerprint && codeFingerprint !== '…')
-      ? `<span title="Build timestamp, live JS SHA-256 roll-up, and git commit">${versionPartsHtml}</span> <button type="button" class="btn-ghost" data-act="copy-code" title="Copy version info" aria-label="Copy version info" style="padding:1px 4px;margin-left:2px;">${copyIcon}</button>`
+      ? `<span title="Build timestamp, live JS SHA-256 roll-up, and git commit">${versionPartsHtml}</span>${!container.parentNode ? staleWarn : ''} <button type="button" class="btn-ghost" data-act="copy-code" title="Copy version info" aria-label="Copy version info" style="padding:1px 4px;margin-left:2px;">${copyIcon}</button>`
       : '';
 
     if (!open) {
@@ -468,7 +475,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
       }
       render();
     });
-    container.querySelectorAll('[data-act="reload-assets"]').forEach(btn => btn.addEventListener('click', async (e) => {
+    document.querySelectorAll('[data-act="reload-assets"]').forEach(btn => btn.addEventListener('click', async (e) => {
       e.preventDefault();
       e.stopPropagation();
       lastNotice = 'Reloading all assets from network…';

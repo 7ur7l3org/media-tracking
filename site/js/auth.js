@@ -169,6 +169,10 @@ async function updateAuthUI() {
   const container = document.getElementById("authFooter");
   if (!container) return;
   const login = await getLogin();
+  document.querySelectorAll('.nav-user-link').forEach(el => {
+    if (login && login.token) el.classList.add('signed-in');
+    else el.classList.remove('signed-in');
+  });
   if (login && login.token && login.token.trim() !== "") {
     // Update the global login variable.
     window.currentLogin = login;
