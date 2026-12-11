@@ -113,6 +113,8 @@ export function initDebugHud({ sparql, onEvent = null }) {
   let cacheStats = null;
   let codeFingerprint = '…';
   let expectedFingerprint = '';
+  let upstreamFingerprint = '';
+  let deployPollTimer = null;
   let buildTime = '';
   let buildCommit = '';
   let lastCanonicalFiles = [];
@@ -173,10 +175,45 @@ export function initDebugHud({ sparql, onEvent = null }) {
       const hex = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
       codeFingerprint = hex.slice(0, 8);
       render();
+      checkUpstreamDeploy();
     } catch {
       codeFingerprint = 'err';
       render();
     }
+  }
+
+  async function checkUpstreamDeploy() {
+    if (deployPollTimer) { clearInterval(deployPollTimer); deployPollTimer = null; }
+    try {
+      const upRes = await fetch(`https://raw.githubusercontent.com/7ur7l3org/media-tracking/mistress/site/build-info.json?_=${Date.now()}`, { cache: 'no-store' });
+      if (!upRes.ok) return;
+      const up = await upRes.json();
+      upstreamFingerprint = up?.fingerprint || '';
+      render();
+      if (upstreamFingerprint && expectedFingerprint && upstreamFingerprint !== expectedFingerprint) {
+        let tries = 0;
+        deployPollTimer = setInterval(async () => {
+          tries++;
+          if (tries > 12) { clearInterval(deployPollTimer); deployPollTimer = null; return; }
+          try {
+            const biRes = await fetch(`build-info.json?_=${Date.now()}`, { cache: 'no-store' });
+            if (biRes.ok) {
+              const bi = await biRes.json();
+              if (bi?.fingerprint && bi.fingerprint !== expectedFingerprint) {
+                expectedFingerprint = bi.fingerprint;
+                buildTime = (bi.time || '').replace('T', ' ').slice(0, 16);
+                buildCommit = bi.commit || buildCommit;
+                if (expectedFingerprint === upstreamFingerprint) {
+                  clearInterval(deployPollTimer);
+                  deployPollTimer = null;
+                }
+                render();
+              }
+            }
+          } catch {}
+        }, 5000);
+      }
+    } catch {}
   }
 
   function tsNow() {
@@ -243,6 +280,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
     syncContainerChrome();
     const ver = window.yew?.getConfig?.().versions?.hierarchy || 'v2';
     const isStale = Boolean(expectedFingerprint && codeFingerprint.length === 8 && codeFingerprint !== expectedFingerprint);
+    const isDeploying = Boolean(upstreamFingerprint && expectedFingerprint && upstreamFingerprint !== expectedFingerprint);
     const versionParts = [
       buildTime ? `version: ${buildTime}` : '',
       `sha: ${codeFingerprint}`,
@@ -259,6 +297,9 @@ export function initDebugHud({ sparql, onEvent = null }) {
     const staleWarn = isStale
       ? ` <span style="color:var(--git-sync-status-warning-color);font-weight:500;">(stale! expected ${expectedFingerprint})</span> <button type="button" data-act="reload-assets">↻ Reload</button>`
       : '';
+    const deployLine = isDeploying
+      ? `<div style="margin-top:0.35rem;color:var(--accent);">deploying ${upstreamFingerprint}…</div>`
+      : '';
     const staleLine = isStale
       ? `<div style="margin-top:0.35rem;"><span style="color:var(--git-sync-status-warning-color);font-weight:500;">(stale! expected ${expectedFingerprint})</span> <button type="button" data-act="reload-assets">↻ Reload</button></div>`
       : '';
@@ -269,7 +310,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
       : '';
     summaryEl.innerHTML = `<span class="small-id" style="letter-spacing:0.06em;">debug</span>${staleWarn}`;
     colophonEl.innerHTML = (codeFingerprint && codeFingerprint !== '…')
-      ? `<span title="Build timestamp, live JS SHA-256 roll-up, and git commit">${versionPartsHtml}</span> <button type="button" class="btn-ghost" data-act="copy-code" title="Copy version info" aria-label="Copy version info" style="padding:1px 4px;margin-left:2px;">${copyIcon}</button>${diagToggleHtml}${staleLine}`
+      ? `<span title="Build timestamp, live JS SHA-256 roll-up, and git commit">${versionPartsHtml}</span> <button type="button" class="btn-ghost" data-act="copy-code" title="Copy version info" aria-label="Copy version info" style="padding:1px 4px;margin-left:2px;">${copyIcon}</button>${diagToggleHtml}${deployLine}${staleLine}`
       : '';
 
     if (!open) {
