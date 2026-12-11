@@ -419,14 +419,18 @@ table.backend-table td:first-child {
 :root[data-has-entity="1"] #searchDetails:not(:focus-within):not([open]),
 body.has-entity #searchDetails:not(:focus-within):not([open]) {
   flex: 0 0 auto;
-  width: 28px;
-  margin-left: calc(100% - 28px);
+  width: 22px;
+  margin-left: calc(100% - 22px);
   border-color: transparent;
 }
 :root[data-has-entity="1"] #searchDetails:not(:focus-within):not([open]) > summary,
 body.has-entity #searchDetails:not(:focus-within):not([open]) > summary {
-  padding: 0.12rem;
-  justify-content: center;
+  padding: 0;
+  justify-content: flex-end;
+}
+:root[data-has-entity="1"] #searchDetails:not(:focus-within):not([open]) #searchButton,
+body.has-entity #searchDetails:not(:focus-within):not([open]) #searchButton {
+  padding: 0.15rem 0.25rem;
 }
 :root[data-has-entity="1"] #searchDetails:not(:focus-within):not([open]) #searchInput,
 body.has-entity #searchDetails:not(:focus-within):not([open]) #searchInput {
