@@ -214,16 +214,13 @@ export function initDebugHud({ sparql, onEvent = null }) {
 
   function mount() {
     const footer = document.querySelector('footer.git-info') || document.body;
-    // On dedicated settings.html, only mount the subtle version colophon (settings UI lives in the page cards).
-    // On index.html, only show the inline Debug/Settings accordion when inlineDebug or ?debug=1 is enabled;
-    // otherwise keep entity pages distraction-free with just the clean bottom colophon!
-    const showDrawer = !isSettingsPage && (inlineDebug || open);
+    // On dedicated settings.html, only mount the subtle version colophon (settings & git log live in the page cards).
+    // On entity/list pages, always mount the collapsed Debug HUD drawer (diagnostics + git log) cleanly above the colophon.
+    const showDrawer = !isSettingsPage;
     if (showDrawer && !container.parentNode) {
       footer.append(container);
       const gitLog = document.getElementById('gitLog');
-      const authFooter = document.getElementById('authFooter');
       if (gitLog && gitLog.parentNode !== hudExtra) hudExtra.append(gitLog);
-      if (authFooter && authFooter.parentNode !== hudExtra) hudExtra.append(authFooter);
     }
     if (!colophonEl.parentNode) footer.append(colophonEl);
     render();
@@ -262,49 +259,13 @@ export function initDebugHud({ sparql, onEvent = null }) {
       return;
     }
 
-    const edgeOn = Boolean(window.yew?.getConfig?.().useEdgeCache);
-    const savedTheme = (() => { try { return localStorage.getItem('theme') || ''; } catch { return ''; } })();
-    const inlineIdsMode = (() => { try { return localStorage.getItem('ueue.inlineIds') === 'sup' ? 'sup' : 'off'; } catch { return 'off'; } })();
-    const sqidOn = (() => { try { return localStorage.getItem('ueue.sqid') === '1'; } catch { return false; } })();
-    const tvdbKey = (() => { try { return localStorage.getItem('ueue.tvdbKey') || ''; } catch { return ''; } })();
-    const gitTransport = window.yew?.wisp?.getGitTransportMode?.() || 'cors';
-    const wispUrl = window.yew?.wisp?.getWispUrl?.() || 'wss://ueue.7ur.it/api/wisp';
-    const defaultWispUrl = window.yew?.wisp?.getDefaultWispUrl?.() || 'wss://ueue.7ur.it/api/wisp';
     const toolsBar = `
       <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;">
-        <label style="cursor:pointer;"><input type="checkbox" data-act="edge-cache" ${edgeOn ? 'checked' : ''}> Cloudflare edge cache</label>
         <label style="cursor:pointer;"><input type="checkbox" data-act="inline-debug" ${inlineDebug ? 'checked' : ''}> Show inline debug info</label>
-        <label style="cursor:pointer;"><input type="checkbox" data-act="sqid" ${sqidOn ? 'checked' : ''}> Show sqid links</label>
         <label style="cursor:pointer;"><input type="checkbox" data-act="eruda" ${erudaOn ? 'checked' : ''}> Eruda on load</label>
-        <span style="display:inline-flex;align-items:center;gap:4px;">
-          Theme:
-          <button type="button" data-act="theme" data-val="" ${savedTheme === '' ? 'style="border-color:var(--accent);color:var(--accent);"' : ''}>Auto</button>
-          <button type="button" data-act="theme" data-val="dark" ${savedTheme === 'dark' ? 'style="border-color:var(--accent);color:var(--accent);"' : ''}>Dark</button>
-          <button type="button" data-act="theme" data-val="light" ${savedTheme === 'light' ? 'style="border-color:var(--accent);color:var(--accent);"' : ''}>Light</button>
-        </span>
-        <span style="display:inline-flex;align-items:center;gap:4px;">
-          Inline IDs:
-          <button type="button" data-act="inline-ids" data-val="off" ${inlineIdsMode === 'off' ? 'style="border-color:var(--accent);color:var(--accent);"' : ''}>Off</button>
-          <button type="button" data-act="inline-ids" data-val="sup" ${inlineIdsMode === 'sup' ? 'style="border-color:var(--accent);color:var(--accent);"' : ''}>Sup</button>
-        </span>
         <button type="button" data-act="reload-assets" title="Force browser to re-fetch all JS/HTML assets">↻ Reload Assets</button>
-        <a href="test.html" style="margin-left:auto;">[test.html]</a>
-      </div>
-      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;padding:6px 8px;border:1px solid var(--border);border-radius:4px;">
-        <span class="small-id" style="text-transform:uppercase;letter-spacing:0.08em;">Git pipe</span>
-        <button type="button" data-act="git-transport" data-val="cors" ${gitTransport === 'cors' ? 'style="border-color:var(--accent);color:var(--accent);"' : ''}>CORS v1</button>
-        <button type="button" data-act="git-transport" data-val="wisp" ${gitTransport === 'wisp' ? 'style="border-color:var(--accent);color:var(--accent);"' : ''}>Wisp+TLS v2</button>
-        <input type="text" data-act="wisp-url" placeholder="${defaultWispUrl}" value="${wispUrl.replace(/"/g, '&quot;')}" style="flex:1;min-width:180px;">
-        <button type="button" data-act="wisp-save">Save</button>
-        <button type="button" data-act="wisp-test">Test TLS</button>
-        <a href="/api/wisp" target="_blank" rel="noopener" class="small-id">info &amp; self-host ↗</a>
-      </div>
-      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;padding:6px 8px;border:1px solid var(--border);border-radius:4px;">
-        <span class="small-id" style="text-transform:uppercase;letter-spacing:0.08em;">TVDB v4 key (local)</span>
-        <input type="password" data-act="tvdb-input" placeholder="paste v4 project api key" value="${tvdbKey.replace(/"/g, '&quot;')}" style="flex:1;min-width:180px;">
-        <button type="button" data-act="tvdb-save">Save</button>
-        ${tvdbKey ? '<button type="button" data-act="tvdb-clear">Clear</button>' : ''}
-        <span class="small-id" style="color:${tvdbKey ? 'var(--accent)' : 'var(--muted)'};">${tvdbKey ? '● active' : '○ none (using enwiki)'}</span>
+        <a href="settings.html" style="margin-left:auto;">Account &amp; Settings ↗</a>
+        <a href="test.html">[test.html]</a>
       </div>
     `;
 
