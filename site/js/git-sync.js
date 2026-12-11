@@ -56,23 +56,25 @@ function updateGitLogDisplay() {
   }
 }
 
-function updateGitSyncStatus(message, isError = false, color = null) {
+function updateGitSyncStatus(message, isError = false, color = null, logMessage = null) {
   let cls = "warning";
   if (color === "green" || (!color && !isError)) {
     cls = "success";
   } else if (color === "red" || isError) {
     cls = "error";
   }
+  const fullLog = logMessage || message;
   window._lastGitSyncStatus = { message, cls };
   for (const id of ["gitSyncStatus", "trackingSyncStatus"]) {
     const el = document.getElementById(id);
     if (!el) continue;
     el.innerHTML = message;
+    el.title = fullLog;
     el.classList.remove("error", "warning", "success");
     el.classList.add(cls);
   }
-  console.log("GitSyncStatus:", message);
-  logGitOperation(message);
+  console.log("GitSyncStatus:", fullLog);
+  logGitOperation(fullLog);
 }
 
 function setSyncFailedHeader() {
@@ -104,6 +106,10 @@ function parseRepoURL(repoURL) {
  * After fetching, it calls updateLocalWorkingTreeFromRemote() to update the working tree if remote is ahead.
  * Returns true if an update occurred.
  */
+function getShortPipeLabel() {
+  return window.yew?.wisp?.getGitTransportMode?.() === 'wisp' ? 'wisp+tls' : 'cors';
+}
+
 function getGitPipeLabel(login) {
   const authTag = login?.authType === 'github-app' ? 'github-app' : 'pat';
   if (window.yew?.wisp?.getGitTransportMode?.() === 'wisp') {
@@ -153,7 +159,12 @@ async function cloneOrFetchUpdates() {
           await git.setConfig({ fs: pfs, dir: repoDir, path: 'remote.origin.url', value: repoUrl });
           logGitOperation(`Updated local origin URL to ${repoUrl}`);
         }
-        updateGitSyncStatus(`local repo exists – fetching updates via ${getGitPipeLabel(login)}...`);
+        updateGitSyncStatus(
+          `fetching updates via ${getShortPipeLabel()}…`,
+          false,
+          null,
+          `local repo exists – fetching updates via ${getGitPipeLabel(login)}...`
+        );
         await git.fetch({
           fs: pfs,
           ...getGitHttpOptions(login),
@@ -168,7 +179,12 @@ async function cloneOrFetchUpdates() {
         updateGitSyncStatus("cloneOrFetchUpdates: Error fetching repo: " + fetchErr.message, true);
       }
     } else {
-      updateGitSyncStatus(`cloning repo via ${getGitPipeLabel(login)}...`);
+      updateGitSyncStatus(
+        `cloning repo via ${getShortPipeLabel()}…`,
+        false,
+        null,
+        `cloning repo via ${getGitPipeLabel(login)}...`
+      );
       try {
         await git.clone({
           fs: pfs,
@@ -362,7 +378,12 @@ async function pushOrDivergeAndPush() {
   }
 
   try {
-    updateGitSyncStatus(`pushing changes to GitHub via ${getGitPipeLabel(login)}...`);
+    updateGitSyncStatus(
+      `pushing via ${getShortPipeLabel()}…`,
+      false,
+      null,
+      `pushing changes to GitHub via ${getGitPipeLabel(login)}...`
+    );
     await git.push({
       fs: pfs,
       ...getGitHttpOptions(login),
