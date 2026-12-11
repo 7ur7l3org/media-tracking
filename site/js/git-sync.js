@@ -147,6 +147,12 @@ async function cloneOrFetchUpdates() {
 
     if (repoExists) {
       try {
+        // Ensure local origin URL stays in sync if user switched or renamed their repo
+        const currentOrigin = await git.getConfig({ fs: pfs, dir: repoDir, path: 'remote.origin.url' }).catch(() => '');
+        if (currentOrigin && currentOrigin.replace(/\.git$/, '') !== repoUrl.replace(/\.git$/, '')) {
+          await git.setConfig({ fs: pfs, dir: repoDir, path: 'remote.origin.url', value: repoUrl });
+          logGitOperation(`Updated local origin URL to ${repoUrl}`);
+        }
         updateGitSyncStatus(`local repo exists – fetching updates via ${getGitPipeLabel(login)}...`);
         await git.fetch({
           fs: pfs,
@@ -162,7 +168,7 @@ async function cloneOrFetchUpdates() {
         updateGitSyncStatus("cloneOrFetchUpdates: Error fetching repo: " + fetchErr.message, true);
       }
     } else {
-      updateGitSyncStatus("cloning repo...");
+      updateGitSyncStatus(`cloning repo via ${getGitPipeLabel(login)}...`);
       try {
         await git.clone({
           fs: pfs,
@@ -181,7 +187,9 @@ async function cloneOrFetchUpdates() {
       }
     }
     return updated;
-  })();
+  })().finally(() => {
+    clonePromise = null;
+  });
   return clonePromise;
 }
 
@@ -401,6 +409,12 @@ async function pushOrDivergeAndPush() {
  * Otherwise, stages all changed files and creates a commit.
  */
 async function commitChanges(message = "Auto-commit") {
+  // Skip pre-sync commit if local repo has not been cloned yet.
+  try {
+    await pfs.stat(repoDir + "/.git");
+  } catch {
+    return;
+  }
   // Get status for all files in the repo.
   const matrix = await git.statusMatrix({ fs: pfs, dir: repoDir });
   // Determine if there is any file that has changes.
@@ -536,17 +550,22 @@ function withGitLock(fn) {
 
 async function syncRepoUnlocked() {
   updateGitSyncStatus("syncing repo");
-  // Pre-sync: commit any uncommitted changes.
-  await commitChanges("Auto-commit pre-sync");
-  
-  const updatedFromFetch = await cloneOrFetchUpdates();
-  const updatedFromMistress = await updateLocalToOriginMistressIfPossible();
-  if (updatedFromFetch || updatedFromMistress) {
-    await loadBackendData();
-    document.dispatchEvent(new Event("backendUpdated"));
+  try {
+    // Pre-sync: commit any uncommitted changes (no-op if not cloned yet).
+    await commitChanges("Auto-commit pre-sync");
+    
+    const updatedFromFetch = await cloneOrFetchUpdates();
+    const updatedFromMistress = await updateLocalToOriginMistressIfPossible();
+    if (updatedFromFetch || updatedFromMistress) {
+      await loadBackendData();
+      document.dispatchEvent(new Event("backendUpdated"));
+    }
+    await pushOrDivergeAndPush();
+    await updateDivergedBranchNotice();
+  } catch (err) {
+    console.error("syncRepoUnlocked error:", err);
+    updateGitSyncStatus("sync error: " + (err?.message || err), true);
   }
-  await pushOrDivergeAndPush();
-  await updateDivergedBranchNotice();
 }
 
 async function syncRepo() {

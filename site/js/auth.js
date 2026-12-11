@@ -323,7 +323,7 @@ async function updateAuthUI() {
         <form id="login-form" style="margin-top:0.6rem;">
           <p class="small-id">
             Enter a Personal Access Token (GitHub, Codeberg, Forgejo, etc.) and repository URL.
-            (<a href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noopener">GitHub PAT settings</a>)
+            (<a href="https://github.com/settings/personal-access-tokens/new?name=ueue-tracking&description=ueue+media+tracker&expires_in=365&contents=write&pull_requests=write" target="_blank" rel="noopener">Create scoped GitHub PAT ↗</a>)
           </p>
           <label for="github-token">Git Token:</label>
           <input type="password" id="github-token" placeholder="github_pat_...[#https://your-cors-proxy]" class="input-wide" autocomplete="password" />
