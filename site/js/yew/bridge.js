@@ -8,6 +8,7 @@ import { createHierarchyService, pickLabel } from './hierarchy.js';
 import { createCoverArtService } from './cover-art.js';
 import { initDebugHud, nukeAllCaches } from './debug-hud.js';
 import * as wisp from './wisp-http.js';
+import * as githubAuth from './github-auth.js';
 
 function createIndexedDBSwrCache({ freshMs, maxStaleMs }) {
   const DB_NAME = 'yewSwrCache';
@@ -156,5 +157,6 @@ window.yew = {
   pickLabel,
   debug,
   wisp,
+  githubAuth,
   nukeAllCaches,
 };

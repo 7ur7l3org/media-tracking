@@ -96,14 +96,42 @@ async function saveLogin(loginData) {
   window.currentLogin = loginData;
 }
 
+let _refreshInFlight = null;
+
 async function getLogin() {
   let login = await getLoginIndexedDB();
-  if (login && login.token !== undefined) return login;
-  login = getLoginLocal();
-  if (login && login.token !== undefined) return login;
-  login = getLoginSession();
-  if (login && login.token !== undefined) return login;
-  return null;
+  if (!login || login.token === undefined) login = getLoginLocal();
+  if (!login || login.token === undefined) login = getLoginSession();
+  if (!login || login.token === undefined) return null;
+
+  // Auto-refresh expiring GitHub App user access tokens via 6-month sliding refresh token
+  if (
+    login.authType === "github-app" &&
+    login.refreshToken &&
+    login.expiresAt &&
+    Date.now() > login.expiresAt - 5 * 60_000 &&
+    window.yew?.githubAuth?.refreshAccessToken
+  ) {
+    try {
+      if (!_refreshInFlight) {
+        _refreshInFlight = window.yew.githubAuth.refreshAccessToken(login.refreshToken)
+          .finally(() => { _refreshInFlight = null; });
+      }
+      const fresh = await _refreshInFlight;
+      const updated = {
+        ...login,
+        token: fresh.token,
+        expiresAt: fresh.expiresAt,
+        refreshToken: fresh.refreshToken,
+        refreshExpiresAt: fresh.refreshExpiresAt,
+      };
+      await saveLogin(updated);
+      return updated;
+    } catch (err) {
+      console.warn("GitHub App token refresh failed:", err);
+    }
+  }
+  return login;
 }
 
 function getToken() {
@@ -147,12 +175,21 @@ async function updateAuthUI() {
     const maskedTok = login.token.length > 18
       ? `${login.token.slice(0, 12)}…${login.token.slice(-4)}`
       : '••••••••';
+    const isApp = login.authType === "github-app";
+    const installUrl = window.yew?.githubAuth?.GITHUB_APP_INSTALL_URL || "https://github.com/apps/ueue-media-tracker/installations/new";
+    const authLabel = isApp
+      ? `GitHub App (auto-refresh · <a href="${installUrl}" target="_blank" rel="noopener">manage repo access ↗</a>)`
+      : `Manual PAT (<a href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noopener">Manage PATs</a>)`;
+    const pipeLabel = window.yew?.wisp?.getGitTransportMode?.() === 'wisp'
+      ? `Wisp+TLS (<code>${window.yew.wisp.getWispUrl()}</code>)`
+      : `<a href="${login.corsProxy}" target="_blank" rel="noopener">${login.corsProxy}</a>`;
     container.innerHTML = `
-      You are logged in to sync queue/consumption data with the following repo/token:</br>
+      You are logged in to sync queue/consumption data:<br/>
       <p>
-        <b>Repository URL:</b> <a href="${login.repo}" target="_blank">${login.repo}</a><br/>
-        <b>Token</b> (<a href="https://github.com/settings/personal-access-tokens" target="_blank">Manage PATs</a>)<b>:</b> <span id="patDisplay">${maskedTok}</span> <button type="button" id="togglePatBtn" class="btn-ghost">show</button><br/>
-        <b>CORS Proxy</b> (see <a href="https://github.com/isomorphic-git/isomorphic-git#cors-support" target="_blank">isomorphic-git</a> cors support)<b>:</b> <a href="${login.corsProxy}" target="_blank">${login.corsProxy}</a><br/>
+        <b>Repository URL:</b> <a href="${login.repo}" target="_blank" rel="noopener">${login.repo}</a><br/>
+        <b>Auth:</b> ${authLabel}<br/>
+        <b>Token:</b> <span id="patDisplay">${maskedTok}</span> <button type="button" id="togglePatBtn" class="btn-ghost">show</button><br/>
+        <b>Pipe:</b> ${pipeLabel}<br/>
         <b>Stored in:</b> ${login.storage}<br/>
       </p>
       <button id="logoutButton">Logout</button>
@@ -169,27 +206,153 @@ async function updateAuthUI() {
       updateAuthUI();
     });
   } else {
+    const installUrl = window.yew?.githubAuth?.GITHUB_APP_INSTALL_URL || "https://github.com/apps/ueue-media-tracker/installations/new";
     container.innerHTML = `
-      <form id="login-form">
-        <p>
-          You are not logged in. To enable data sync (via <a href="https://github.com/isomorphic-git/isomorphic-git" target="_blank">isomorphic-git</a>), enter your GitHub Personal Access Token. See <a href="https://github.com/settings/personal-access-tokens" target="_blank">GitHub PAT settings</a> to manage or regenerate tokens, or create a new token with read and write access to repository Contents.
-        </p>
-        <label for="github-token">GitHub Token (password):</label>
-        <input type="password" id="github-token" placeholder="github_pat_...[#https://your-cors-proxy]" class="input-wide" autocomplete="password" />
-        <button type="button" id="toggle-token-input" class="hidden">Show</button>
-        <small>Format: github_pat_...[#https://your-cors-proxy] (default CORS proxy is <a href="https://cors.isomorphic-git.org/">https://cors.isomorphic-git.org/</a>)</small><br/>
-        <label for="repo-input">Repository URL (username):</label>
-        <input type="text" id="repo-input" placeholder="https://github.com/owner/repo" class="input-wide" autocomplete="username" />
-        <small>[<button type="button" id="load-repos"><small>Load by Token Write Access</small></button>:<span id="repo-status"></span><select id="repo-selector" class="hidden"></select>]</small><br/>
-        <label for="storage-method">Client-Side Credential Storage Method:</label>
-        <select id="storage-method">
-          <option value="indexeddb">IndexedDB (persistent, local only)</option>
-          <option value="localStorage">Local Storage (persistent, less secure)</option>
-          <option value="sessionStorage">Session Storage (ephemeral)</option>
-        </select><br/><br />
-        <button type="submit" id="save-login">Login</button> (Save Token/Repo in Client Storage)
-      </form>
+      <div id="ghAppLoginBox" style="padding:0.75rem 0.9rem;border:1px solid var(--border);border-radius:4px;margin-bottom:0.75rem;background:var(--bg);">
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:0.6rem;">
+          <button type="button" id="ghDeviceLoginBtn" style="border-color:var(--accent);color:var(--accent);">Sign in with GitHub</button>
+          <a href="${installUrl}" target="_blank" rel="noopener" class="small-id">Grant / pick repo access ↗</a>
+        </div>
+        <p class="small-id" style="margin:0.45rem 0 0;">Zero-trust Device Flow over Wisp+TLS — scoped strictly to the repository you pick, stays signed in via sliding 6-month refresh tokens.</p>
+        <div id="ghDeviceFlowArea" style="margin-top:0.5rem;"></div>
+      </div>
+
+      <details style="margin-top:0.5rem;">
+        <summary class="small-id" style="cursor:pointer;">Manual PAT / Other Git Host (Advanced)</summary>
+        <form id="login-form" style="margin-top:0.6rem;">
+          <p class="small-id">
+            Enter a Personal Access Token (GitHub, Codeberg, Forgejo, etc.) and repository URL.
+            (<a href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noopener">GitHub PAT settings</a>)
+          </p>
+          <label for="github-token">Git Token:</label>
+          <input type="password" id="github-token" placeholder="github_pat_...[#https://your-cors-proxy]" class="input-wide" autocomplete="password" />
+          <button type="button" id="toggle-token-input" class="hidden">Show</button><br/>
+          <label for="repo-input">Repository URL:</label>
+          <input type="text" id="repo-input" placeholder="https://github.com/owner/repo" class="input-wide" autocomplete="username" />
+          <small>[<button type="button" id="load-repos"><small>Load by Token Write Access</small></button>:<span id="repo-status"></span><select id="repo-selector" class="hidden"></select>]</small><br/>
+          <label for="storage-method">Credential Storage:</label>
+          <select id="storage-method">
+            <option value="indexeddb">IndexedDB (persistent, local only)</option>
+            <option value="localStorage">Local Storage (persistent)</option>
+            <option value="sessionStorage">Session Storage (ephemeral)</option>
+          </select><br/><br />
+          <button type="submit" id="save-login">Login with Token</button>
+        </form>
+      </details>
     `;
+
+    // Wire GitHub App Device Flow button
+    let activeAbort = null;
+    document.getElementById("ghDeviceLoginBtn")?.addEventListener("click", async () => {
+      const area = document.getElementById("ghDeviceFlowArea");
+      const btn = document.getElementById("ghDeviceLoginBtn");
+      if (!window.yew?.githubAuth) {
+        area.innerHTML = `<span class="small-id" style="color:var(--git-sync-status-error-color);">github-auth module not loaded yet — reload assets.</span>`;
+        return;
+      }
+      if (activeAbort) activeAbort.abort();
+      activeAbort = new AbortController();
+      btn.disabled = true;
+      area.innerHTML = `<span class="small-id">Starting encrypted Device Flow over Wisp+TLS…</span>`;
+      try {
+        const dev = await window.yew.githubAuth.startDeviceFlow();
+        area.innerHTML = `
+          <div style="padding:0.6rem 0.75rem;border:1px solid var(--border);border-radius:4px;background:var(--surface);">
+            <div>Enter code on GitHub: <strong style="font-size:1.15rem;letter-spacing:0.12em;color:var(--accent);">${dev.userCode}</strong>
+              <button type="button" id="copyDeviceCodeBtn" class="btn-ghost" style="margin-left:4px;">copy</button>
+            </div>
+            <div style="margin-top:0.35rem;">
+              <a href="${dev.verificationUri}" target="_blank" rel="noopener">Open ${dev.verificationUri} ↗</a>
+              <button type="button" id="cancelDeviceBtn" class="btn-ghost" style="margin-left:0.75rem;">cancel</button>
+            </div>
+            <div id="ghDevicePollStatus" class="small-id" style="margin-top:0.35rem;">Waiting for approval on GitHub…</div>
+          </div>
+        `;
+        document.getElementById("copyDeviceCodeBtn")?.addEventListener("click", async (e) => {
+          try { await navigator.clipboard.writeText(dev.userCode); e.target.textContent = "copied!"; } catch {}
+        });
+        document.getElementById("cancelDeviceBtn")?.addEventListener("click", () => {
+          activeAbort?.abort();
+          btn.disabled = false;
+          area.innerHTML = `<span class="small-id">Cancelled.</span>`;
+        });
+
+        const tok = await window.yew.githubAuth.pollDeviceToken({
+          deviceCode: dev.deviceCode,
+          interval: dev.interval,
+          expiresIn: dev.expiresIn,
+          signal: activeAbort.signal,
+          onStatus: (msg) => {
+            const st = document.getElementById("ghDevicePollStatus");
+            if (st) st.textContent = msg;
+          },
+        });
+
+        // Switch Git pipe to Wisp+TLS automatically for zero-trust sync
+        window.yew?.wisp?.setGitTransportMode?.('wisp');
+
+        const st = document.getElementById("ghDevicePollStatus");
+        if (st) st.textContent = "Approved! Loading your authorized repositories…";
+        const repos = await window.yew.githubAuth.listInstalledRepos(tok.token);
+
+        const finishLogin = async (repoUrl) => {
+          const loginData = {
+            authType: "github-app",
+            token: tok.token,
+            expiresAt: tok.expiresAt,
+            refreshToken: tok.refreshToken,
+            refreshExpiresAt: tok.refreshExpiresAt,
+            repo: repoUrl,
+            corsProxy: "",
+            storage: "indexeddb",
+          };
+          await saveLogin(loginData);
+          updateAuthUI();
+          if (window.gitSync?.syncRepo) window.gitSync.syncRepo();
+        };
+
+        if (repos.length === 1) {
+          await finishLogin(repos[0].htmlUrl);
+          return;
+        }
+        if (repos.length === 0) {
+          area.innerHTML = `
+            <div style="padding:0.6rem 0.75rem;border:1px solid var(--border);border-radius:4px;background:var(--surface);">
+              <p style="margin:0 0 0.4rem;">Signed in, but no repository is authorized yet!</p>
+              <a href="${installUrl}" target="_blank" rel="noopener" style="color:var(--accent);">1. Pick your tracking repo on GitHub ↗</a>
+              <button type="button" id="refreshInstalledReposBtn" style="margin-left:0.6rem;">2. Refresh repo list</button>
+            </div>
+          `;
+          document.getElementById("refreshInstalledReposBtn")?.addEventListener("click", async () => {
+            const r2 = await window.yew.githubAuth.listInstalledRepos(tok.token);
+            if (r2.length === 1) await finishLogin(r2[0].htmlUrl);
+            else if (r2.length > 1) {
+              const opts = r2.map(r => `<option value="${r.htmlUrl}">${r.fullName}${r.private ? ' (private)' : ''}</option>`).join('');
+              area.innerHTML = `Select tracking repo: <select id="ghPickRepoSel">${opts}</select> <button type="button" id="ghPickRepoBtn">Use Repo</button>`;
+              document.getElementById("ghPickRepoBtn")?.addEventListener("click", () => finishLogin(document.getElementById("ghPickRepoSel").value));
+            }
+          });
+          btn.disabled = false;
+          return;
+        }
+        const opts = repos.map(r => `<option value="${r.htmlUrl}">${r.fullName}${r.private ? ' (private)' : ''}</option>`).join('');
+        area.innerHTML = `
+          <div style="display:flex;flex-wrap:wrap;align-items:center;gap:0.5rem;">
+            <span class="small-id">Select tracking repo:</span>
+            <select id="ghPickRepoSel">${opts}</select>
+            <button type="button" id="ghPickRepoBtn" style="border-color:var(--accent);color:var(--accent);">Connect Repo</button>
+          </div>
+        `;
+        document.getElementById("ghPickRepoBtn")?.addEventListener("click", () => {
+          finishLogin(document.getElementById("ghPickRepoSel").value);
+        });
+      } catch (err) {
+        btn.disabled = false;
+        if (err?.message !== 'Login cancelled') {
+          area.innerHTML = `<span class="small-id" style="color:var(--git-sync-status-error-color);">Error: ${err?.message || err}</span>`;
+        }
+      }
+    });
     document.getElementById("toggle-token-input").addEventListener("click", () => {
       const tokenInput = document.getElementById("github-token");
       const btn = document.getElementById("toggle-token-input");
