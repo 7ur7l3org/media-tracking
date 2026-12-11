@@ -419,12 +419,12 @@ table.backend-table td:first-child {
 :root[data-has-entity="1"] #searchDetails:not(:focus-within):not([open]),
 body.has-entity #searchDetails:not(:focus-within):not([open]) {
   border: 1px solid transparent;
-  border-image: linear-gradient(to left, rgba(255, 255, 255, 0.28) 0%, rgba(255, 255, 255, 0.09) 35%, transparent 72%) 1;
+  border-image: linear-gradient(288deg, rgba(255, 255, 255, 0.3) 0%, rgba(255, 255, 255, 0.1) 36%, transparent 74%) 1;
 }
 :root[data-theme="light"][data-has-entity="1"] #searchDetails:not(:focus-within):not([open]),
 :root[data-theme="light"] body.has-entity #searchDetails:not(:focus-within):not([open]) {
   border: 1px solid transparent;
-  border-image: linear-gradient(to left, rgba(28, 28, 32, 0.26) 0%, rgba(28, 28, 32, 0.08) 35%, transparent 72%) 1;
+  border-image: linear-gradient(288deg, rgba(28, 28, 32, 0.28) 0%, rgba(28, 28, 32, 0.09) 36%, transparent 74%) 1;
 }
 :root[data-has-entity="1"] #searchDetails:not(:focus-within):not([open]) > summary,
 body.has-entity #searchDetails:not(:focus-within):not([open]) > summary {
