@@ -197,7 +197,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
         upstreamFingerprint &&
         expectedFingerprint &&
         upstreamFingerprint !== expectedFingerprint &&
-        (!buildTimestamp || !upstreamTimestamp || upstreamTimestamp > buildTimestamp)
+        upstreamTimestamp > buildTimestamp
       );
       if (!isNewerUpstream) {
         upstreamFingerprint = '';
