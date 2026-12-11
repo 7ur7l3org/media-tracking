@@ -253,6 +253,37 @@
   <footer class="git-info"></footer>
 
   <script type="module">
+    function fmtAgo(ms) {
+      if (!ms) return '';
+      const sec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+      if (sec < 10) return 'just now';
+      if (sec < 60) return `${sec}s ago`;
+      const min = Math.floor(sec / 60);
+      if (min < 60) return `${min}m ago`;
+      const hr = Math.floor(min / 60);
+      if (hr < 24) return `${hr}h ago`;
+      const d = Math.floor(hr / 24);
+      return `${d}d ago`;
+    }
+
+    let lastCommitSummary = '';
+    async function refreshCommitBadge() {
+      const info = await window.yew?.settingsSync?.getLastSettingsCommitInfo?.();
+      if (info) {
+        const ago = fmtAgo(info.timestamp);
+        lastCommitSummary = `${info.oid}${ago ? ` · ${ago}` : ''}`;
+      } else {
+        lastCommitSummary = '';
+      }
+      const hasSettingsRepo = Boolean(window.currentLogin?.settingsRepo);
+      if (!hasSettingsRepo) return;
+      if (window.yew?.settingsSync?.isSettingsDirty?.()) {
+        markDirty(false);
+      } else {
+        markSynced(lastCommitSummary ? `● synced · ${lastCommitSummary}` : '● settings repo connected');
+      }
+    }
+
     function markDirty(persist = true) {
       const badge = document.getElementById('settingsDirtyBadge');
       const banner = document.getElementById('unsavedSettingsBanner');
@@ -265,7 +296,9 @@
       }
       if (!badge) return;
       if (hasSettingsRepo) {
-        badge.textContent = '○ local changes (not pushed)';
+        badge.textContent = lastCommitSummary
+          ? `○ unpushed (last: ${lastCommitSummary})`
+          : '○ local changes (not pushed)';
         badge.className = 'sync-pill dirty';
       } else {
         badge.textContent = 'local only (no settings repo)';
@@ -273,12 +306,12 @@
       }
     }
 
-    function markSynced(label = '● synced with settings repo') {
+    function markSynced(label = null) {
       window.yew?.settingsSync?.setSettingsDirty?.(false);
       document.getElementById('unsavedSettingsBanner')?.classList.remove('visible');
       const badge = document.getElementById('settingsDirtyBadge');
       if (!badge) return;
-      badge.textContent = label;
+      badge.textContent = label || (lastCommitSummary ? `● synced · ${lastCommitSummary}` : '● synced with settings repo');
       badge.className = 'sync-pill synced';
     }
 
@@ -436,6 +469,13 @@
           el.textContent = busy ? 'Pushing…' : 'Save & Push Settings';
         }
       };
+      window.addEventListener('ueue:settingsStatus', (e) => {
+        const msg = e.detail?.msg;
+        if (!msg) return;
+        const isErr = /error|fail/i.test(msg);
+        const isDone = /pushed|synced|up to date/i.test(msg);
+        showFeedback(isErr ? `✗ ${msg}` : (isDone ? `✓ ${msg}` : msg), isErr ? 'err' : (isDone ? 'ok' : 'info'));
+      });
       const doPushSettings = async () => {
         const login = typeof window.getLogin === 'function' ? await window.getLogin() : window.currentLogin;
         if (!login?.settingsRepo) {
@@ -449,8 +489,8 @@
           const status = window.yew.settingsSync.getSettingsSyncStatus() || (ok ? 'Settings pushed.' : 'Push failed.');
           const ts = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
           if (ok) {
-            markSynced(`● synced (${ts})`);
-            showFeedback(`✓ ${status} (${ts})`, 'ok');
+            await refreshCommitBadge();
+            showFeedback(`✓ ${status} · ${ts}`, 'ok');
           } else {
             showFeedback(`✗ ${status}`, 'err');
           }
@@ -476,8 +516,8 @@
           if (isErr) {
             showFeedback(`✗ ${status}`, 'err');
           } else {
-            markSynced(`● synced (${ts})`);
-            showFeedback(`✓ ${status} (${ts})`, 'ok');
+            await refreshCommitBadge();
+            showFeedback(`✓ ${status} · ${ts}`, 'ok');
           }
         } catch (err) {
           showFeedback(`✗ Pull error: ${err?.message || err}`, 'err');
@@ -515,11 +555,7 @@
       const login = typeof window.getLogin === 'function' ? await window.getLogin() : null;
       if (login) window.currentLogin = login;
       if (login?.settingsRepo) {
-        if (window.yew?.settingsSync?.isSettingsDirty?.()) {
-          markDirty(false);
-        } else {
-          markSynced('● settings repo connected');
-        }
+        await refreshCommitBadge();
       } else {
         markDirty(false);
       }

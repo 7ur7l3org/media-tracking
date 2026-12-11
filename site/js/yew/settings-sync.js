@@ -41,7 +41,27 @@ export function getSettingsSyncStatus() {
 function setStatus(msg) {
   lastSyncStatus = msg;
   if (typeof window !== 'undefined') {
+    window.gitSync?.logOp?.(`[settings] ${msg}`);
     window.dispatchEvent(new CustomEvent('ueue:settingsStatus', { detail: { msg } }));
+  }
+}
+
+export async function getLastSettingsCommitInfo() {
+  const pfs = window.gitSync?.pfs;
+  if (!pfs || !window.git) return null;
+  try {
+    const commits = await window.git.log({ fs: pfs, dir: SETTINGS_REPO_DIR, depth: 1 });
+    const top = commits?.[0];
+    if (!top) return null;
+    const tsSec = top.commit?.committer?.timestamp || top.commit?.author?.timestamp || 0;
+    return {
+      oid: top.oid.slice(0, 7),
+      fullOid: top.oid,
+      timestamp: tsSec ? tsSec * 1000 : null,
+      message: (top.commit?.message || '').split('\n')[0],
+    };
+  } catch {
+    return null;
   }
 }
 
@@ -271,16 +291,19 @@ export async function pushLocalSettings(message = 'Update ueue-config.json') {
         return true;
       }
 
-      setStatus('Saving & pushing settings…');
+      setStatus('Committing ueue-config.json…');
       await pfs.writeFile(`${SETTINGS_REPO_DIR}/${CONFIG_FILENAME}`, nextText, 'utf8');
       await window.git.add({ fs: pfs, dir: SETTINGS_REPO_DIR, filepath: CONFIG_FILENAME });
-      await window.git.commit({
+      const newOid = await window.git.commit({
         fs: pfs,
         dir: SETTINGS_REPO_DIR,
         message,
         author: { name: 'ueue', email: 'ueue@7ur.it' },
       });
+      const shortOid = (newOid || '').slice(0, 7);
       const branch = await window.git.currentBranch({ fs: pfs, dir: SETTINGS_REPO_DIR }) || 'main';
+      const pipeTag = getGitTransportMode() === 'wisp' ? `wisp+tls (${getWispUrl()})` : 'cors';
+      setStatus(`Pushing ${shortOid} to ${branch} via ${pipeTag}…`);
       await window.git.push({
         fs: pfs,
         ...httpOpts,
@@ -290,7 +313,7 @@ export async function pushLocalSettings(message = 'Update ueue-config.json') {
       });
       cachedConfig = nextCfg;
       setSettingsDirty(false);
-      setStatus('Settings pushed');
+      setStatus(`Settings pushed (${shortOid})`);
       return true;
     } catch (err) {
       console.error('Failed to push settings:', err);

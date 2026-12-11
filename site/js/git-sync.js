@@ -614,6 +614,7 @@ window.gitSync = {
   syncRepo,             // Unified sync function (serialized).
   commitAndSync,        // Commit with descriptive message + sync (serialized).
   clearLocalRepo,       // Cleanly wipes local LightningFS repo on logout.
+  logOp: logGitOperation,
   commitChanges,
   pushOrDivergeAndPush, // Renamed function.
   cloneOrFetchUpdates,  // Renamed function.
