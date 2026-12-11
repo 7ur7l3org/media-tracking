@@ -509,7 +509,16 @@ async function aggregateDescendantConsumptionStats(rootQid,
  * @param {string} currentQid – the “current page” entity (for bolding)
  * @param {object|null} hierarchy – (internal) pre-fetched hierarchy
  */
-async function renderPartsTree(qid, currentQid, hierarchy = null, backend = null) {
+async function renderPartsTree(
+  qid,
+  currentQid,
+  hierarchy = null,
+  backend = null,
+  visited = new Set(),
+  budget = { remaining: 1200, truncated: 0 },
+  depth = 0
+) {
+  if (depth > 12 || visited.has(qid) || budget.remaining <= 0) return "";
 
   // Only the very first call for this root touches the API / backend store
   if (!hierarchy) {
@@ -520,26 +529,46 @@ async function renderPartsTree(qid, currentQid, hierarchy = null, backend = null
   }
 
   const adjacency = hierarchy._adjacency;    // already built by memoiser
+  const nextVisited = new Set(visited);
+  nextVisited.add(qid);
 
   let html = "";
+  const ordVal = (v) => (v == null || v === "" || isNaN(Number(v))) ? Infinity : Number(v);
 
   for (const tree of hierarchy.structure.trees) {
+    if (budget.remaining <= 0) break;
 
     // ────────────────────────────────────────────────
     //   Hierarchical (P527*) branch
     // ────────────────────────────────────────────────
     if (tree.type === "hierarchy") {
-      const ordVal = (v) => (v == null || v === "" || isNaN(Number(v))) ? Infinity : Number(v);
-      const children = tree.edges
-                          .filter(e => e.parentId === qid)
-                          .sort((a, b) => ordVal(a.ordinal) - ordVal(b.ordinal));
+      // Pre-index edges by parentId once per tree (O(1) lookup instead of O(E) filter per node)
+      if (!tree._edgesByParent) {
+        const byParent = new Map();
+        for (const e of tree.edges) {
+          let arr = byParent.get(e.parentId);
+          if (!arr) { arr = []; byParent.set(e.parentId, arr); }
+          arr.push(e);
+        }
+        tree._edgesByParent = byParent;
+      }
+      const rawChildren = tree._edgesByParent.get(qid);
+      if (!rawChildren || rawChildren.length === 0) continue;
 
-      if (children.length === 0) continue;
+      const children = [...rawChildren].sort((a, b) => ordVal(a.ordinal) - ordVal(b.ordinal));
 
       html += "<ul class='parts-tree'>";
-      console.log("getting backend consumption stats for", children.length, "children of", qid);
       const anyOrdinal = children.some(c => c.ordinal);
+      let omittedHere = 0;
       for (const child of children) {
+        if (nextVisited.has(child.childId)) continue;
+        if (budget.remaining <= 0) {
+          omittedHere++;
+          budget.truncated++;
+          continue;
+        }
+        budget.remaining--;
+
         const isCurrent = child.childId === currentQid;
         const ordinal   = child.ordinal
           ? `<span class="part-num">${child.ordinal}.</span>`
@@ -552,7 +581,7 @@ async function renderPartsTree(qid, currentQid, hierarchy = null, backend = null
         const titleHtml = `${ordinal}<span class="part-label">${isCurrent ? "<strong class='current-entry'>" : ""}${mainLink}${isCurrent ? "</strong>" : ""}</span>`;
         const statsHtml = statsObj.statsHTML || "";
 
-        const childHtml = await renderPartsTree(child.childId, currentQid, hierarchy, backend);
+        const childHtml = await renderPartsTree(child.childId, currentQid, hierarchy, backend, nextVisited, budget, depth + 1);
 
         let aggText = "";
         if (childHtml) {                     // node has descendants
@@ -578,6 +607,9 @@ async function renderPartsTree(qid, currentQid, hierarchy = null, backend = null
           html += `<li class="parts-row"><span class="parts-row-title">${titleHtml}</span>${rightSide}</li>`;
         }
       }
+      if (omittedHere > 0) {
+        html += `<li class="parts-row"><span class="small-id">… ${omittedHere} more parts omitted for performance</span></li>`;
+      }
       html += "</ul>";
     }
 
@@ -586,11 +618,17 @@ async function renderPartsTree(qid, currentQid, hierarchy = null, backend = null
     // ────────────────────────────────────────────────
     else if (tree.type === "flat-collection" && (tree.container === qid || tree.members.some(m => m.id === qid))) {
       html += `<div class="flat-collection"><ul>`;
+      let omittedFlat = 0;
       for (const m of tree.members) {
+        if (budget.remaining <= 0) { omittedFlat++; budget.truncated++; continue; }
+        budget.remaining--;
         const isCurrent = m.id === currentQid;
         const ordinal   = m.ordinal ? `${m.ordinal}. ` : "";
         const link      = `<a href="index.html?id=${m.id}">${safeLabel(m, m.id)}</a>`;
         html += `<li>${isCurrent ? "<strong class='current-entry'>" : ""}${ordinal}${link}${isCurrent ? "</strong>" : ""}</li>`;
+      }
+      if (omittedFlat > 0) {
+        html += `<li class="small-id">… ${omittedFlat} more items omitted for performance</li>`;
       }
       html += "</ul></div>";
     }
