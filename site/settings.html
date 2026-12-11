@@ -86,6 +86,23 @@
       color: var(--accent);
       margin-top: 0.5rem;
     }
+    .unsaved-banner {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+      padding: 0.65rem 0.9rem;
+      margin-bottom: 1rem;
+      border-radius: 4px;
+      border: 1px solid var(--accent);
+      background: rgba(212, 168, 83, 0.12);
+      color: var(--text);
+      font-size: 12px;
+    }
+    .unsaved-banner.visible {
+      display: flex;
+    }
   </style>
 </head>
 <body>
@@ -107,6 +124,14 @@
 
   <div class="settings-wrap">
     <h1 class="settings-page-title">Account &amp; Settings</h1>
+
+    <div id="unsavedSettingsBanner" class="unsaved-banner">
+      <span><strong>● Local changes not pushed</strong> — active on this device only until you push to your settings repo.</span>
+      <span style="display:inline-flex;gap:0.5rem;align-items:center;">
+        <button type="button" id="bannerPushBtn" style="border-color:var(--accent);color:var(--accent);">Save &amp; Push Settings</button>
+        <button type="button" id="bannerDiscardBtn" class="btn-ghost">Discard &amp; Pull</button>
+      </span>
+    </div>
 
     <div class="settings-card">
       <div class="settings-card-header">
@@ -200,9 +225,16 @@
   <footer class="git-info"></footer>
 
   <script type="module">
-    function markDirty() {
+    function markDirty(persist = true) {
       const badge = document.getElementById('settingsDirtyBadge');
+      const banner = document.getElementById('unsavedSettingsBanner');
       const hasSettingsRepo = Boolean(window.currentLogin?.settingsRepo);
+      if (persist && hasSettingsRepo) {
+        window.yew?.settingsSync?.setSettingsDirty?.(true);
+      }
+      if (banner) {
+        banner.classList.toggle('visible', hasSettingsRepo && Boolean(window.yew?.settingsSync?.isSettingsDirty?.() || persist));
+      }
       if (!badge) return;
       if (hasSettingsRepo) {
         badge.textContent = '○ local changes (not pushed)';
@@ -214,6 +246,8 @@
     }
 
     function markSynced(label = '● synced with settings repo') {
+      window.yew?.settingsSync?.setSettingsDirty?.(false);
+      document.getElementById('unsavedSettingsBanner')?.classList.remove('visible');
       const badge = document.getElementById('settingsDirtyBadge');
       if (!badge) return;
       badge.textContent = label;
@@ -357,7 +391,7 @@
           notice.textContent = `Wisp+TLS FAILED (${Date.now() - t0}ms): ${err?.message || err}`;
         }
       });
-      document.getElementById('savePushSettingsBtn').addEventListener('click', async () => {
+      const doPushSettings = async () => {
         const notice = document.getElementById('prefsNotice');
         const login = typeof window.getLogin === 'function' ? await window.getLogin() : window.currentLogin;
         if (!login?.settingsRepo) {
@@ -368,20 +402,24 @@
         const ok = await window.yew.settingsSync.pushLocalSettings('Update ueue-config.json from Settings page');
         notice.textContent = window.yew.settingsSync.getSettingsSyncStatus() || (ok ? 'Settings pushed.' : 'Push failed.');
         if (ok) markSynced();
-      });
-      document.getElementById('pullRemoteSettingsBtn').addEventListener('click', async () => {
+      };
+      const doPullSettings = async () => {
         const notice = document.getElementById('prefsNotice');
         const login = typeof window.getLogin === 'function' ? await window.getLogin() : window.currentLogin;
         if (!login?.settingsRepo) {
           notice.textContent = 'Connect an Account Settings Repo above first.';
           return;
         }
-        notice.textContent = 'Pulling ueue-config.json…';
-        await window.yew.settingsSync.syncSettingsRepo(login);
+        notice.textContent = 'Pulling ueue-config.json (replacing local changes)…';
+        await window.yew.settingsSync.syncSettingsRepo(login, { force: true });
         refreshControls();
         notice.textContent = window.yew.settingsSync.getSettingsSyncStatus() || 'Pulled.';
         markSynced();
-      });
+      };
+      document.getElementById('savePushSettingsBtn').addEventListener('click', doPushSettings);
+      document.getElementById('bannerPushBtn').addEventListener('click', doPushSettings);
+      document.getElementById('pullRemoteSettingsBtn').addEventListener('click', doPullSettings);
+      document.getElementById('bannerDiscardBtn').addEventListener('click', doPullSettings);
       document.getElementById('settingsNukeCaches').addEventListener('click', async () => {
         await window.yew?.nukeAllCaches?.();
         await refreshCaches();
@@ -401,10 +439,15 @@
       refreshControls();
       refreshCaches();
       const login = typeof window.getLogin === 'function' ? await window.getLogin() : null;
+      if (login) window.currentLogin = login;
       if (login?.settingsRepo) {
-        markSynced('● settings repo connected');
+        if (window.yew?.settingsSync?.isSettingsDirty?.()) {
+          markDirty(false);
+        } else {
+          markSynced('● settings repo connected');
+        }
       } else {
-        markDirty();
+        markDirty(false);
       }
     });
   </script>

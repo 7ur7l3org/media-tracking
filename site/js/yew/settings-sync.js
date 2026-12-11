@@ -7,6 +7,18 @@ import { createWispGitHttp, getGitTransportMode, getWispUrl, setGitTransportMode
 
 export const SETTINGS_REPO_DIR = '/settings-repo';
 const CONFIG_FILENAME = 'ueue-config.json';
+const SETTINGS_DIRTY_KEY = 'ueue.settingsDirty';
+
+export function isSettingsDirty() {
+  try { return localStorage.getItem(SETTINGS_DIRTY_KEY) === '1'; } catch { return false; }
+}
+
+export function setSettingsDirty(dirty) {
+  try {
+    if (dirty) localStorage.setItem(SETTINGS_DIRTY_KEY, '1');
+    else localStorage.removeItem(SETTINGS_DIRTY_KEY);
+  } catch {}
+}
 
 let settingsQueue = Promise.resolve();
 function withSettingsLock(fn) {
@@ -146,7 +158,7 @@ export async function loadLocalSettingsConfig() {
  * Clones or fetches `/settings-repo` from GitHub, fast-forwards if remote is ahead,
  * and hydrates local settings immediately.
  */
-export async function syncSettingsRepo(login) {
+export async function syncSettingsRepo(login, { force = false } = {}) {
   const settingsRepo = login?.settingsRepo;
   if (!settingsRepo || !login?.token || !window.git || !window.gitSync?.pfs) return null;
 
@@ -154,10 +166,11 @@ export async function syncSettingsRepo(login) {
     const pfs = window.gitSync.pfs;
     const httpOpts = getHttpOpts(login);
     const authObj = getAuthObj(login);
+    const preserveLocal = isSettingsDirty() && !force;
 
-    // 1. Immediately hydrate from offline cache if already cloned
+    // 1. Immediately hydrate from offline cache if already cloned (unless user has unpushed local edits)
     const offlineCfg = await loadLocalSettingsConfig();
-    if (offlineCfg) applyConfigToLocal(offlineCfg);
+    if (offlineCfg && !preserveLocal) applyConfigToLocal(offlineCfg);
 
     let exists = false;
     try {
@@ -200,8 +213,11 @@ export async function syncSettingsRepo(login) {
         }
       }
       const freshCfg = await loadLocalSettingsConfig();
-      if (freshCfg) {
+      if (preserveLocal) {
+        setStatus('Unpushed local changes (remote not applied)');
+      } else if (freshCfg) {
         applyConfigToLocal(freshCfg);
+        setSettingsDirty(false);
         setStatus('Settings synced');
       } else {
         setStatus('Settings repo connected (no ueue-config.json yet)');
@@ -250,6 +266,7 @@ export async function pushLocalSettings(message = 'Update ueue-config.json') {
       let prevText = '';
       try { prevText = await pfs.readFile(`${SETTINGS_REPO_DIR}/${CONFIG_FILENAME}`, 'utf8'); } catch {}
       if (prevText === nextText) {
+        setSettingsDirty(false);
         setStatus('Settings already up to date');
         return true;
       }
@@ -272,6 +289,7 @@ export async function pushLocalSettings(message = 'Update ueue-config.json') {
         onAuth: () => authObj,
       });
       cachedConfig = nextCfg;
+      setSettingsDirty(false);
       setStatus('Settings pushed');
       return true;
     } catch (err) {
@@ -299,6 +317,7 @@ export async function clearSettingsRepo() {
   const pfs = window.gitSync?.pfs;
   cachedConfig = null;
   lastSyncStatus = '';
+  setSettingsDirty(false);
   if (!pfs) return;
   return withSettingsLock(async () => {
     await rmDirRec(pfs, SETTINGS_REPO_DIR);

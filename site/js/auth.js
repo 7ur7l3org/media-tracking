@@ -277,7 +277,7 @@ async function updateAuthUI() {
     document.getElementById("pullSettingsBtn")?.addEventListener("click", async () => {
       const msg = document.getElementById("settingsSyncMsg");
       if (msg) msg.textContent = "(pulling…)";
-      await window.yew?.settingsSync?.syncSettingsRepo?.(login);
+      await window.yew?.settingsSync?.syncSettingsRepo?.(login, { force: true });
       if (msg) msg.textContent = `(${window.yew?.settingsSync?.getSettingsSyncStatus?.() || 'done'})`;
     });
     document.getElementById("pushSettingsBtn")?.addEventListener("click", async () => {
