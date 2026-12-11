@@ -147,6 +147,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
         'js/yew/transport.js',
         'js/yew/wisp-http.js',
         'js/yew/github-auth.js',
+        'js/yew/settings-sync.js',
       ];
       const scriptSrcs = Array.from(document.querySelectorAll('script[src]'))
         .map(s => s.getAttribute('src'))
@@ -476,7 +477,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
         const yewFiles = [
           'js/yew/bridge.js', 'js/yew/config.js', 'js/yew/cover-art.js', 'js/yew/debug-hud.js',
           'js/yew/hierarchy.js', 'js/yew/sparql.js', 'js/yew/transport.js', 'js/yew/wisp-http.js',
-          'js/yew/github-auth.js',
+          'js/yew/github-auth.js', 'js/yew/settings-sync.js',
         ];
         const scriptSrcs = Array.from(document.querySelectorAll('script[src]'))
           .map(s => s.getAttribute('src'))

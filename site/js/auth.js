@@ -183,10 +183,18 @@ async function updateAuthUI() {
     const pipeLabel = window.yew?.wisp?.getGitTransportMode?.() === 'wisp'
       ? `Wisp+TLS (<code>${window.yew.wisp.getWispUrl()}</code>)`
       : `<a href="${login.corsProxy}" target="_blank" rel="noopener">${login.corsProxy}</a>`;
+    const settingsRepoHtml = login.settingsRepo
+      ? `<a href="${login.settingsRepo}" target="_blank" rel="noopener">${login.settingsRepo}</a> ` +
+        `<button type="button" id="pullSettingsBtn" class="btn-ghost">pull</button> ` +
+        `<button type="button" id="pushSettingsBtn" class="btn-ghost">push</button>`
+      : `<input type="text" id="settingsRepoInput" placeholder="https://github.com/owner/ueue-account-settings" style="min-width:220px;"> ` +
+        `<button type="button" id="connectSettingsRepoBtn">Connect</button>`;
+    const settingsStatus = window.yew?.settingsSync?.getSettingsSyncStatus?.() || '';
     container.innerHTML = `
       You are logged in to sync queue/consumption data:<br/>
       <p>
-        <b>Repository URL:</b> <a href="${login.repo}" target="_blank" rel="noopener">${login.repo}</a><br/>
+        <b>Tracking Repo:</b> <a href="${login.repo}" target="_blank" rel="noopener">${login.repo}</a><br/>
+        <b>Account Settings Repo:</b> ${settingsRepoHtml}${settingsStatus ? ` <span id="settingsSyncMsg" class="small-id">(${settingsStatus})</span>` : ' <span id="settingsSyncMsg" class="small-id"></span>'}<br/>
         <b>Auth:</b> ${authLabel}<br/>
         <b>Token:</b> <span id="patDisplay">${maskedTok}</span> <button type="button" id="togglePatBtn" class="btn-ghost">show</button><br/>
         <b>Pipe:</b> ${pipeLabel}<br/>
@@ -194,6 +202,29 @@ async function updateAuthUI() {
       </p>
       <button id="logoutButton">Logout</button>
     `;
+    document.getElementById("connectSettingsRepoBtn")?.addEventListener("click", async () => {
+      const val = (document.getElementById("settingsRepoInput")?.value || "").trim();
+      if (!val) return;
+      const updated = { ...login, settingsRepo: val };
+      await saveLogin(updated);
+      updateAuthUI();
+      if (window.yew?.settingsSync?.syncSettingsRepo) {
+        await window.yew.settingsSync.syncSettingsRepo(updated);
+        updateAuthUI();
+      }
+    });
+    document.getElementById("pullSettingsBtn")?.addEventListener("click", async () => {
+      const msg = document.getElementById("settingsSyncMsg");
+      if (msg) msg.textContent = "(pulling…)";
+      await window.yew?.settingsSync?.syncSettingsRepo?.(login);
+      if (msg) msg.textContent = `(${window.yew?.settingsSync?.getSettingsSyncStatus?.() || 'done'})`;
+    });
+    document.getElementById("pushSettingsBtn")?.addEventListener("click", async () => {
+      const msg = document.getElementById("settingsSyncMsg");
+      if (msg) msg.textContent = "(pushing…)";
+      await window.yew?.settingsSync?.pushLocalSettings?.("Update ueue-config.json from Settings");
+      if (msg) msg.textContent = `(${window.yew?.settingsSync?.getSettingsSyncStatus?.() || 'done'})`;
+    });
     let patShown = false;
     document.getElementById("togglePatBtn")?.addEventListener("click", (e) => {
       patShown = !patShown;
@@ -206,6 +237,9 @@ async function updateAuthUI() {
       window.currentLogin = null;
       if (window.gitSync?.clearLocalRepo) {
         try { await window.gitSync.clearLocalRepo(); } catch {}
+      }
+      if (window.yew?.settingsSync?.clearSettingsRepo) {
+        try { await window.yew.settingsSync.clearSettingsRepo(); } catch {}
       }
       if (typeof loadBackendData === "function") await loadBackendData();
       updateAuthUI();
@@ -301,7 +335,10 @@ async function updateAuthUI() {
         if (st) st.textContent = "Approved! Loading your authorized repositories…";
         const repos = await window.yew.githubAuth.listInstalledRepos(tok.token);
 
-        const finishLogin = async (repoUrl) => {
+        const settingsCandidate = repos.find(r => /account-settings|ueue-config/i.test(r.fullName));
+        const trackingCandidates = repos.filter(r => r !== settingsCandidate);
+
+        const finishLogin = async (repoUrl, settingsRepoUrl = settingsCandidate?.htmlUrl || "") => {
           const loginData = {
             authType: "github-app",
             token: tok.token,
@@ -309,16 +346,28 @@ async function updateAuthUI() {
             refreshToken: tok.refreshToken,
             refreshExpiresAt: tok.refreshExpiresAt,
             repo: repoUrl,
+            settingsRepo: settingsRepoUrl,
             corsProxy: "",
             storage: "indexeddb",
           };
           await saveLogin(loginData);
+          if (settingsRepoUrl && window.yew?.settingsSync?.syncSettingsRepo) {
+            const cfg = await window.yew.settingsSync.syncSettingsRepo(loginData);
+            if (!repoUrl && cfg?.repos?.tracking) {
+              loginData.repo = cfg.repos.tracking;
+              await saveLogin(loginData);
+            }
+          }
           updateAuthUI();
           if (window.gitSync?.syncRepo) window.gitSync.syncRepo();
         };
 
+        if (trackingCandidates.length === 1) {
+          await finishLogin(trackingCandidates[0].htmlUrl, settingsCandidate?.htmlUrl || "");
+          return;
+        }
         if (repos.length === 1) {
-          await finishLogin(repos[0].htmlUrl);
+          await finishLogin(repos[0].htmlUrl, settingsCandidate?.htmlUrl || "");
           return;
         }
         if (repos.length === 0) {

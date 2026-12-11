@@ -9,6 +9,7 @@ import { createCoverArtService } from './cover-art.js';
 import { initDebugHud, nukeAllCaches } from './debug-hud.js';
 import * as wisp from './wisp-http.js';
 import * as githubAuth from './github-auth.js';
+import * as settingsSync from './settings-sync.js';
 
 function createIndexedDBSwrCache({ freshMs, maxStaleMs }) {
   const DB_NAME = 'yewSwrCache';
@@ -158,5 +159,6 @@ window.yew = {
   debug,
   wisp,
   githubAuth,
+  settingsSync,
   nukeAllCaches,
 };

@@ -6,6 +6,11 @@ async function syncOnPageLoad() {
     const login = typeof getLogin === 'function' ? await getLogin() : null;
     if (!login || !login.token) return;
     window.currentLogin = login;
+    if (login.settingsRepo && window.yew?.settingsSync?.syncSettingsRepo) {
+      window.yew.settingsSync.syncSettingsRepo(login).catch(err => {
+        console.warn("Settings repo sync failed:", err);
+      });
+    }
     if (window.gitSync && typeof window.gitSync.syncRepo === 'function') {
       await window.gitSync.syncRepo();
     }

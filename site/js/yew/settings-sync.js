@@ -1,0 +1,307 @@
+// site/js/yew/settings-sync.js
+// Offline-first, zero-trust Git sync for private `ueue-account-settings` (`ueue-config.json`).
+// Clones into `/settings-repo` in LightningFS (completely isolated from `/repo` tracking data),
+// works 100% offline, and syncs over Wisp+TLS (or legacy CORS proxy fallback).
+
+import { createWispGitHttp, getGitTransportMode, getWispUrl, setGitTransportMode, setWispUrl } from './wisp-http.js';
+
+export const SETTINGS_REPO_DIR = '/settings-repo';
+const CONFIG_FILENAME = 'ueue-config.json';
+
+let settingsQueue = Promise.resolve();
+function withSettingsLock(fn) {
+  const next = settingsQueue.then(fn, fn);
+  settingsQueue = next.catch(() => {});
+  return next;
+}
+
+let cachedConfig = null;
+let lastSyncStatus = '';
+
+export function getCachedAccountConfig() {
+  return cachedConfig;
+}
+
+export function getSettingsSyncStatus() {
+  return lastSyncStatus;
+}
+
+function setStatus(msg) {
+  lastSyncStatus = msg;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('ueue:settingsStatus', { detail: { msg } }));
+  }
+}
+
+function getHttpOpts(login) {
+  if (getGitTransportMode() === 'wisp') {
+    return { http: createWispGitHttp(), corsProxy: '' };
+  }
+  return { http: window.GitHttp, corsProxy: login?.corsProxy || '' };
+}
+
+function getAuthObj(login) {
+  return { username: 'x-access-token', password: login.token, oauth2format: 'github' };
+}
+
+/**
+ * Snapshot current browser settings into the canonical ueue-config.json shape,
+ * preserving any existing favoriteArt / extensions / unknown fields.
+ */
+export function snapshotLocalSettings(base = {}) {
+  const ls = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+  return {
+    ...base,
+    version: 1,
+    ui: {
+      ...(base.ui || {}),
+      theme: ls('theme') || '',
+      inlineIds: ls('ueue.inlineIds') === 'sup' ? 'sup' : 'off',
+      sqid: ls('ueue.sqid') === '1',
+      edgeCache: ls('ueue.edgeCache') !== '0',
+      inlineDebug: ls('ueue.debug.inline') === '1',
+    },
+    pipe: {
+      ...(base.pipe || {}),
+      gitTransport: getGitTransportMode(),
+      wispUrl: getWispUrl(),
+    },
+    tokens: {
+      ...(base.tokens || {}),
+      tvdb: (ls('ueue.tvdbKey') || '').trim(),
+    },
+    repos: {
+      ...(base.repos || {}),
+      tracking: window.currentLogin?.repo || base.repos?.tracking || '',
+    },
+    favoriteArt: base.favoriteArt || {},
+    extensions: Array.isArray(base.extensions) ? base.extensions : [],
+  };
+}
+
+/**
+ * Applies a loaded ueue-config.json object into local browser state immediately.
+ */
+export function applyConfigToLocal(cfg) {
+  if (!cfg || typeof cfg !== 'object') return;
+  cachedConfig = cfg;
+  try {
+    if (cfg.ui) {
+      if (typeof cfg.ui.theme === 'string' && typeof window.setTheme === 'function') {
+        window.setTheme(cfg.ui.theme);
+      }
+      if (typeof cfg.ui.inlineIds === 'string' && typeof window.setInlineIdsMode === 'function') {
+        window.setInlineIdsMode(cfg.ui.inlineIds);
+      }
+      if (typeof cfg.ui.sqid === 'boolean' && typeof window.setSqidMode === 'function') {
+        window.setSqidMode(cfg.ui.sqid);
+      }
+      if (typeof cfg.ui.edgeCache === 'boolean') {
+        localStorage.setItem('ueue.edgeCache', cfg.ui.edgeCache ? '1' : '0');
+      }
+      if (typeof cfg.ui.inlineDebug === 'boolean') {
+        localStorage.setItem('ueue.debug.inline', cfg.ui.inlineDebug ? '1' : '0');
+      }
+    }
+    if (cfg.pipe) {
+      if (cfg.pipe.gitTransport === 'wisp' || cfg.pipe.gitTransport === 'cors') {
+        setGitTransportMode(cfg.pipe.gitTransport);
+      }
+      if (typeof cfg.pipe.wispUrl === 'string' && cfg.pipe.wispUrl.trim()) {
+        setWispUrl(cfg.pipe.wispUrl.trim());
+      }
+    }
+    if (cfg.tokens && typeof cfg.tokens.tvdb === 'string') {
+      const prev = localStorage.getItem('ueue.tvdbKey') || '';
+      if (cfg.tokens.tvdb) localStorage.setItem('ueue.tvdbKey', cfg.tokens.tvdb);
+      else localStorage.removeItem('ueue.tvdbKey');
+      // If TVDB key just arrived on a fresh device and an entity is open, refresh hero artwork
+      if (!prev && cfg.tokens.tvdb && window.currentEntity && typeof window.renderEntity === 'function') {
+        window.renderEntity(window.currentEntity, window.currentEntity.id, false);
+      }
+    }
+  } catch (err) {
+    console.warn('Error applying synced ueue-config.json:', err);
+  }
+  window.yew?.debug?.render?.();
+}
+
+/**
+ * Reads ueue-config.json from the local LightningFS /settings-repo (works 100% offline).
+ */
+export async function loadLocalSettingsConfig() {
+  const pfs = window.gitSync?.pfs;
+  if (!pfs) return null;
+  try {
+    const raw = await pfs.readFile(`${SETTINGS_REPO_DIR}/${CONFIG_FILENAME}`, 'utf8');
+    const parsed = JSON.parse(raw);
+    cachedConfig = parsed;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Clones or fetches `/settings-repo` from GitHub, fast-forwards if remote is ahead,
+ * and hydrates local settings immediately.
+ */
+export async function syncSettingsRepo(login) {
+  const settingsRepo = login?.settingsRepo;
+  if (!settingsRepo || !login?.token || !window.git || !window.gitSync?.pfs) return null;
+
+  return withSettingsLock(async () => {
+    const pfs = window.gitSync.pfs;
+    const httpOpts = getHttpOpts(login);
+    const authObj = getAuthObj(login);
+
+    // 1. Immediately hydrate from offline cache if already cloned
+    const offlineCfg = await loadLocalSettingsConfig();
+    if (offlineCfg) applyConfigToLocal(offlineCfg);
+
+    let exists = false;
+    try {
+      await pfs.stat(`${SETTINGS_REPO_DIR}/.git`);
+      exists = true;
+    } catch {}
+
+    try {
+      if (!exists) {
+        setStatus('Cloning settings repo…');
+        try { await pfs.mkdir(SETTINGS_REPO_DIR); } catch {}
+        await window.git.clone({
+          fs: pfs,
+          ...httpOpts,
+          dir: SETTINGS_REPO_DIR,
+          url: settingsRepo,
+          singleBranch: true,
+          depth: 1,
+          onAuth: () => authObj,
+        });
+      } else {
+        setStatus('Fetching settings…');
+        await window.git.fetch({
+          fs: pfs,
+          ...httpOpts,
+          dir: SETTINGS_REPO_DIR,
+          singleBranch: true,
+          depth: 1,
+          onAuth: () => authObj,
+        });
+        const branch = await window.git.currentBranch({ fs: pfs, dir: SETTINGS_REPO_DIR }) || 'main';
+        const localOid = await window.git.resolveRef({ fs: pfs, dir: SETTINGS_REPO_DIR, ref: 'HEAD' }).catch(() => null);
+        const remoteOid = await window.git.resolveRef({ fs: pfs, dir: SETTINGS_REPO_DIR, ref: `origin/${branch}` }).catch(() => null);
+        if (remoteOid && localOid && remoteOid !== localOid) {
+          const isAnc = await window.git.isDescendent({ fs: pfs, dir: SETTINGS_REPO_DIR, oid: remoteOid, ancestor: localOid }).catch(() => false);
+          if (isAnc) {
+            await window.git.writeRef({ fs: pfs, dir: SETTINGS_REPO_DIR, ref: `refs/heads/${branch}`, value: remoteOid, force: true });
+            await window.git.checkout({ fs: pfs, dir: SETTINGS_REPO_DIR, ref: branch, force: true });
+          }
+        }
+      }
+      const freshCfg = await loadLocalSettingsConfig();
+      if (freshCfg) {
+        applyConfigToLocal(freshCfg);
+        setStatus('Settings synced');
+      } else {
+        setStatus('Settings repo connected (no ueue-config.json yet)');
+      }
+      return freshCfg;
+    } catch (err) {
+      console.warn('Settings repo sync failed:', err);
+      setStatus(`Settings sync error: ${err?.message || err}`);
+      return offlineCfg;
+    }
+  });
+}
+
+/**
+ * Writes the current local settings to `/settings-repo/ueue-config.json`, commits, and pushes.
+ */
+export async function pushLocalSettings(message = 'Update ueue-config.json') {
+  const login = typeof window.getLogin === 'function' ? await window.getLogin() : window.currentLogin;
+  if (!login?.settingsRepo || !login?.token || !window.git || !window.gitSync?.pfs) {
+    setStatus('No settings repo configured');
+    return false;
+  }
+
+  return withSettingsLock(async () => {
+    const pfs = window.gitSync.pfs;
+    const httpOpts = getHttpOpts(login);
+    const authObj = getAuthObj(login);
+    try {
+      let exists = false;
+      try { await pfs.stat(`${SETTINGS_REPO_DIR}/.git`); exists = true; } catch {}
+      if (!exists) {
+        try { await pfs.mkdir(SETTINGS_REPO_DIR); } catch {}
+        await window.git.clone({
+          fs: pfs,
+          ...httpOpts,
+          dir: SETTINGS_REPO_DIR,
+          url: login.settingsRepo,
+          singleBranch: true,
+          depth: 1,
+          onAuth: () => authObj,
+        });
+      }
+      const existing = (await loadLocalSettingsConfig()) || cachedConfig || {};
+      const nextCfg = snapshotLocalSettings(existing);
+      const nextText = JSON.stringify(nextCfg, null, 2) + '\n';
+      let prevText = '';
+      try { prevText = await pfs.readFile(`${SETTINGS_REPO_DIR}/${CONFIG_FILENAME}`, 'utf8'); } catch {}
+      if (prevText === nextText) {
+        setStatus('Settings already up to date');
+        return true;
+      }
+
+      setStatus('Saving & pushing settings…');
+      await pfs.writeFile(`${SETTINGS_REPO_DIR}/${CONFIG_FILENAME}`, nextText, 'utf8');
+      await window.git.add({ fs: pfs, dir: SETTINGS_REPO_DIR, filepath: CONFIG_FILENAME });
+      await window.git.commit({
+        fs: pfs,
+        dir: SETTINGS_REPO_DIR,
+        message,
+        author: { name: 'ueue', email: 'ueue@7ur.it' },
+      });
+      const branch = await window.git.currentBranch({ fs: pfs, dir: SETTINGS_REPO_DIR }) || 'main';
+      await window.git.push({
+        fs: pfs,
+        ...httpOpts,
+        dir: SETTINGS_REPO_DIR,
+        ref: branch,
+        onAuth: () => authObj,
+      });
+      cachedConfig = nextCfg;
+      setStatus('Settings pushed');
+      return true;
+    } catch (err) {
+      console.error('Failed to push settings:', err);
+      setStatus(`Settings push error: ${err?.message || err}`);
+      return false;
+    }
+  });
+}
+
+async function rmDirRec(pfs, dirPath) {
+  let entries;
+  try { entries = await pfs.readdir(dirPath); } catch { return; }
+  for (const name of entries) {
+    const full = `${dirPath}/${name}`;
+    try {
+      const st = await pfs.lstat(full);
+      if (st.isDirectory()) { await rmDirRec(pfs, full); await pfs.rmdir(full); }
+      else { await pfs.unlink(full); }
+    } catch {}
+  }
+}
+
+export async function clearSettingsRepo() {
+  const pfs = window.gitSync?.pfs;
+  cachedConfig = null;
+  lastSyncStatus = '';
+  if (!pfs) return;
+  return withSettingsLock(async () => {
+    await rmDirRec(pfs, SETTINGS_REPO_DIR);
+    try { await pfs.rmdir(SETTINGS_REPO_DIR); } catch {}
+  });
+}
