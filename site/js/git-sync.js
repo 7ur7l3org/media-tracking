@@ -104,6 +104,13 @@ function parseRepoURL(repoURL) {
  * After fetching, it calls updateLocalWorkingTreeFromRemote() to update the working tree if remote is ahead.
  * Returns true if an update occurred.
  */
+function getGitPipeLabel(login) {
+  if (window.yew?.wisp?.getGitTransportMode?.() === 'wisp') {
+    return `wisp+tls (${window.yew.wisp.getWispUrl()})`;
+  }
+  return `cors (${login?.corsProxy || 'none'})`;
+}
+
 function getGitHttpOptions(login) {
   if (window.yew?.wisp?.getGitTransportMode?.() === 'wisp') {
     // Explicitly pass corsProxy: "" so isomorphic-git ignores any corsProxy saved in .git/config!
@@ -139,7 +146,7 @@ async function cloneOrFetchUpdates() {
 
     if (repoExists) {
       try {
-        updateGitSyncStatus("local repo exists – fetching updates...");
+        updateGitSyncStatus(`local repo exists – fetching updates via ${getGitPipeLabel(login)}...`);
         await git.fetch({
           fs: pfs,
           ...getGitHttpOptions(login),
@@ -346,7 +353,7 @@ async function pushOrDivergeAndPush() {
   }
 
   try {
-    updateGitSyncStatus("pushing changes to GitHub...");
+    updateGitSyncStatus(`pushing changes to GitHub via ${getGitPipeLabel(login)}...`);
     await git.push({
       fs: pfs,
       ...getGitHttpOptions(login),

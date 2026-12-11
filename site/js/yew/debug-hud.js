@@ -224,13 +224,21 @@ export function initDebugHud({ sparql, onEvent = null }) {
       `sha: ${codeFingerprint}`,
       buildCommit ? `commit: ${buildCommit}` : '',
     ].filter(Boolean).join(' · ');
+    const commitHtml = buildCommit
+      ? `commit: <a href="https://github.com/7ur7l3org/media-tracking/commit/${buildCommit}" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;text-underline-offset:2px;">${buildCommit}</a>`
+      : '';
+    const versionPartsHtml = [
+      buildTime ? `version: ${buildTime}` : '',
+      `sha: ${codeFingerprint}`,
+      commitHtml,
+    ].filter(Boolean).join(' · ');
     const staleWarn = isStale
       ? ` <span style="color:var(--git-sync-status-warning-color);font-weight:500;">(stale! expected ${expectedFingerprint})</span> <button type="button" data-act="reload-assets">↻ Reload</button>`
       : '';
     const copyIcon = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
     summaryEl.innerHTML = `<span class="section-label">Settings</span>${staleWarn}`;
     colophonEl.innerHTML = (codeFingerprint && codeFingerprint !== '…')
-      ? `<span title="Build timestamp, live JS SHA-256 roll-up, and git commit">${versionParts}</span> <button type="button" class="btn-ghost" data-act="copy-code" title="Copy version info" aria-label="Copy version info" style="padding:1px 4px;margin-left:2px;">${copyIcon}</button>`
+      ? `<span title="Build timestamp, live JS SHA-256 roll-up, and git commit">${versionPartsHtml}</span> <button type="button" class="btn-ghost" data-act="copy-code" title="Copy version info" aria-label="Copy version info" style="padding:1px 4px;margin-left:2px;">${copyIcon}</button>`
       : '';
 
     if (!open) {
