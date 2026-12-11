@@ -196,7 +196,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
       container.style.cssText = 'margin:0.65rem 0;padding:0.65rem 0.85rem;border:1px solid var(--border);border-radius:4px;background:var(--surface);font-family:var(--font-family);font-size:11.5px;text-align:left;';
       summaryEl.style.cssText = 'cursor:pointer;opacity:0.9;';
     } else {
-      container.style.cssText = 'margin:0.35rem 0 0;padding:0;border:none;background:transparent;font-family:var(--font-family);font-size:11px;text-align:center;';
+      container.style.cssText = 'margin:0.35rem 0 0;padding:0;border:none;background:transparent;font-family:var(--font-family);font-size:11px;text-align:right;';
       summaryEl.style.cssText = 'cursor:pointer;display:inline-block;opacity:0.65;font-size:11px;';
     }
   }

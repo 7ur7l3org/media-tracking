@@ -1,7 +1,7 @@
 {
-  "commit": "79ea16e",
-  "time": "2026-12-11 00:27",
-  "fingerprint": "4a7f1f7a",
+  "commit": "41b22fd",
+  "time": "2026-12-11 00:28",
+  "fingerprint": "bcf35111",
   "files": [
     "js/auth.js",
     "js/backend.js",
