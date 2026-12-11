@@ -1,13 +1,16 @@
 /* js/main.js */
 
-// Trigger a full sync on page load.
-function syncOnPageLoad() {
-  if (window.gitSync && typeof window.gitSync.syncRepo === 'function') {
-    window.gitSync.syncRepo().catch(error => {
-      console.error("Sync failed:", error);
-    });
-  } else {
-    console.error("gitSync.syncRepo is not available.");
+// Trigger a full sync on page load ONLY when logged in (keeps core yew 100% auth-free).
+async function syncOnPageLoad() {
+  try {
+    const login = typeof getLogin === 'function' ? await getLogin() : null;
+    if (!login || !login.token) return;
+    window.currentLogin = login;
+    if (window.gitSync && typeof window.gitSync.syncRepo === 'function') {
+      await window.gitSync.syncRepo();
+    }
+  } catch (error) {
+    console.error("Sync failed:", error);
   }
 }
 if (document.readyState === 'loading') {

@@ -11,28 +11,41 @@
 let backendData = null;
 
 async function loadBackendData() {
+  const login = typeof getLogin === 'function' ? await getLogin() : window.currentLogin;
+  if (!login || !login.token) {
+    backendData = { media: {}, meta: { queues: [] } };
+    return backendData;
+  }
+  window.currentLogin = login;
   const filePath = gitSync.repoDir + '/ueue-media-tracking.json';
+  let fileContent;
   try {
-    const fileContent = await gitSync.pfs.readFile(filePath, 'utf8');
-    backendData = JSON.parse(fileContent);
+    fileContent = await gitSync.pfs.readFile(filePath, 'utf8');
   } catch (err) {
-    console.warn("ueue-media-tracking.json not found – initializing new file.");
-    // Initialize with the new structure.
-    backendData = {
-      media: {},
-      meta: {
-        queues: []
-      }
-    };
-    try {
-      await gitSync.pfs.mkdir(gitSync.repoDir);
-    } catch (e) {
-      // Ignore if it already exists.
+    if (err && err.code && err.code !== 'ENOENT') {
+      console.error("Error reading ueue-media-tracking.json:", err);
+      backendData = backendData || { media: {}, meta: { queues: [] } };
+      return backendData;
     }
+    console.warn("ueue-media-tracking.json not found – initializing new file.");
+    backendData = { media: {}, meta: { queues: [] } };
+    try { await gitSync.pfs.mkdir(gitSync.repoDir); } catch {}
     await gitSync.pfs.writeFile(filePath, JSON.stringify(backendData, null, 2), 'utf8');
-    gitSync.commitChanges("Initial commit: Created ueue-media-tracking.json")
-      .then(() => gitSync.syncRepo())
-      .catch(e => console.error("Error during initial commit/push:", e));
+    if (window.gitSync?.commitAndSync) {
+      window.gitSync.commitAndSync("Initial commit: Created ueue-media-tracking.json")
+        .catch(e => console.error("Error during initial commit/push:", e));
+    }
+    return backendData;
+  }
+  try {
+    backendData = JSON.parse(fileContent);
+  } catch (parseErr) {
+    // NEVER overwrite a corrupt JSON file with an empty init!
+    console.error("ueue-media-tracking.json has invalid JSON — refusing to overwrite:", parseErr);
+    if (typeof updateGitSyncStatus === 'function') {
+      updateGitSyncStatus("Error: ueue-media-tracking.json has invalid JSON (not overwritten).", true);
+    }
+    backendData = backendData || { media: {}, meta: { queues: [] } };
   }
   return backendData;
 }
@@ -179,6 +192,10 @@ async function addNewQueue(queueName) {
  * The "Add new consumption" form and the "Add new queue vote" form are each rendered in a single-row div.
  */
 function renderBackendDetails(qid) {
+  // Core yew mode (logged out): keep the entity page 100% clean without tracking chrome.
+  if (!window.currentLogin || !window.currentLogin.token) {
+    return "";
+  }
   const key = "http://www.wikidata.org/entity/" + qid;
   const data = (backendData.media && backendData.media[key])
     ? backendData.media[key]

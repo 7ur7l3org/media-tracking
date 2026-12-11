@@ -105,10 +105,11 @@ function parseRepoURL(repoURL) {
  * Returns true if an update occurred.
  */
 function getGitPipeLabel(login) {
+  const authTag = login?.authType === 'github-app' ? 'github-app' : 'pat';
   if (window.yew?.wisp?.getGitTransportMode?.() === 'wisp') {
-    return `wisp+tls (${window.yew.wisp.getWispUrl()})`;
+    return `wisp+tls (${window.yew.wisp.getWispUrl()}) [${authTag}]`;
   }
-  return `cors (${login?.corsProxy || 'none'})`;
+  return `cors (${login?.corsProxy || 'none'}) [${authTag}]`;
 }
 
 function getGitHttpOptions(login) {
@@ -559,10 +560,41 @@ async function commitAndSync(message = "Auto-commit") {
   });
 }
 
+async function rmRecursive(dirPath) {
+  let entries;
+  try {
+    entries = await pfs.readdir(dirPath);
+  } catch {
+    return;
+  }
+  for (const name of entries) {
+    const full = `${dirPath}/${name}`;
+    try {
+      const st = await pfs.lstat(full);
+      if (st.isDirectory()) {
+        await rmRecursive(full);
+        await pfs.rmdir(full);
+      } else {
+        await pfs.unlink(full);
+      }
+    } catch {}
+  }
+}
+
+async function clearLocalRepo() {
+  return withGitLock(async () => {
+    clonePromise = null;
+    await rmRecursive(repoDir);
+    try { await pfs.rmdir(repoDir); } catch {}
+    logGitOperation("Cleared local LightningFS repo on logout.");
+  });
+}
+
 // ----- Unified Sync Export -----
 window.gitSync = {
   syncRepo,             // Unified sync function (serialized).
   commitAndSync,        // Commit with descriptive message + sync (serialized).
+  clearLocalRepo,       // Cleanly wipes local LightningFS repo on logout.
   commitChanges,
   pushOrDivergeAndPush, // Renamed function.
   cloneOrFetchUpdates,  // Renamed function.

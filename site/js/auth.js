@@ -201,9 +201,15 @@ async function updateAuthUI() {
       if (el) el.textContent = patShown ? login.token : maskedTok;
       e.target.textContent = patShown ? "hide" : "show";
     });
-    document.getElementById("logoutButton").addEventListener("click", () => {
+    document.getElementById("logoutButton").addEventListener("click", async () => {
       clearAllLogin();
+      window.currentLogin = null;
+      if (window.gitSync?.clearLocalRepo) {
+        try { await window.gitSync.clearLocalRepo(); } catch {}
+      }
+      if (typeof loadBackendData === "function") await loadBackendData();
       updateAuthUI();
+      document.dispatchEvent(new Event("backendUpdated"));
     });
   } else {
     const installUrl = window.yew?.githubAuth?.GITHUB_APP_INSTALL_URL || "https://github.com/apps/ueue-media-tracker/installations/new";
@@ -232,9 +238,9 @@ async function updateAuthUI() {
           <small>[<button type="button" id="load-repos"><small>Load by Token Write Access</small></button>:<span id="repo-status"></span><select id="repo-selector" class="hidden"></select>]</small><br/>
           <label for="storage-method">Credential Storage:</label>
           <select id="storage-method">
-            <option value="indexeddb">IndexedDB (persistent, local only)</option>
-            <option value="localStorage">Local Storage (persistent)</option>
-            <option value="sessionStorage">Session Storage (ephemeral)</option>
+            <option value="indexeddb">IndexedDB (async, larger quota)</option>
+            <option value="localStorage">Local Storage (sync, ~5 MB)</option>
+            <option value="sessionStorage">Session Storage (cleared on tab close)</option>
           </select><br/><br />
           <button type="submit" id="save-login">Login with Token</button>
         </form>
