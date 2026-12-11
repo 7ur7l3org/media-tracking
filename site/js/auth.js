@@ -183,6 +183,8 @@ async function updateAuthUI() {
     const pipeLabel = window.yew?.wisp?.getGitTransportMode?.() === 'wisp'
       ? `Wisp+TLS (<code>${window.yew.wisp.getWispUrl()}</code>)`
       : `<a href="${login.corsProxy}" target="_blank" rel="noopener">${login.corsProxy}</a>`;
+    const newSettingsRepoUrl = "https://github.com/new?name=ueue-account-settings&visibility=private&description=" + encodeURIComponent("Private account settings, API keys, and extensions for ueue");
+    const newTrackingRepoUrl = "https://github.com/new?name=ueue-tracking-content&visibility=private&description=" + encodeURIComponent("Personal media consumptions and queues for ueue");
     const settingsRepoHtml = login.settingsRepo
       ? `<a href="${login.settingsRepo}" target="_blank" rel="noopener">${login.settingsRepo}</a> ` +
         `<button type="button" id="pullSettingsBtn" class="btn-ghost">pull</button> ` +
@@ -191,7 +193,8 @@ async function updateAuthUI() {
       : (isApp
           ? `<select id="settingsRepoSelect" style="min-width:200px;"><option value="">Loading authorized repos…</option></select> ` +
             `<button type="button" id="connectSettingsRepoBtn">Connect</button> ` +
-            `<button type="button" id="refreshSettingsReposBtn" class="btn-ghost" title="Refresh authorized repos">↻</button>`
+            `<button type="button" id="refreshSettingsReposBtn" class="btn-ghost" title="Refresh authorized repos">↻</button> ` +
+            `<a href="${newSettingsRepoUrl}" target="_blank" rel="noopener" class="small-id">+ new private repo ↗</a>`
           : `<input type="text" id="settingsRepoInput" placeholder="https://github.com/owner/ueue-account-settings" style="min-width:220px;"> ` +
             `<button type="button" id="connectSettingsRepoBtn">Connect</button>`);
     const settingsStatus = window.yew?.settingsSync?.getSettingsSyncStatus?.() || '';
@@ -243,7 +246,7 @@ async function updateAuthUI() {
     document.getElementById("changeTrackingRepoBtn")?.addEventListener("click", async () => {
       const span = document.getElementById("trackingRepoPicker");
       if (!span) return;
-      span.innerHTML = ` <select id="trackingRepoSelect"></select> <button type="button" id="saveTrackingRepoBtn">Use</button>`;
+      span.innerHTML = ` <select id="trackingRepoSelect"></select> <button type="button" id="saveTrackingRepoBtn">Use</button> <a href="${newTrackingRepoUrl}" target="_blank" rel="noopener" class="small-id">+ new private repo ↗</a>`;
       const sel = document.getElementById("trackingRepoSelect");
       await populateAppRepoSelect(sel, /tracking/i);
       document.getElementById("saveTrackingRepoBtn")?.addEventListener("click", async () => {
@@ -425,10 +428,13 @@ async function updateAuthUI() {
           return;
         }
         if (repos.length === 0) {
+          const newSetUrl = "https://github.com/new?name=ueue-account-settings&visibility=private&description=" + encodeURIComponent("Private account settings, API keys, and extensions for ueue");
+          const newTrkUrl = "https://github.com/new?name=ueue-tracking-content&visibility=private&description=" + encodeURIComponent("Personal media consumptions and queues for ueue");
           area.innerHTML = `
             <div style="padding:0.6rem 0.75rem;border:1px solid var(--border);border-radius:4px;background:var(--surface);">
               <p style="margin:0 0 0.4rem;">Signed in, but no repository is authorized yet!</p>
-              <a href="${installUrl}" target="_blank" rel="noopener" style="color:var(--accent);">1. Pick your tracking repo on GitHub ↗</a>
+              <div class="small-id" style="margin-bottom:0.4rem;">Need repos? Create private ones (pre-filled): <a href="${newSetUrl}" target="_blank" rel="noopener">+ account settings ↗</a> · <a href="${newTrkUrl}" target="_blank" rel="noopener">+ tracking content ↗</a></div>
+              <a href="${installUrl}" target="_blank" rel="noopener" style="color:var(--accent);">1. Grant repo access on GitHub ↗</a>
               <button type="button" id="refreshInstalledReposBtn" style="margin-left:0.6rem;">2. Refresh repo list</button>
             </div>
           `;
