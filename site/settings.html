@@ -426,13 +426,20 @@
       });
       document.getElementById('settingsRefreshCaches').addEventListener('click', refreshCaches);
       document.getElementById('settingsReloadAssets').addEventListener('click', async () => {
-        const targets = ['/', 'settings.html', 'styles.css?v=50', 'build-info.json'];
-        await Promise.all(targets.map(u => fetch(u, { cache: 'reload' }).catch(() => {})));
+        const targets = ['/', 'settings.html', 'queues.html', 'consumptions.html', 'styles.css?v=50', 'build-info.json'];
+        try {
+          const biRes = await fetch('build-info.json', { cache: 'reload' });
+          if (biRes.ok) {
+            const bi = await biRes.json();
+            if (Array.isArray(bi.files)) targets.push(...bi.files);
+          }
+        } catch {}
+        await Promise.all(Array.from(new Set(targets)).map(u => fetch(u, { cache: 'reload' }).catch(() => {})));
         location.reload();
       });
     }
 
-    window.addEventListener('DOMContentLoaded', async () => {
+    async function initSettingsPage() {
       // Wait a tick for window.yew & auth.js
       await new Promise(r => setTimeout(r, 60));
       bindAll();
@@ -449,7 +456,12 @@
       } else {
         markDirty(false);
       }
-    });
+    }
+    if (document.readyState === 'loading') {
+      window.addEventListener('DOMContentLoaded', initSettingsPage, { once: true });
+    } else {
+      initSettingsPage();
+    }
   </script>
 </body>
 </html>
