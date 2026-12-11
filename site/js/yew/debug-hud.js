@@ -193,11 +193,10 @@ export function initDebugHud({ sparql, onEvent = null }) {
 
   function syncContainerChrome() {
     if (open) {
-      container.style.cssText = 'margin:0.65rem 0;padding:0.65rem 0.85rem;border:1px solid var(--border);border-radius:4px;background:var(--surface);font-family:var(--font-family);font-size:11.5px;text-align:left;';
+      container.style.cssText = 'display:block;margin:0.65rem 0;padding:0.65rem 0.85rem;border:1px solid var(--border);border-radius:4px;background:var(--surface);font-family:var(--font-family);font-size:11.5px;text-align:left;';
       summaryEl.style.cssText = 'cursor:pointer;opacity:0.9;';
     } else {
-      container.style.cssText = 'margin:0.35rem 0 0;padding:0;border:none;background:transparent;font-family:var(--font-family);font-size:11px;text-align:right;';
-      summaryEl.style.cssText = 'cursor:pointer;display:inline-block;opacity:0.65;font-size:11px;';
+      container.style.cssText = 'display:none;';
     }
   }
   syncContainerChrome();
@@ -259,9 +258,13 @@ export function initDebugHud({ sparql, onEvent = null }) {
       ? ` <span style="color:var(--git-sync-status-warning-color);font-weight:500;">(stale! expected ${expectedFingerprint})</span> <button type="button" data-act="reload-assets">↻ Reload</button>`
       : '';
     const copyIcon = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+    const diagIcon = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;"><rect x="3" y="4" width="18" height="16" rx="2"/><polyline points="7 15 10 12 7 9"/><line x1="13" y1="15" x2="17" y2="15"/></svg>';
+    const diagToggleHtml = !isSettingsPage
+      ? ` · <button type="button" class="btn-ghost" data-act="toggle-debug" title="${open ? 'Hide diagnostics' : 'Show diagnostics'}" aria-label="Toggle diagnostics" style="padding:1px 4px;${open ? 'color:var(--accent);' : ''}">${diagIcon}</button>`
+      : '';
     summaryEl.innerHTML = `<span class="small-id" style="letter-spacing:0.06em;">debug</span>${staleWarn}`;
     colophonEl.innerHTML = (codeFingerprint && codeFingerprint !== '…')
-      ? `<span title="Build timestamp, live JS SHA-256 roll-up, and git commit">${versionPartsHtml}</span>${!container.parentNode ? staleWarn : ''} <button type="button" class="btn-ghost" data-act="copy-code" title="Copy version info" aria-label="Copy version info" style="padding:1px 4px;margin-left:2px;">${copyIcon}</button>`
+      ? `<span title="Build timestamp, live JS SHA-256 roll-up, and git commit">${versionPartsHtml}</span>${staleWarn} <button type="button" class="btn-ghost" data-act="copy-code" title="Copy version info" aria-label="Copy version info" style="padding:1px 4px;margin-left:2px;">${copyIcon}</button>${diagToggleHtml}`
       : '';
 
     if (!open) {
@@ -435,6 +438,14 @@ export function initDebugHud({ sparql, onEvent = null }) {
       writeBool(INLINE_DEBUG_KEY, inlineDebug);
       const qid = new URLSearchParams(location.search).get('id');
       if (qid && window.reloadSeriesSlot) window.reloadSeriesSlot(qid, false);
+      render();
+    });
+    colophonEl.querySelector('[data-act="toggle-debug"]')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      open = !open;
+      container.open = open;
+      if (open) refreshCacheStats();
       render();
     });
     colophonEl.querySelector('[data-act="copy-code"]')?.addEventListener('click', async (e) => {
