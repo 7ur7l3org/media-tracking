@@ -1,7 +1,7 @@
 {
-  "commit": "763896b",
-  "time": "2026-12-11 00:50",
-  "fingerprint": "97b2f0fc",
+  "commit": "15697a3",
+  "time": "2026-12-11 00:53",
+  "fingerprint": "c8964502",
   "files": [
     "js/auth.js",
     "js/backend.js",
@@ -23,6 +23,7 @@
     "js/yew/settings-sync.js",
     "js/yew/sparql.js",
     "js/yew/transport.js",
-    "js/yew/wisp-http.js"
+    "js/yew/wisp-http.js",
+    "styles.css"
   ]
 }

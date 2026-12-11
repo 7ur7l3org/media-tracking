@@ -7,7 +7,7 @@ for await (const e of Deno.readDir("site/js/yew")) {
   if (e.isFile && e.name.endsWith(".js")) yewFiles.push("js/yew/" + e.name);
 }
 
-const files = Array.from(new Set([...scriptSrcs, ...yewFiles])).sort();
+const files = Array.from(new Set([...scriptSrcs, ...yewFiles, "styles.css"])).sort();
 const parts = await Promise.all(files.map(async (f) => {
   const txt = await Deno.readTextFile("site/" + f);
   return `${f}\n${txt}\n`;

@@ -429,11 +429,19 @@ table.backend-table td:first-child {
   min-width: 0;
   font-size: 12px;
   padding: 0.15rem 0.15rem;
-  background: transparent;
+  background: transparent !important;
   border: none;
   color: var(--text);
   text-transform: none;
   letter-spacing: normal;
+}
+#searchDetails #searchInput:-webkit-autofill,
+#searchDetails #searchInput:-webkit-autofill:hover,
+#searchDetails #searchInput:-webkit-autofill:focus {
+  -webkit-box-shadow: 0 0 0 1000px transparent inset !important;
+  box-shadow: 0 0 0 1000px transparent inset !important;
+  transition: background-color 99999s ease-in-out 0s;
+  background: transparent !important;
 }
 #searchDetails #searchInput::placeholder {
   color: var(--muted);
@@ -981,16 +989,19 @@ body.has-entity #searchDetails #searchButton {
 body.has-entity #searchDetails #searchButton:hover {
   color: var(--accent);
 }
+:root[data-has-entity="1"] #searchDetails[open],
 body.has-entity #searchDetails[open] {
   width: min(calc(1100px - (var(--page-gutter) * 2)), calc(100% - (var(--page-gutter) * 2)));
   background: transparent;
   border-color: rgba(255, 255, 255, 0.22);
   box-shadow: 0 16px 48px rgba(0, 0, 0, 0.55);
 }
+:root[data-has-entity="1"] #searchDetails[open] > summary,
 body.has-entity #searchDetails[open] > summary {
   padding: 0.15rem 0.3rem 0.15rem 0.45rem;
   background: transparent;
 }
+:root[data-has-entity="1"] #searchDetails[open] #searchSection.result,
 body.has-entity #searchDetails[open] #searchSection.result {
   background: var(--bg);
 }
@@ -1521,7 +1532,7 @@ body.has-entity #searchDetails[open] #searchSection {
 :root[data-theme="light"][data-has-entity="1"] #searchDetails,
 :root[data-theme="light"] body.has-entity #searchDetails {
   border-color: rgba(28, 28, 32, 0.22);
-  background: rgba(246, 245, 241, 0.55);
+  background: transparent;
 }
 :root[data-theme="light"][data-has-entity="1"] #searchDetails #searchInput,
 :root[data-theme="light"] body.has-entity #searchDetails #searchInput {
@@ -1535,8 +1546,9 @@ body.has-entity #searchDetails[open] #searchSection {
 :root[data-theme="light"] body.has-entity #searchDetails #searchButton {
   color: rgba(28, 28, 32, 0.58);
 }
+:root[data-theme="light"][data-has-entity="1"] #searchDetails[open],
 :root[data-theme="light"] body.has-entity #searchDetails[open] {
-  background: rgba(246, 245, 241, 0.55);
+  background: transparent;
   border-color: rgba(28, 28, 32, 0.22);
   box-shadow: 0 14px 36px rgba(28, 28, 32, 0.16);
 }
