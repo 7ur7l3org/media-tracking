@@ -7,7 +7,10 @@ function getQueryParams() {
 function enableEnterSubmit(inputId, buttonId) {
   document.getElementById(inputId).addEventListener("keydown", function(e) {
     if (e.key === "Enter") {
+      e.preventDefault();
+      e.stopPropagation();
       document.getElementById(buttonId).click();
+      this.blur();
     }
   });
 }
