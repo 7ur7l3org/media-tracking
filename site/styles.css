@@ -983,13 +983,18 @@ body.has-entity #searchDetails #searchButton:hover {
 }
 body.has-entity #searchDetails[open] {
   width: min(calc(1100px - (var(--page-gutter) * 2)), calc(100% - (var(--page-gutter) * 2)));
-  background: var(--surface);
-  border-color: var(--border);
-  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.65);
+  background: rgba(13, 13, 15, 0.82);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.55);
 }
 body.has-entity #searchDetails[open] > summary {
   padding: 0.45rem 0.65rem;
-  background: var(--surface);
+  background: transparent;
+}
+body.has-entity #searchDetails[open] #searchSection.result {
+  background: transparent;
 }
 body.has-entity #searchDetails[open] #searchInput {
   color: var(--text);
@@ -1533,9 +1538,11 @@ body.has-entity #searchDetails[open] #searchSection {
   color: rgba(28, 28, 32, 0.58);
 }
 :root[data-theme="light"] body.has-entity #searchDetails[open] {
-  background: var(--surface);
-  border-color: var(--border);
-  box-shadow: 0 14px 36px rgba(28, 28, 32, 0.18);
+  background: rgba(246, 245, 241, 0.86);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-color: rgba(28, 28, 32, 0.18);
+  box-shadow: 0 14px 36px rgba(28, 28, 32, 0.16);
 }
 
 /* Hide raw #gitLog / #authFooter until debug-hud.js tucks them inside Settings (prevents flash) */
