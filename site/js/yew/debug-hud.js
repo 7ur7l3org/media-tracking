@@ -115,6 +115,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
   let expectedFingerprint = '';
   let buildTime = '';
   let buildCommit = '';
+  let lastCanonicalFiles = [];
 
   async function refreshCacheStats() {
     const [wd, swr] = await Promise.all([
@@ -137,6 +138,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
         expectedFingerprint = bi.fingerprint || '';
         if (Array.isArray(bi.files) && bi.files.length > 0 && typeof bi.files[0] === 'string') {
           canonicalFiles = bi.files;
+          lastCanonicalFiles = bi.files;
         }
       }
     } catch {}
@@ -484,7 +486,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
         const cssHrefs = Array.from(document.querySelectorAll('link[rel="stylesheet"][href]'))
           .map(l => l.getAttribute('href'))
           .filter(h => h && !h.startsWith('http'));
-        const targets = Array.from(new Set([location.pathname || '/', ...cssHrefs, 'build-info.json', ...scriptSrcs, ...yewFiles]));
+        const targets = Array.from(new Set([location.href, location.pathname || '/', ...cssHrefs, 'build-info.json', ...scriptSrcs, ...yewFiles, ...lastCanonicalFiles]));
         await Promise.all(targets.map(u => fetch(u, { cache: 'reload' }).catch(() => {})));
       } catch {}
       location.reload();
