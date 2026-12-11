@@ -418,13 +418,26 @@ table.backend-table td:first-child {
 }
 :root[data-has-entity="1"] #searchDetails:not(:focus-within):not([open]),
 body.has-entity #searchDetails:not(:focus-within):not([open]) {
-  border: 1px solid transparent;
-  border-image: linear-gradient(288deg, rgba(255, 255, 255, 0.3) 0%, rgba(255, 255, 255, 0.1) 36%, transparent 74%) 1;
+  position: relative;
+  border-color: transparent;
 }
-:root[data-theme="light"][data-has-entity="1"] #searchDetails:not(:focus-within):not([open]),
-:root[data-theme="light"] body.has-entity #searchDetails:not(:focus-within):not([open]) {
-  border: 1px solid transparent;
-  border-image: linear-gradient(288deg, rgba(28, 28, 32, 0.28) 0%, rgba(28, 28, 32, 0.09) 36%, transparent 74%) 1;
+:root[data-has-entity="1"] #searchDetails:not(:focus-within):not([open])::before,
+body.has-entity #searchDetails:not(:focus-within):not([open])::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: 3px;
+  padding: 1px;
+  background: linear-gradient(288deg, rgba(255, 255, 255, 0.3) 0%, rgba(255, 255, 255, 0.1) 36%, transparent 74%);
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+}
+:root[data-theme="light"][data-has-entity="1"] #searchDetails:not(:focus-within):not([open])::before,
+:root[data-theme="light"] body.has-entity #searchDetails:not(:focus-within):not([open])::before {
+  background: linear-gradient(288deg, rgba(28, 28, 32, 0.28) 0%, rgba(28, 28, 32, 0.09) 36%, transparent 74%);
 }
 :root[data-has-entity="1"] #searchDetails:not(:focus-within):not([open]) > summary,
 body.has-entity #searchDetails:not(:focus-within):not([open]) > summary {
