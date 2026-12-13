@@ -110,17 +110,19 @@ async function navigateFromUrl() {
         const hierarchy = await SeriesDataAPI.getHierarchyForEntity(route.rootQid);
         const res = window.yew.router.resolvePartonomyPath(hierarchy, route.rootQid, route.ordinals);
         if (res.status === 'ok') {
-          // Normalize root slug in-place while preserving the /ord/ord partonomy tail!
-          if (res.rootLabel) {
-            const rootSlug = window.yew.router.buildEntitySlug(res.rootLabel);
-            if (rootSlug && rootSlug !== route.slug) {
-              const normPath = window.yew.router.formatEntityPath(route.rootQid, { slug: rootSlug, ordinals: route.ordinals });
-              const keepParams = new URLSearchParams(window.location.search);
-              keepParams.delete('id');
-              const qs = keepParams.toString();
-              history.replaceState({}, '', normPath + (qs ? '?' + qs : '') + window.location.hash);
-              window._activeRouteRef.slug = rootSlug;
-            }
+          // Normalize root slug & upgrade any slug segments to cleaner P1545 ordinals when available!
+          const bestSegs = (Array.isArray(res.canonicalSegments) && res.canonicalSegments.length === route.ordinals.length)
+            ? res.canonicalSegments
+            : route.ordinals;
+          const rootSlug = res.rootLabel ? window.yew.router.buildEntitySlug(res.rootLabel) : route.slug;
+          const normPath = window.yew.router.formatEntityPath(route.rootQid, { slug: rootSlug || route.slug, ordinals: bestSegs });
+          if (normPath !== window.location.pathname) {
+            const keepParams = new URLSearchParams(window.location.search);
+            keepParams.delete('id');
+            const qs = keepParams.toString();
+            history.replaceState({}, '', normPath + (qs ? '?' + qs : '') + window.location.hash);
+            window._activeRouteRef.slug = rootSlug || route.slug;
+            window._activeRouteRef.ordinals = bestSegs;
           }
           fetchEntity(res.qid, false);
         } else {

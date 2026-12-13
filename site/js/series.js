@@ -589,10 +589,13 @@ async function renderPartsTree(
         : (anyOrdinal ? `<span class="part-num">·</span>` : "");
 
       const qSup      = `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/${child.childId}" target="_blank" rel="noopener">${child.childId}</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=${child.childId}" target="_blank" rel="noopener">sqid</a></span></sup>`;
+      const seg = child.ordinal
+        ? String(child.ordinal).trim()
+        : (window.yew?.router?.slugify?.(child.child) || "");
       let childHref;
       let nextPathCtx = null;
-      if (rootCtx && child.ordinal) {
-        const nextOrds = [...rootCtx.ordinals, String(child.ordinal).trim()];
+      if (rootCtx && seg) {
+        const nextOrds = [...rootCtx.ordinals, seg];
         nextPathCtx = { rootId: rootCtx.rootId, rootSlug: rootCtx.rootSlug, ordinals: nextOrds };
         childHref = window.yew?.router?.formatEntityPath
           ? window.yew.router.formatEntityPath(rootCtx.rootId, { slug: rootCtx.rootSlug, ordinals: nextOrds })

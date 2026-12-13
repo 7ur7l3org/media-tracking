@@ -198,15 +198,23 @@ export function resolvePartonomyPath(hierarchyData, rootQid, ordinals = []) {
   const { byParent, labels } = collectPartonomyGraph(hierarchyData);
   let current = cleanRoot;
   const resolvedChain = [cleanRoot];
+  const canonicalSegments = [];
 
   for (const seg of ordinals) {
     const targetOrd = normalizeOrdinal(seg);
+    const targetSlug = slugify(seg);
     const children = byParent.get(current) || [];
-    const matches = children.filter(e => normalizeOrdinal(e.ordinal) === targetOrd);
+    // 1. Prefer exact P1545 ordinal match; 2. Fallback to slugified child label match
+    let matches = children.filter(e => e.ordinal && normalizeOrdinal(e.ordinal) === targetOrd);
+    if (matches.length === 0 && targetSlug) {
+      matches = children.filter(e => slugify(e.childLabel) === targetSlug);
+    }
 
     if (matches.length === 1) {
-      current = matches[0].childId;
+      const m = matches[0];
+      current = m.childId;
       resolvedChain.push(current);
+      canonicalSegments.push(m.ordinal || slugify(m.childLabel) || seg);
       continue;
     }
 
@@ -244,6 +252,7 @@ export function resolvePartonomyPath(hierarchyData, rootQid, ordinals = []) {
     qid: current,
     rootLabel: labels.get(cleanRoot) || '',
     resolvedChain,
+    canonicalSegments,
   };
 }
 
@@ -258,16 +267,18 @@ export function computePartonomyRefs(hierarchyData, targetQid) {
   const { byParent, labels } = collectPartonomyGraph(hierarchyData);
   if (byParent.size === 0) return [];
 
-  // Build reverse index: childId -> [{ parentId, parentLabel, ordinal }]
+  // Build reverse index: childId -> [{ parentId, parentLabel, segment }]
+  // Uses P1545 ordinal when available, falling back to slugified child label for unordered edges.
   const byChild = new Map();
   for (const [pid, kids] of byParent.entries()) {
     for (const e of kids) {
-      if (!e.ordinal) continue;
+      const seg = e.ordinal || slugify(e.childLabel);
+      if (!seg) continue;
       if (!byChild.has(e.childId)) byChild.set(e.childId, []);
       byChild.get(e.childId).push({
         parentId: pid,
         parentLabel: e.parentLabel || labels.get(pid) || pid,
-        ordinal: e.ordinal,
+        segment: seg,
       });
     }
   }
@@ -275,12 +286,12 @@ export function computePartonomyRefs(hierarchyData, targetQid) {
   const results = [];
   const seenPaths = new Set();
 
-  function walkUp(currId, revOrdinals, visited) {
-    if (revOrdinals.length >= 8) return;
+  function walkUp(currId, revSegments, visited) {
+    if (revSegments.length >= 6) return;
     const parents = byChild.get(currId) || [];
     for (const p of parents) {
       if (visited.has(p.parentId)) continue;
-      const nextRev = [...revOrdinals, p.ordinal];
+      const nextRev = [...revSegments, p.segment];
       const ordinals = [...nextRev].reverse();
       const rootLabel = p.parentLabel || labels.get(p.parentId) || '';
       const rootSlug = buildEntitySlug(rootLabel);

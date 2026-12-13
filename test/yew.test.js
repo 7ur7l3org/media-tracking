@@ -200,4 +200,14 @@ Deno.test('router resolves partonomy paths, computes alt refs, and handles ambig
     refs[1].path === '/modern-family.Q16756/1/1',
     `unexpected refs: ${JSON.stringify(refs)}`
   );
+
+  // Slug fallback for unordered edge + automatic upgrade to ordinal when ordinal exists
+  const bySlug = resolvePartonomyPath(hierarchy, 'Q16756', ['modern-family-season-1', 'pilot']);
+  assert(
+    bySlug.status === 'ok' &&
+    bySlug.qid === 'Q7194362' &&
+    bySlug.canonicalSegments[0] === '1' &&
+    bySlug.canonicalSegments[1] === '1',
+    `expected slug fallback + upgrade to 1/1, got ${JSON.stringify(bySlug)}`
+  );
 });
