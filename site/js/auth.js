@@ -219,10 +219,10 @@ async function updateAuthUI() {
           : `<input type="text" id="settingsRepoInput" placeholder="https://github.com/owner/ueue-account-settings" style="min-width:220px;"> ` +
             `<button type="button" id="connectSettingsRepoBtn">Connect</button>`);
     const settingsStatus = window.yew?.settingsSync?.getSettingsSyncStatus?.() || '';
+    const userHtml = login.user?.login ? `<b>Account:</b> @${login.user.login}<br/>` : '';
     container.innerHTML = `
-      You are logged in to sync queue/consumption data:<br/>
-      <p>
-        <b>Tracking Repo:</b> <a href="${login.repo}" target="_blank" rel="noopener">${login.repo}</a>${isApp ? ' <button type="button" id="changeTrackingRepoBtn" class="btn-ghost">change</button>' : ''}<span id="trackingRepoPicker"></span><br/>
+      <p style="margin-top:0;">
+        ${userHtml}
         <b>Account Settings Repo:</b> ${settingsRepoHtml}${settingsStatus ? ` <span id="settingsSyncMsg" class="small-id">(${settingsStatus})</span>` : ' <span id="settingsSyncMsg" class="small-id"></span>'}<br/>
         <b>Auth:</b> ${authLabel}<br/>
         <b>Token:</b> <span id="patDisplay">${maskedTok}</span> <button type="button" id="togglePatBtn" class="btn-ghost">show</button><br/>

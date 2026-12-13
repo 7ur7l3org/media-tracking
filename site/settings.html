@@ -165,7 +165,7 @@
 
     <div class="settings-card">
       <div class="settings-card-header">
-        <span class="section-label">Account &amp; Repositories</span>
+        <span class="section-label">Account</span>
         <span id="gitSyncStatus" class="small-id"></span>
       </div>
       <div id="authFooter"><span class="small-id">Loading account…</span></div>
@@ -173,32 +173,53 @@
 
     <div class="settings-card" id="contentReposCard">
       <div class="settings-card-header">
-        <span class="section-label">Content Repositories &amp; Imports (DAG)</span>
+        <span class="section-label">Content Repositories</span>
         <span style="display:inline-flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
           <a href="schemas/ueue-config.schema.json" target="_blank" rel="noopener" class="small-id">config schema ↗</a>
           <a href="schemas/ueue-content.schema.json" target="_blank" rel="noopener" class="small-id">content schema ↗</a>
           <button type="button" id="syncAllReposBtn">↻ Sync All Repos</button>
         </span>
       </div>
-      <div id="importsListArea"><span class="small-id">No content repositories configured yet.</span></div>
+      <div id="importsListArea"><span class="small-id">No content repositories mounted yet.</span></div>
       <div id="transitiveDagArea" style="margin-top:0.65rem;"></div>
       <div style="margin-top:0.85rem;padding-top:0.75rem;border-top:1px solid var(--border);">
         <div class="settings-row">
-          <span class="settings-row-label">Add Content Repo</span>
-          <input type="text" id="newImportUrl" placeholder="https://github.com/owner/repo" style="flex:2;min-width:210px;">
-          <input type="text" id="newImportLabel" placeholder="label (optional)" style="width:110px;">
-          <select id="newImportMode" title="Write mode">
+          <span class="settings-row-label">Mount Repo</span>
+          <select id="authorizedRepoSelect" style="flex:2;min-width:210px;">
+            <option value="">Loading authorized GitHub repos…</option>
+          </select>
+          <button type="button" id="refreshAuthorizedReposBtn" class="btn-ghost" title="Refresh authorized GitHub repos">↻</button>
+          <select id="quickImportMode" title="Access mode">
             <option value="rw">rw (writable)</option>
             <option value="ro">ro (read-only)</option>
           </select>
+          <input type="text" id="quickImportLabel" placeholder="label (optional)" style="width:110px;">
+          <button type="button" id="quickMountRepoBtn" style="border-color:var(--accent);color:var(--accent);">+ Mount</button>
         </div>
-        <div class="settings-row">
-          <span class="settings-row-label">Options</span>
-          <input type="text" id="newImportFile" placeholder="ueue-media-tracking.json" style="flex:1;min-width:160px;" title="JSON file path inside repo">
-          <input type="text" id="newImportBranch" placeholder="branch (auto)" style="width:120px;">
-          <input type="text" id="newImportAuthor" placeholder="by handle (auto)" style="width:125px;">
-          <button type="button" id="addImportBtn">+ Add Import</button>
+        <div class="small-id" style="margin:0.25rem 0 0.6rem;line-height:1.5;">
+          Don't see a repo? 1) <a href="https://github.com/apps/ueue-media-tracker/installations/new" target="_blank" rel="noopener">Grant <code>ueue-media-tracker</code> access on GitHub ↗</a> (or <a href="https://github.com/new?visibility=private" target="_blank" rel="noopener">+ new private repo ↗</a>), 2) click <strong>↻</strong> above, 3) pick it &amp; click <strong>+ Mount</strong>.
         </div>
+        <details style="margin-top:0.35rem;">
+          <summary class="small-id" style="cursor:pointer;">Advanced: paste custom URL or set file / branch / handle…</summary>
+          <div style="margin-top:0.55rem;">
+            <div class="settings-row">
+              <span class="settings-row-label">Repo URL</span>
+              <input type="text" id="newImportUrl" placeholder="https://github.com/owner/repo" style="flex:2;min-width:210px;">
+              <input type="text" id="newImportLabel" placeholder="label (optional)" style="width:110px;">
+              <select id="newImportMode" title="Write mode">
+                <option value="rw">rw (writable)</option>
+                <option value="ro">ro (read-only)</option>
+              </select>
+            </div>
+            <div class="settings-row">
+              <span class="settings-row-label">Options</span>
+              <input type="text" id="newImportFile" placeholder="ueue-media-tracking.json" style="flex:1;min-width:160px;" title="JSON file path inside repo">
+              <input type="text" id="newImportBranch" placeholder="branch (auto)" style="width:120px;">
+              <input type="text" id="newImportAuthor" placeholder="by handle (auto)" style="width:125px;">
+              <button type="button" id="addImportBtn">+ Mount URL</button>
+            </div>
+          </div>
+        </details>
       </div>
       <div id="importsNotice" class="settings-notice"></div>
     </div>
@@ -414,6 +435,7 @@
             window.yew?.settingsSync?.setLocalImports?.(next);
             markDirty();
             renderImportsUi();
+            refreshAuthorizedReposDropdown();
           });
         });
         listEl.querySelectorAll('[data-remove-import]').forEach(btn => {
@@ -424,6 +446,7 @@
             window.yew?.settingsSync?.setLocalImports?.(next);
             markDirty();
             renderImportsUi();
+            refreshAuthorizedReposDropdown();
           });
         });
       }
@@ -439,10 +462,43 @@
             return `<div class="small-id" style="padding:0.2rem 0;">↳ <span class="repo-badge${r.mode === 'ro' ? ' repo-badge-ro' : ''}">${escapeHtml(r.label)}</span> ${escapeHtml(r.owner + '/' + r.repo)} (${r.mode.toUpperCase()}, depth ${r.depth}, via ${escapeHtml(r.importedBy.replace(/^https?:\/\/github\.com\//, ''))})${st?.commit ? ` · ${st.branch || ''} ${st.commit}` : ''}</div>`;
           }).join('');
           const cycleNote = (dag.cycles && dag.cycles.length > 0)
-            ? `<div class="small-id" style="color:var(--accent);margin-top:0.25rem;">Skipped ${dag.cycles.length} duplicate/cycle import edge(s).</div>`
+            ? `<div class="small-id" style="color:var(--accent);margin-top:0.25rem;">Skipped ${dag.cycles.length} duplicate/cycle repo edge(s).</div>`
             : '';
-          transEl.innerHTML = `<div class="small-id" style="text-transform:uppercase;letter-spacing:0.06em;margin-bottom:0.25rem;">Transitive DAG Imports</div>${rows}${cycleNote}`;
+          transEl.innerHTML = `<div class="small-id" style="text-transform:uppercase;letter-spacing:0.06em;margin-bottom:0.25rem;">Also pulled in by mounted repos</div>${rows}${cycleNote}`;
         }
+      }
+    }
+
+    async function refreshAuthorizedReposDropdown() {
+      const sel = document.getElementById('authorizedRepoSelect');
+      if (!sel) return;
+      const login = window.currentLogin || (typeof window.getLogin === 'function' ? await window.getLogin() : null);
+      if (!login?.token) {
+        sel.innerHTML = '<option value="">Sign in with GitHub first</option>';
+        return;
+      }
+      if (login.authType !== 'github-app' || !window.yew?.githubAuth?.listInstalledRepos) {
+        sel.innerHTML = '<option value="">(Using manual PAT — expand Advanced below to paste a repo URL)</option>';
+        return;
+      }
+      sel.innerHTML = '<option value="">Loading authorized GitHub repos…</option>';
+      try {
+        const allRepos = await window.yew.githubAuth.listInstalledRepos(login.token);
+        const existingKeys = new Set(
+          getEditableImports().map(x => window.yew?.repos?.canonicalRepoKey?.(x.url)).filter(Boolean)
+        );
+        if (login.settingsRepo) {
+          existingKeys.add(window.yew?.repos?.canonicalRepoKey?.(login.settingsRepo));
+        }
+        const candidates = allRepos.filter(r => !existingKeys.has(window.yew?.repos?.canonicalRepoKey?.(r.htmlUrl)));
+        if (candidates.length === 0) {
+          sel.innerHTML = '<option value="">All authorized repos are already mounted (grant access to more ↗)</option>';
+          return;
+        }
+        sel.innerHTML = '<option value="">-- select a repo to mount --</option>' +
+          candidates.map(r => `<option value="${escapeHtml(r.htmlUrl)}">${escapeHtml(r.fullName)}${r.private ? ' (private)' : ''}</option>`).join('');
+      } catch (err) {
+        sel.innerHTML = `<option value="">Error loading repos (${escapeHtml(err?.message || err)})</option>`;
       }
     }
 
@@ -657,43 +713,65 @@
           showFeedback(`✗ Pull error: ${err?.message || err}`, 'err');
         }
       };
-      document.getElementById('addImportBtn')?.addEventListener('click', () => {
-        const rawUrl = (document.getElementById('newImportUrl')?.value || '').trim();
-        const label = (document.getElementById('newImportLabel')?.value || '').trim();
-        const mode = document.getElementById('newImportMode')?.value === 'ro' ? 'ro' : 'rw';
-        const file = (document.getElementById('newImportFile')?.value || '').trim();
-        const branch = (document.getElementById('newImportBranch')?.value || '').trim();
-        const authorName = (document.getElementById('newImportAuthor')?.value || '').trim();
+      const mountRepoEntry = async ({ rawUrl, label, mode, file, branch, authorName }) => {
         const notice = document.getElementById('importsNotice');
         if (!rawUrl) {
-          if (notice) notice.textContent = 'Enter a repository URL first.';
-          return;
+          if (notice) notice.textContent = 'Select or enter a repository first.';
+          return false;
         }
         try {
           const parsed = window.yew?.repos?.parseRepoUrl?.(rawUrl);
           if (!parsed) throw new Error('Invalid repository URL');
           const next = getEditableImports();
           if (next.some(x => window.yew?.repos?.canonicalRepoKey?.(x.url) === window.yew?.repos?.canonicalRepoKey?.(parsed.url))) {
-            if (notice) notice.textContent = 'That repository is already in your imports list.';
-            return;
+            if (notice) notice.textContent = 'That repository is already mounted.';
+            return false;
           }
-          const entry = { url: parsed.url, mode };
+          const entry = { url: parsed.url, mode: mode === 'ro' ? 'ro' : 'rw' };
           if (label) entry.label = label;
           if (file && file !== 'ueue-media-tracking.json') entry.file = file;
           if (branch) entry.branch = branch;
           if (authorName) entry.authorName = authorName;
           next.push(entry);
           window.yew?.settingsSync?.setLocalImports?.(next);
-          document.getElementById('newImportUrl').value = '';
-          document.getElementById('newImportLabel').value = '';
-          document.getElementById('newImportFile').value = '';
-          document.getElementById('newImportBranch').value = '';
-          document.getElementById('newImportAuthor').value = '';
-          if (notice) notice.textContent = `Added ${parsed.owner}/${parsed.repo} locally (click Save & Push Settings to persist, or Sync All Repos to mount now).`;
           markDirty();
           renderImportsUi();
+          refreshAuthorizedReposDropdown();
+          if (notice) notice.textContent = `Mounted ${parsed.owner}/${parsed.repo} — syncing now… (click Save & Push Settings to persist across devices)`;
+          await window.gitSync?.syncAllRepos?.();
+          renderImportsUi();
+          if (notice) notice.textContent = `✓ Mounted & synced ${parsed.owner}/${parsed.repo}. Click Save & Push Settings to save to your settings repo.`;
+          return true;
         } catch (err) {
-          if (notice) notice.textContent = `Invalid URL: ${err?.message || err}`;
+          if (notice) notice.textContent = `Error: ${err?.message || err}`;
+          return false;
+        }
+      };
+
+      document.getElementById('refreshAuthorizedReposBtn')?.addEventListener('click', refreshAuthorizedReposDropdown);
+      document.getElementById('quickMountRepoBtn')?.addEventListener('click', async () => {
+        const rawUrl = (document.getElementById('authorizedRepoSelect')?.value || '').trim();
+        const mode = document.getElementById('quickImportMode')?.value === 'ro' ? 'ro' : 'rw';
+        const label = (document.getElementById('quickImportLabel')?.value || '').trim();
+        const ok = await mountRepoEntry({ rawUrl, label, mode });
+        if (ok) {
+          const lEl = document.getElementById('quickImportLabel');
+          if (lEl) lEl.value = '';
+        }
+      });
+      document.getElementById('addImportBtn')?.addEventListener('click', async () => {
+        const rawUrl = (document.getElementById('newImportUrl')?.value || '').trim();
+        const label = (document.getElementById('newImportLabel')?.value || '').trim();
+        const mode = document.getElementById('newImportMode')?.value === 'ro' ? 'ro' : 'rw';
+        const file = (document.getElementById('newImportFile')?.value || '').trim();
+        const branch = (document.getElementById('newImportBranch')?.value || '').trim();
+        const authorName = (document.getElementById('newImportAuthor')?.value || '').trim();
+        const ok = await mountRepoEntry({ rawUrl, label, mode, file, branch, authorName });
+        if (ok) {
+          for (const id of ['newImportUrl', 'newImportLabel', 'newImportFile', 'newImportBranch', 'newImportAuthor']) {
+            const el = document.getElementById(id);
+            if (el) el.value = '';
+          }
         }
       });
       document.getElementById('syncAllReposBtn')?.addEventListener('click', async () => {
@@ -745,6 +823,7 @@
       refreshCaches();
       const login = typeof window.getLogin === 'function' ? await window.getLogin() : null;
       if (login) window.currentLogin = login;
+      refreshAuthorizedReposDropdown();
       if (login?.settingsRepo) {
         await refreshCommitBadge();
       } else {
