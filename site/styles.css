@@ -233,6 +233,14 @@ button:hover {
   color: var(--text);
   letter-spacing: 0.01em;
 }
+.site-brand {
+  font-size: 1.25em;
+  line-height: 1;
+}
+.site-subtitle {
+  font-size: 0.85em;
+  opacity: 0.88;
+}
 .site-title a {
   font-family: inherit;
   color: inherit;
@@ -241,12 +249,6 @@ button:hover {
 .site-title a:hover {
   color: var(--accent);
   text-decoration: none;
-}
-.site-emoji {
-  display: inline-block;
-  font-size: 1.28em;
-  line-height: 1;
-  vertical-align: -0.06em;
 }
 
 .site-header-right {
@@ -1506,9 +1508,42 @@ body.has-entity #searchDetails[open] #searchSection {
   font-style: italic;
   margin: 0;
 }
-.prop-section-authority table td:first-child {
-  width: 38%;
-  max-width: 280px;
+.prop-section table td:first-child {
+  width: clamp(145px, 34%, 245px);
+}
+.prop-val-wrap {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.45rem;
+}
+.prop-val-text {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.prop-copy-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 3px;
+  margin-top: 1px;
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  opacity: 0.35;
+  cursor: pointer;
+  transition: opacity 0.15s ease, color 0.15s ease;
+}
+.prop-section table tr:hover .prop-copy-btn,
+.prop-copy-btn:focus-visible,
+.prop-copy-btn.copied {
+  opacity: 0.9;
+}
+.prop-copy-btn:hover,
+.prop-copy-btn.copied {
+  color: var(--accent);
+  border-color: transparent;
 }
 .hero-art-source {
   position: absolute;
@@ -1722,12 +1757,8 @@ footer.git-info {
   }
   .properties-table table td:first-child,
   .prop-section table td:first-child {
-    width: 112px;
+    width: clamp(120px, 40%, 175px);
     font-size: 11px;
-  }
-  .prop-section-authority table td:first-child {
-    width: 48%;
-    max-width: 195px;
   }
   .properties-table table td:last-child,
   .prop-section table td:last-child {

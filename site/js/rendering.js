@@ -115,22 +115,30 @@ async function renderIdentifiers(entity, qid) {
       const humanName = propDef ? propDef.label : row.prop;
       const propSup = `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/Property:${row.prop}" target="_blank" rel="noopener">${row.prop}</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=${row.prop}" target="_blank" rel="noopener">sqid</a></span></sup>`;
       let cellContent = "";
+      const plainParts = [];
       row.values.forEach(val => {
         if (val.type === "wikidata") {
           const itemLabel = itemLabels[val.qid] || val.qid;
           const itemSup = `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/${val.qid}" target="_blank" rel="noopener">${val.qid}</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=${val.qid}" target="_blank" rel="noopener">sqid</a></span></sup>`;
           cellContent += `<a href="?id=${val.qid}">${itemLabel}</a>${itemSup}, `;
+          plainParts.push(itemLabel);
         } else {
           if (val.hyperlink) {
             cellContent += `<a href="${val.hyperlink}" target="_blank" rel="noopener">${val.display}</a>, `;
           } else {
             cellContent += `${val.display}, `;
           }
+          plainParts.push(String(val.display || "").replace(/<[^>]+>/g, "").trim());
         }
       });
       cellContent = cellContent.replace(/, $/, "");
+      const copyVal = plainParts.filter(Boolean).join(", ")
+        .replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      const copyBtn = copyVal
+        ? `<button type="button" class="prop-copy-btn" data-copy="${copyVal}" title="Copy value" aria-label="Copy value" onclick="copyPropVal(this)"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>`
+        : "";
       const extraClass = (hasMore && idx >= previewLimit) ? ' class="prop-row-extra"' : '';
-      sec += `<tr${extraClass}><td><a href="https://www.wikidata.org/wiki/Property:${row.prop}" target="_blank" rel="noopener" style="color:inherit;">${humanName}</a>${propSup}</td><td>${cellContent}</td></tr>`;
+      sec += `<tr${extraClass}><td><a href="https://www.wikidata.org/wiki/Property:${row.prop}" target="_blank" rel="noopener" style="color:inherit;">${humanName}</a>${propSup}</td><td><div class="prop-val-wrap"><span class="prop-val-text">${cellContent}</span>${copyBtn}</div></td></tr>`;
     });
     if (hasMore) {
       const hiddenCount = count - previewLimit;
@@ -546,7 +554,7 @@ async function renderEntity(entity, qid, updateHistory = true) {
           badge.target = '_blank';
           badge.rel = 'noopener';
           badge.title = `Open raw cover art (${rawSrc})`;
-          badge.textContent = viaParent ? `art: ${prettySrc} · parent` : `art: ${prettySrc}`;
+          badge.textContent = viaParent ? `art: ${prettySrc} · parent ↗` : `art: ${prettySrc} ↗`;
           hero.appendChild(badge);
         }
         window.yew?.debug?.recordSlot('coverArt', {
@@ -672,3 +680,28 @@ function toggleDetails(containerId, btn) {
   });
   btn.textContent = shouldOpen ? "collapse all" : "expand all";
 }
+
+async function copyPropVal(btn) {
+  const val = btn?.getAttribute("data-copy");
+  if (!val) return;
+  try {
+    await navigator.clipboard.writeText(val);
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = val;
+    ta.style.cssText = "position:fixed;opacity:0;";
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand("copy"); } catch {}
+    ta.remove();
+  }
+  const prevHtml = btn.innerHTML;
+  btn.classList.add("copied");
+  btn.innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
+  clearTimeout(btn._copyTimer);
+  btn._copyTimer = setTimeout(() => {
+    btn.classList.remove("copied");
+    btn.innerHTML = prevHtml;
+  }, 1200);
+}
+window.copyPropVal = copyPropVal;
