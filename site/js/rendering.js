@@ -549,12 +549,11 @@ async function renderEntity(entity, qid, updateHistory = true) {
         <h1><a href="${escHtml(canonicalPath)}">${escHtml(label)}</a></h1>
         ${description ? `<p class="entity-hero-desc">${escHtml(description)}</p>` : ''}
         ${aliasList.length ? `<p class="entity-hero-aliases">also known as: ${aliasList.map(escHtml).join(', ')}</p>` : ''}
+        <div id="entityRefsBar" class="entity-refs-bar">
+          <span class="ref-group"><a class="ref-pill${isCanonicalActive ? ' active' : ''}" href="${escHtml(canonicalPath)}" title="Canonical permalink">@ ${escHtml(canonicalPath)}</a><button type="button" class="ref-copy-btn" onclick="window.copyPropVal(this, '${escHtml(window.location.origin + canonicalPath)}')" title="Copy canonical URL" aria-label="Copy canonical URL">⎘</button></span>
+        </div>
       </div>
     </div>
-  </div>`;
-
-  const refsBarHtml = `<div id="entityRefsBar" class="entity-refs-bar">
-    <span class="ref-group"><a class="ref-pill${isCanonicalActive ? ' active' : ''}" href="${escHtml(canonicalPath)}" title="Canonical permalink">@ ${escHtml(canonicalPath)}</a><button type="button" class="ref-copy-btn" onclick="window.copyPropVal(this, '${escHtml(window.location.origin + canonicalPath)}')" title="Copy canonical URL" aria-label="Copy canonical URL">⎘</button></span>
   </div>`;
 
   var pageTitle = (description ? `${label} - ${description}` : label) + " - ueue🫵";
@@ -570,14 +569,12 @@ async function renderEntity(entity, qid, updateHistory = true) {
     heroSlot.innerHTML = headerHtml;
     document.body.classList.add('has-entity');
     document.getElementById('infoDisplay').innerHTML =
-      refsBarHtml +
       `<div id="backendDetailsContainer">${backendSection}</div>` +
       `<div id="propertiesSlot"></div>` +
       `<div id="seriesSlot"></div>`;
   } else {
     document.getElementById('infoDisplay').innerHTML =
       headerHtml +
-      refsBarHtml +
       `<div id="backendDetailsContainer">${backendSection}</div>` +
       `<div id="propertiesSlot"></div>` +
       `<div id="seriesSlot"></div>`;

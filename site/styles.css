@@ -1890,13 +1890,13 @@ footer.git-info {
   align-items: center;
 }
 
-/* Quiet monospace Refs line under the hero banner */
+/* Quiet monospace Refs line at the bottom of the hero text */
 .entity-refs-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.2rem 0.45rem;
-  margin: 0.15rem 0 0.75rem;
+  margin-top: 0.5rem;
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--muted);
@@ -1916,7 +1916,8 @@ footer.git-info {
   font-family: var(--font-mono);
   font-size: 11px;
   line-height: 1.4;
-  color: var(--muted);
+  color: var(--link);
+  opacity: 0.78;
   text-decoration: none;
   white-space: nowrap;
   overflow: hidden;
@@ -1924,21 +1925,20 @@ footer.git-info {
   max-width: 340px;
 }
 .ref-pill:hover {
-  color: var(--text);
+  opacity: 1;
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 .ref-pill.active {
-  color: var(--text);
-  text-decoration: underline;
-  text-decoration-color: rgba(128, 128, 128, 0.45);
-  text-underline-offset: 3px;
+  color: var(--link);
+  opacity: 1;
+  text-decoration: none;
 }
 .ref-copy-btn {
   border: none;
   background: transparent;
   color: var(--muted);
-  opacity: 0.45;
+  opacity: 0.4;
   font-size: 10px;
   padding: 0 3px;
   min-height: 0;
@@ -1946,8 +1946,8 @@ footer.git-info {
   line-height: 1.4;
 }
 .ref-copy-btn:hover {
-  opacity: 1;
-  color: var(--text);
+  opacity: 0.9;
+  color: var(--link);
   background: transparent;
 }
 .route-notice-banner {
