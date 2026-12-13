@@ -451,43 +451,35 @@ function updateEntityRefsBar(entity, qid, hierarchy) {
     })),
   ];
 
-  const renderRefGroup = (item, extraPrefixHtml = '') =>
-    `<span class="ref-group">${extraPrefixHtml}<a class="ref-pill${item.active ? ' active' : ''}" href="${esc(item.path)}" title="${esc(item.title)}">@ ${esc(item.path)}</a><button type="button" class="ref-copy-btn" onclick="event.preventDefault();event.stopPropagation();window.copyPropVal(this, '${esc(window.location.origin + item.path)}')" title="Copy URL" aria-label="Copy URL">⎘</button></span>`;
+  const renderRefGroup = (item, showAt = true) =>
+    `<span class="ref-group"><a class="ref-pill${item.active ? ' active' : ''}" href="${esc(item.path)}" title="${esc(item.title)}">${showAt ? '@ ' : ''}${esc(item.path)}</a><button type="button" class="ref-copy-btn" onclick="event.preventDefault();event.stopPropagation();window.copyPropVal(this, '${esc(window.location.origin + item.path)}')" title="Copy URL" aria-label="Copy URL">⎘</button></span>`;
 
   const activeItem = allRefs.find(x => x.active) || allRefs[0];
   const others = allRefs.filter(x => !x.active);
 
   if (others.length === 0) {
-    bar.innerHTML = renderRefGroup(activeItem);
+    bar.innerHTML = renderRefGroup(activeItem, true);
     return;
   }
 
   if (others.length === 1) {
-    bar.innerHTML = allRefs.map(item =>
-      renderRefGroup(item, item.active ? '' : '<span class="refs-also-static">also</span> ')
-    ).join('');
+    bar.innerHTML = `<div class="refs-inline-single">${renderRefGroup(activeItem, true)}<span class="ref-comma">,</span> ${renderRefGroup(others[0], false)}</div>`;
     return;
   }
 
-  // 2+ other refs: render compact collapsed view OR full most->least specific spliced view
+  // 2+ other refs: 1-line collapsed summary with standard ▸/▾ toggle + full most->least specific spliced list
   const isPureOrdinal = (r) => r.ordinals.every(o => /^[0-9]+[a-z]?$/i.test(o));
   const preferredPart = !activeItem.isPart
     ? [...partRefs].sort((a, b) => (Number(isPureOrdinal(b)) - Number(isPureOrdinal(a))) || (b.ordinals.length - a.ordinals.length))[0]
     : null;
   const preferredItem = preferredPart ? allRefs.find(x => x.path === preferredPart.path) : null;
 
-  // In expanded view, attach the 'also' collapse toggle to the least-specific non-active ref
-  let lastOtherIdx = -1;
-  allRefs.forEach((item, i) => { if (!item.active) lastOtherIdx = i; });
-
   const collapsedHtml = preferredItem
-    ? renderRefGroup(activeItem) +
-      `<span class="ref-group"><button type="button" class="refs-also-toggle" data-refs-toggle>also</button> <a class="ref-pill" href="${esc(preferredItem.path)}" title="${esc(preferredItem.title)}">@ ${esc(preferredItem.path)}</a><button type="button" class="ref-copy-btn" onclick="event.preventDefault();event.stopPropagation();window.copyPropVal(this, '${esc(window.location.origin + preferredItem.path)}')" title="Copy URL" aria-label="Copy URL">⎘</button> <button type="button" class="refs-more-btn" data-refs-toggle title="Show all ${allRefs.length} refs">···</button></span>`
-    : renderRefGroup(activeItem) +
-      `<button type="button" class="refs-more-label" data-refs-toggle title="Show all ${allRefs.length} refs">also @ ···</button>`;
+    ? `<div class="refs-inline-single">${renderRefGroup(activeItem, true)}<span class="ref-comma">,</span> ${renderRefGroup(preferredItem, false)} <button type="button" class="refs-chevron-btn" data-refs-toggle title="Show all ${allRefs.length} refs" aria-label="Expand refs">… ▸</button></div>`
+    : `<div class="refs-inline-single">${renderRefGroup(activeItem, true)}<span class="ref-comma">,</span> <button type="button" class="refs-chevron-btn" data-refs-toggle title="Show all ${allRefs.length} refs" aria-label="Expand refs">… ▸</button></div>`;
 
   const expandedHtml = allRefs.map((item, idx) =>
-    renderRefGroup(item, idx === lastOtherIdx ? '<button type="button" class="refs-also-toggle" data-refs-toggle title="Collapse refs">also</button> ' : '')
+    `<div class="refs-expanded-row">${renderRefGroup(item, true)}${idx === 0 ? ` <button type="button" class="refs-chevron-btn" data-refs-toggle title="Collapse refs" aria-label="Collapse refs">▾</button>` : ''}</div>`
   ).join('');
 
   bar.innerHTML = `<div class="refs-view-collapsed">${collapsedHtml}</div><div class="refs-view-expanded">${expandedHtml}</div>`;

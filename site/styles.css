@@ -1906,6 +1906,43 @@ footer.git-info {
   padding-top: 0;
   margin-bottom: 0.35rem;
 }
+.refs-inline-single {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.12rem 0.25rem;
+  max-width: 100%;
+}
+.refs-expanded-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.2rem;
+  max-width: 100%;
+}
+.ref-comma {
+  color: var(--muted);
+  opacity: 0.65;
+  margin-left: -2px;
+}
+.refs-chevron-btn {
+  border: none;
+  background: transparent;
+  padding: 0 2px;
+  min-height: 0;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--muted);
+  opacity: 0.78;
+  line-height: 1.25;
+  cursor: pointer;
+}
+.refs-chevron-btn:hover {
+  opacity: 1;
+  color: var(--link);
+  background: transparent;
+}
 .refs-view-collapsed,
 .refs-view-expanded {
   display: flex;
