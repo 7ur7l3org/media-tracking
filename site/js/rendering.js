@@ -451,8 +451,8 @@ function updateEntityRefsBar(entity, qid, hierarchy) {
     })),
   ];
 
-  const renderRefGroup = (item, showAt = true) =>
-    `<span class="ref-group"><a class="ref-pill${item.active ? ' active' : ''}" href="${esc(item.path)}" title="${esc(item.title)}">${showAt ? '@ ' : ''}${esc(item.path)}</a><button type="button" class="ref-copy-btn" onclick="event.preventDefault();event.stopPropagation();window.copyPropVal(this, '${esc(window.location.origin + item.path)}')" title="Copy URL" aria-label="Copy URL">⎘</button></span>`;
+  const renderRefGroup = (item) =>
+    `<span class="ref-group"><a class="ref-pill${item.active ? ' active' : ''}" href="${esc(item.path)}" title="${esc(item.title)}">${esc(item.path)}</a><button type="button" class="ref-copy-btn" onclick="event.preventDefault();event.stopPropagation();window.copyPropVal(this, '${esc(window.location.origin + item.path)}')" title="Copy URL" aria-label="Copy URL">⎘</button></span>`;
 
   const activeItem = allRefs.find(x => x.active) || allRefs[0];
   const others = allRefs.filter(x => !x.active);
@@ -598,7 +598,7 @@ async function renderEntity(entity, qid, updateHistory = true) {
     ? (decodeURIComponent(window.location.pathname || '') || canonicalPath)
     : canonicalPath;
   const refsBarHtml = `<div id="entityRefsBar" class="entity-refs-bar">
-    <span class="ref-group"><a class="ref-pill" href="${escHtml(initialRefPath)}" title="Current ref">@ ${escHtml(initialRefPath)}</a><button type="button" class="ref-copy-btn" onclick="window.copyPropVal(this, '${escHtml(window.location.origin + initialRefPath)}')" title="Copy URL" aria-label="Copy URL">⎘</button></span>
+    <span class="ref-group"><a class="ref-pill" href="${escHtml(initialRefPath)}" title="Current ref">${escHtml(initialRefPath)}</a><button type="button" class="ref-copy-btn" onclick="event.preventDefault();event.stopPropagation();window.copyPropVal(this, '${escHtml(window.location.origin + initialRefPath)}')" title="Copy URL" aria-label="Copy URL">⎘</button></span>
   </div>`;
 
   var pageTitle = (description ? `${label} - ${description}` : label) + " - ueue🫵";
