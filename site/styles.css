@@ -1580,7 +1580,7 @@ body.has-entity #searchDetails[open] #searchSection {
 .hero-art-source {
   position: absolute;
   bottom: 0.22rem;
-  right: 0.5rem;
+  right: max(var(--page-gutter), calc((100% - 1100px) / 2 + var(--page-gutter)));
   z-index: 2;
   font-size: 9px;
   line-height: 1;
