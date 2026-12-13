@@ -484,13 +484,11 @@ function updateEntityRefsBar(entity, qid, hierarchy) {
 
   bar.innerHTML = `<div class="refs-view-collapsed">${collapsedHtml}</div><div class="refs-view-expanded">${expandedHtml}</div>`;
   bar.classList.remove('refs-open');
-  bar.querySelectorAll('[data-refs-toggle]').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      bar.classList.toggle('refs-open');
-    });
-  });
+  bar.style.cursor = 'pointer';
+  bar.onclick = (e) => {
+    if (e.target.closest('a, .ref-copy-btn')) return;
+    bar.classList.toggle('refs-open');
+  };
 }
 
 window.reloadSeriesSlot = function(qid, forceRefresh = false) {
