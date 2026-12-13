@@ -634,7 +634,7 @@ async function renderPartsTree(
         budget.remaining--;
         const isCurrent = m.id === currentQid;
         const ordinal   = m.ordinal ? `${m.ordinal}. ` : "";
-        const link      = `<a href="index.html?id=${m.id}">${safeLabel(m, m.id)}</a>`;
+        const link      = `<a href="./?id=${m.id}">${safeLabel(m, m.id)}</a>`;
         html += `<li>${isCurrent ? "<strong class='current-entry'>" : ""}${ordinal}${link}${isCurrent ? "</strong>" : ""}</li>`;
       }
       if (omittedFlat > 0) {

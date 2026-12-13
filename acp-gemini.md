@@ -70,3 +70,7 @@ In-place evolution of `media-tracking` (`mattress` branch). Reference prototypes
 - [ ] Upstream Wikidata contribution helpers (pre-filled create/edit links, QuickStatements, gap surfacing)
 - [ ] Evaluate utility of `[reasonator]` / `[scholia]` links alongside `[sqid][wikidata]`
 - [ ] Reuse pure `site/js/yew/` modules in Cloudflare Worker for public SSR / SEO / Discord OpenGraph previews
+
+### Future / Companion Ideas
+- [ ] **Split `equeue` into its own shared content repo** (later, not now — migrate `equeue` votes out of `ueue-tracking-content-7ur` into a dedicated shared repo so Eli/collaborators can mount & vote directly)
+- [ ] **Auto-ingest into `equeue` from Instagram DMs:** Separate companion pipeline to detect shared movie/show reels/clips in Instagram messages and resolve them to Wikidata QIDs (via comment scraping, reverse image/frame lookup, audio/Content ID or copyright attribution metadata) and commit queue votes directly to the shared `equeue` content repo.
