@@ -451,8 +451,8 @@ function updateEntityRefsBar(entity, qid, hierarchy) {
     })),
   ];
 
-  const renderRefGroup = (item) =>
-    `<span class="ref-group"><a class="ref-pill${item.active ? ' active' : ''}" href="${esc(item.path)}" title="${esc(item.title)}">${esc(item.path)}</a><button type="button" class="ref-copy-btn" onclick="event.preventDefault();event.stopPropagation();window.copyPropVal(this, '${esc(window.location.origin + item.path)}')" title="Copy URL" aria-label="Copy URL">⎘</button></span>`;
+  const renderRefGroup = (item, withAt = false) =>
+    `<span class="ref-group">${withAt ? '<span class="ref-at">@</span> ' : ''}<a class="ref-pill${item.active ? ' active' : ''}" href="${esc(item.path)}" title="${esc(item.title)}">${esc(item.path)}</a><button type="button" class="ref-copy-btn" onclick="event.preventDefault();event.stopPropagation();window.copyPropVal(this, '${esc(window.location.origin + item.path)}')" title="Copy URL" aria-label="Copy URL">⎘</button></span>`;
 
   const activeItem = allRefs.find(x => x.active) || allRefs[0];
   const others = allRefs.filter(x => !x.active);
@@ -467,7 +467,7 @@ function updateEntityRefsBar(entity, qid, hierarchy) {
     return;
   }
 
-  // 2+ other refs: 1-line collapsed summary with standard ▸/▾ toggle + full most->least specific spliced list
+  // 2+ other refs: 1-line collapsed summary with ▸ @ and full most->least specific list with ▾ @ on first row
   const isPureOrdinal = (r) => r.ordinals.every(o => /^[0-9]+[a-z]?$/i.test(o));
   const preferredPart = !activeItem.isPart
     ? [...partRefs].sort((a, b) => (Number(isPureOrdinal(b)) - Number(isPureOrdinal(a))) || (b.ordinals.length - a.ordinals.length))[0]
@@ -479,7 +479,7 @@ function updateEntityRefsBar(entity, qid, hierarchy) {
     : `<div class="refs-inline-single"><button type="button" class="refs-chevron-btn" data-refs-toggle title="Show all ${allRefs.length} refs" aria-label="Expand refs">▸</button>${renderRefGroup(activeItem, true)}</div>`;
 
   const expandedHtml = allRefs.map((item, idx) =>
-    `<div class="refs-expanded-row">${idx === 0 ? `<button type="button" class="refs-chevron-btn" data-refs-toggle title="Collapse refs" aria-label="Collapse refs">▾</button>` : ''}${renderRefGroup(item, true)}</div>`
+    `<div class="refs-expanded-row">${idx === 0 ? `<button type="button" class="refs-chevron-btn" data-refs-toggle title="Collapse refs" aria-label="Collapse refs">▾</button>` : ''}${renderRefGroup(item, idx === 0)}</div>`
   ).join('');
 
   bar.innerHTML = `<div class="refs-view-collapsed">${collapsedHtml}</div><div class="refs-view-expanded">${expandedHtml}</div>`;
@@ -598,7 +598,7 @@ async function renderEntity(entity, qid, updateHistory = true) {
     ? (decodeURIComponent(window.location.pathname || '') || canonicalPath)
     : canonicalPath;
   const refsBarHtml = `<div id="entityRefsBar" class="entity-refs-bar">
-    <span class="ref-group"><a class="ref-pill" href="${escHtml(initialRefPath)}" title="Current ref">${escHtml(initialRefPath)}</a><button type="button" class="ref-copy-btn" onclick="event.preventDefault();event.stopPropagation();window.copyPropVal(this, '${escHtml(window.location.origin + initialRefPath)}')" title="Copy URL" aria-label="Copy URL">⎘</button></span>
+    <span class="ref-group"><span class="ref-at">@</span> <a class="ref-pill" href="${escHtml(initialRefPath)}" title="Current ref">${escHtml(initialRefPath)}</a><button type="button" class="ref-copy-btn" onclick="event.preventDefault();event.stopPropagation();window.copyPropVal(this, '${escHtml(window.location.origin + initialRefPath)}')" title="Copy URL" aria-label="Copy URL">⎘</button></span>
   </div>`;
 
   var pageTitle = (description ? `${label} - ${description}` : label) + " - ueue🫵";
