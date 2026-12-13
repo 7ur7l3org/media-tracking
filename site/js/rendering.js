@@ -567,10 +567,9 @@ async function renderEntity(entity, qid, updateHistory = true) {
   // Paint full-bleed hero at y=0 (in #heroSlot if present) + user tracking immediately!
   const heroSlot = document.getElementById('heroSlot');
   if (heroSlot) {
-    heroSlot.innerHTML = headerHtml;
+    heroSlot.innerHTML = headerHtml + refsBarHtml;
     document.body.classList.add('has-entity');
     document.getElementById('infoDisplay').innerHTML =
-      refsBarHtml +
       `<div id="backendDetailsContainer">${backendSection}</div>` +
       `<div id="propertiesSlot"></div>` +
       `<div id="seriesSlot"></div>`;
