@@ -242,6 +242,12 @@ button:hover {
   color: var(--accent);
   text-decoration: none;
 }
+.site-emoji {
+  display: inline-block;
+  font-size: 1.28em;
+  line-height: 1;
+  vertical-align: -0.06em;
+}
 
 .site-header-right {
   display: flex;
@@ -1500,6 +1506,10 @@ body.has-entity #searchDetails[open] #searchSection {
   font-style: italic;
   margin: 0;
 }
+.prop-section-authority table td:first-child {
+  width: 38%;
+  max-width: 280px;
+}
 .hero-art-source {
   position: absolute;
   bottom: 0.22rem;
@@ -1509,11 +1519,19 @@ body.has-entity #searchDetails[open] #searchSection {
   line-height: 1;
   letter-spacing: 0.04em;
   color: rgba(232, 232, 236, 0.5);
+  text-decoration: none;
   pointer-events: auto;
   user-select: none;
 }
+.hero-art-source:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
 :root[data-theme="light"] .hero-art-source {
   color: rgba(28, 28, 32, 0.45);
+}
+:root[data-theme="light"] .hero-art-source:hover {
+  color: var(--accent);
 }
 
 /* Light Mode: Watercolor-Washed Warm Editorial Paper Hero */
@@ -1706,6 +1724,10 @@ footer.git-info {
   .prop-section table td:first-child {
     width: 112px;
     font-size: 11px;
+  }
+  .prop-section-authority table td:first-child {
+    width: 48%;
+    max-width: 195px;
   }
   .properties-table table td:last-child,
   .prop-section table td:last-child {

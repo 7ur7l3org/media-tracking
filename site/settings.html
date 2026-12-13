@@ -10,7 +10,7 @@
   <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=DM+Mono:ital,wght@0,300;0,400;0,500;1,400&display=swap" rel="stylesheet">
   <meta name="color-scheme" content="set-by-theme-js">
   <script src="js/theme.js"></script>
-  <link rel="stylesheet" href="styles.css?v=77">
+  <link rel="stylesheet" href="styles.css?v=78">
   <script src="external/@isomorphic-git_lightning-fs@4.6.1_dist_lightning-fs.min.js" defer></script>
   <script src="external/isomorphic-git@1.30.1_index.umd.min.js" defer></script>
   <script src="external/isomorphic-git@1.30.1_http_web_index.umd.js" defer></script>
@@ -134,7 +134,7 @@
 </head>
 <body>
   <header class="site-header">
-    <div class="site-title"><a href="./">ueue🫵<span class="site-subtitle"> - Wikidata Media Tracker</span></a></div>
+    <div class="site-title"><a href="./">ueue<span class="site-emoji">🫵</span><span class="site-subtitle"> - Wikidata Media Tracker</span></a></div>
     <span id="branchIndicator"></span>
     <div class="site-header-right">
       <nav class="site-nav">
@@ -196,7 +196,7 @@
       </div>
 
       <div class="settings-row">
-        <span class="settings-row-label">TVDB v4 Key</span>
+        <span class="settings-row-label"><a href="https://thetvdb.com/dashboard/account/apikeys" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;text-underline-offset:2px;">TVDB v4 Key ↗</a></span>
         <input type="password" id="prefTvdbKey" placeholder="paste v4 project api key (optional)" style="flex:1;min-width:190px;">
         <button type="button" id="prefTvdbApply">Apply Local</button>
         <button type="button" id="prefTvdbClear" class="btn-ghost">Clear</button>
@@ -537,7 +537,7 @@
       });
       document.getElementById('settingsRefreshCaches').addEventListener('click', refreshCaches);
       document.getElementById('settingsReloadAssets').addEventListener('click', async () => {
-        const targets = ['/', 'settings.html', 'queues.html', 'consumptions.html', 'styles.css?v=77', 'build-info.json'];
+        const targets = ['/', 'settings.html', 'queues.html', 'consumptions.html', 'styles.css?v=78', 'build-info.json'];
         try {
           const biRes = await fetch('build-info.json', { cache: 'reload' });
           if (biRes.ok) {

@@ -38,21 +38,28 @@ In-place evolution of `media-tracking` (`mattress` branch). Reference prototypes
 - [ ] Optional CF edge SWR for `properties` / `wbgetentities` if cold properties loads stay sluggish
 
 ### Phase 2 — Cover Art & UI Polish (tagged `acp-hub-gemini-phase-2-editorial-ui-cover-art`)
-- [x] Pluggable `coverArt` async slot (optional client-side TVDB v4 + `enwiki` / other `*wiki` `pageimages` + Commons `P18`/`P154` + 2-hop parent fallback `P4908`/`P179`/`P361`) + *Drive My Car*-inspired obsidian-gold hero/backdrop editorial UI
-- [x] Quick UX polish: spacebar `<details>` fix, MediaWiki Search API pagination fix, 2-step delete guard, Reddit-style clickable tree gutters, tabular sequence numbers, `null`-ordinal sorting, masked PAT
-- [ ] **Artwork gallery & favorite picker:** Browse all available posters/backdrops (TVDB artworks + Wikipedia/Commons) in a lightweight gallery modal/drawer and remember the user's favored poster & backdrop per QID (in `localStorage` + synced `config.json` / `ueue-media-tracking.json`)
-- [ ] Clean `yew` (logged-out) vs. `ueue` (logged-in) UI separation + series descriptions + copy buttons + strip remaining `/index.html` links
+- [x] Pluggable `coverArt` async slot (optional client-side TVDB v4 + `enwiki` / other `*wiki` `pageimages` + Commons `P18`/`P154` + 2-hop parent fallback `P4908`/`P179`/`P361`) + *Drive My Car*-inspired obsidian-gold hero/backdrop editorial UI + watercolor warm-paper light hero
+- [x] Quick UX polish: spacebar `<details>` fix, MediaWiki Search API pagination fix, 2-step delete guard, Reddit-style clickable tree gutters, tabular sequence numbers, `null`-ordinal sorting, masked PAT, unified header + asymmetric fading hairline search bar, Back-button search collapse, O(1) `renderPartsTree` + cycle guard + 1200-node budget (`Q19756`), clickable `art: <source>` corner badge, wider Authority Control label column (`Q20687830`), surgical in-place tracking refresh
+- [x] Clean `yew` (logged-out) vs. `ueue` (logged-in) UI separation (zero-flash `data-logged-in`, hides nav & tracking UI when logged out)
+- [ ] **Artwork gallery & favorite picker:** Browse all available posters/backdrops (TVDB artworks + Wikipedia/Commons) in a lightweight gallery modal/drawer and remember the user's favored poster & backdrop per QID (in `ueue-config.json` -> `favoriteArt`)
+- [ ] **Unobtrusive copy buttons** for property / authority control values (IMDb ID, TVDB ID, QID, dates, etc.) + series descriptions + strip remaining `/index.html` links
 
-### Phase 3 — Git sync reliability, data recovery, auth & zero-trust transport
-- [ ] **HIGH PRIO DATA RECOVERY:** Audit `7ur7l3org/tracking-repo` git history for any clobbered/lost `ueue-media-tracking.json` consumptions/votes & merge/recover cleanly
-- [x] Serialize git sync operations via promise queue (`withGitLock` + `commitAndSync`) — next: offline reconciliation + multi-tab lock (`navigator.locks`)
-- [ ] Never nuke/re-init repo on JSON syntax error; nuke local repo cleanly on logout; add "reset to mistress" button
-- [ ] Repo-backed `config.json` + synced private API tokens (TVDB/TMDB/etc.) + private extension/plugin loading
-- [ ] Explore proper GitHub App / Device Flow auth + Wisp/Epoxy TLS-in-WASM transport (eliminating plaintext CORS proxy)
-- [ ] Test non-GitHub Git remotes (Codeberg / Forgejo / self-hosted) behind a clean `GitHostAdapter` seam (free private-repo branch protection!)
+### Phase 3a — Zero-Trust Transport, GitHub App Auth, Account Settings & Edge Search Covers (ready to tag!)
+- [x] Zero-trust Wisp v1 relay (`functions/api/wisp.js`) + browser WASM Epoxy-TLS (`site/js/yew/wisp-http.js`) for end-to-end encrypted `isomorphic-git` sync (eliminating plaintext CORS proxy)
+- [x] Zero-trust GitHub App Device Flow (`ueue-media-tracker`, `Iv23lil2EblYR4yQVQdg`) with 6-month sliding auto-refresh, authorized repo discovery dropdowns, and `+ new private repo ↗` links; pre-filled Fine-Grained PAT template link for manual PATs
+- [x] Dedicated `site/settings.html` + user icon nav (`👤`) + private `ueue-account-settings-7ur` (`ueue-config.json` + synced `tvdb-covers.json` cache) with persisted dirty flag, explicit Save & Push / Discard & Pull, live git ops streaming, and commit SHA + relative age
+- [x] Batched Cloudflare Edge-cached `/api/yew/covers` + local `yewSwrCache` + progressive client-side TVDB v4 search result thumbnails (`object-fit: contain`)
+- [x] Never nuke/re-init repo on JSON syntax error (`backend.js`); wipe local `/repo` & `/settings-repo` cleanly on logout; live upstream deploy detection (`deploying…` → `↻ Reload`)
+
+### Phase 3b — Data Recovery, Offline Reconciliation, Extensions & Multi-Host Git
+- [ ] **HIGH PRIO DATA RECOVERY:** Audit `7ur7l3org/ueue-tracking-content-7ur` git history for any clobbered/lost `ueue-media-tracking.json` consumptions/votes & merge/recover cleanly
+- [x] Serialize git sync operations via promise queue (`withGitLock` + `commitAndSync`) — next: append-only set-union offline reconciliation + multi-tab lock (`navigator.locks`) + "reset to mistress" button
+- [ ] Private extension/plugin loading from `ueue-account-settings-7ur/extensions/*.js` via Blob dynamic `import()`
+- [ ] Optional swap to an off-the-shelf Wisp relay deployment (e.g. `MercuryWorkshop/wisp-server-workers`)
+- [ ] Test non-GitHub Git remotes (Codeberg / Forgejo / GitLab — free private-repo branch protection & secret-less OAuth PKCE!) behind a clean `GitHostAdapter` seam
 
 ### Phase 4 — Search, Upstream Wikidata Contribution & Optional SSR
-- [ ] **Explore Wikimedia Vector Search API + Wikibase GraphQL API** (semantic/typo-tolerant search without Google API keys + cleaner entity graph fetches)
+- [ ] **Explore Wikimedia Vector Search API + Wikibase GraphQL API** (semantic/typo-tolerant search without Google API keys + cleaner entity graph fetches; evaluate pulling rich search columns like year/runtime/seasons — note: basic `P577`/`P2047`/`P2437` are already in `search.js`'s `claimsData` with 0 extra calls!)
 - [ ] Pluggable `search` seam (`v1` mwapi vs. `v2` Wikidata Vector Search / Google/Serper / direct MediaWiki API) + search regression suite (`selfie`, `spy game`, `dr stone`, `"nathan for you"`, `"chasing secrets"`, `i am sam`, `seinfelt`, `monagatari`, etc.)
 - [ ] Upstream Wikidata contribution helpers (pre-filled create/edit links, QuickStatements, gap surfacing)
 - [ ] Evaluate utility of `[reasonator]` / `[scholia]` links alongside `[sqid][wikidata]`

@@ -100,7 +100,7 @@ async function renderIdentifiers(entity, qid) {
     let refLinks = refQid
       ? `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/${refQid}" target="_blank" rel="noopener">${refQid}</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=${refQid}" target="_blank" rel="noopener">sqid</a></span></sup>`
       : "";
-    let sec = `<div class="prop-section">
+    let sec = `<div class="prop-section prop-section-${groupId}">
         <details class="group-details${hasMore ? "" : " is-expanded"}"${defaultOpen ? " open" : ""}>
           <summary>
             <span class="summary-left">
@@ -540,9 +540,12 @@ async function renderEntity(entity, qid, updateHistory = true) {
           : rawSrc.replace(/\s*\(.*\)/, '');
         if (prettySrc) {
           hero.querySelector('.hero-art-source')?.remove();
-          const badge = document.createElement('span');
+          const badge = document.createElement('a');
           badge.className = 'hero-art-source';
-          badge.title = `Cover art source: ${rawSrc}`;
+          badge.href = bgUrl;
+          badge.target = '_blank';
+          badge.rel = 'noopener';
+          badge.title = `Open raw cover art (${rawSrc})`;
           badge.textContent = viaParent ? `art: ${prettySrc} · parent` : `art: ${prettySrc}`;
           hero.appendChild(badge);
         }
