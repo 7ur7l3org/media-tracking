@@ -399,7 +399,7 @@ th {
 .backend-table {
   width: 100%;
   border-collapse: collapse;
-  margin-bottom: 1.5rem;
+  margin-bottom: 0.35rem;
   border: 1px solid var(--border);
   border-radius: 4px;
   overflow: hidden;
@@ -1063,7 +1063,7 @@ body.has-entity .site-nav a.active {
   min-height: 170px;
   background: linear-gradient(135deg, #1a1a2e 0%, #0d0d0f 100%);
   border-bottom: 1px solid var(--border);
-  margin-bottom: 1.5rem;
+  margin-bottom: 0.35rem;
 }
 body.has-entity .entity-hero {
   border-top: none;
@@ -1404,7 +1404,7 @@ body.has-entity #searchDetails[open] #searchSection {
   border-left: none;
   border-right: none;
   border-radius: 0;
-  margin-bottom: 1.5rem;
+  margin-bottom: 0.35rem;
   background: linear-gradient(135deg, #1a1a2e 0%, #0d0d0f 100%);
   color: #e8e8ec;
   transition: min-height 0.25s ease;
@@ -1896,7 +1896,7 @@ footer.git-info {
   flex-direction: column;
   align-items: flex-end;
   gap: 0.04rem;
-  margin: 0.1rem 0 0.45rem;
+  margin: 0 0 0.75rem;
   font-family: var(--font-mono);
   font-size: 9.5px;
   color: var(--muted);
