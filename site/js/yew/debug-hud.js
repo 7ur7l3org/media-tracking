@@ -328,15 +328,15 @@ export function initDebugHud({ sparql, onEvent = null }) {
       ? `<span title="Build timestamp, live JS SHA-256 roll-up, and git commit">${versionPartsHtml}</span> <button type="button" class="btn-ghost" data-act="copy-code" title="Copy version info" aria-label="Copy version info" style="padding:1px 4px;margin-left:2px;">${copyIcon}</button>${diagToggleHtml}${deployLine}${staleLine}`
       : '';
 
-    // Mirror stale/deploying notice right under the top header/search bar (centered) so no scrolling needed!
+    // Mirror stale/deploying notice on its own centered flex row directly under the search bar inside .site-header
     let topBanner = document.getElementById('topStaleBanner');
     if (isStale || isDeploying) {
       if (!topBanner) {
         topBanner = document.createElement('div');
         topBanner.id = 'topStaleBanner';
-        topBanner.style.cssText = 'position:relative;z-index:25;text-align:center;font-family:var(--font-mono);font-size:11px;padding:0.25rem 0.5rem;';
+        topBanner.style.cssText = 'flex:0 0 100%;order:99;text-align:center;font-family:var(--font-mono);font-size:11px;padding:0;margin-top:-0.25rem;';
         const headerEl = document.querySelector('header.site-header');
-        if (headerEl) headerEl.insertAdjacentElement('afterend', topBanner);
+        if (headerEl) headerEl.appendChild(topBanner);
         else document.body.prepend(topBanner);
       }
       topBanner.innerHTML = `${deployLine}${staleLine}`;
