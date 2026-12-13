@@ -332,6 +332,28 @@ function renderBackendDetails(qid) {
   const wasOpen = document.getElementById('trackingDetails')?.open && window._lastTrackingQid === qid;
   window._lastTrackingQid = qid;
 
+  // Compute most recent vote timestamp per (repoSlug, queueName) across the user's repo closure
+  const myLogin = (window.currentLogin?.user?.login || '').toLowerCase();
+  const lastUsedPerRepoQueue = new Map();
+  for (const rec of Object.values(backendData?.media || {})) {
+    const qv = rec?.['queue-votes'];
+    if (!qv || typeof qv !== 'object') continue;
+    for (const [qName, arr] of Object.entries(qv)) {
+      if (!Array.isArray(arr)) continue;
+      for (const v of arr) {
+        if (!v?.when) continue;
+        // If `by` is recorded, prefer votes by the current user; otherwise count legacy unattributed votes
+        if (v.by && myLogin && String(v.by).toLowerCase() !== myLogin) continue;
+        const ts = Date.parse(v.when);
+        if (isNaN(ts)) continue;
+        const k = `${v._repo || ''}::${qName}`;
+        if (ts > (lastUsedPerRepoQueue.get(k) || 0)) {
+          lastUsedPerRepoQueue.set(k, ts);
+        }
+      }
+    }
+  }
+
   // Build writable queue options: value = "<repoSlug>::<queueName>"
   const queueOwners = backendData?.meta?.queueOwners || {};
   const writableSlugSet = new Set(writableRepos.map(r => r.slug));
@@ -341,13 +363,15 @@ function renderBackendDetails(qid) {
     for (const slug of rwOwners) {
       const r = allRepos.find(x => x.slug === slug);
       const disambig = rwOwners.length > 1 || (writableRepos.length > 1 && r);
+      const val = `${slug}::${qName}`;
       queueChoices.push({
-        value: `${slug}::${qName}`,
+        value: val,
         label: disambig ? `${qName} (${r?.label || slug})` : qName,
+        lastUsed: lastUsedPerRepoQueue.get(val) || 0,
       });
     }
   }
-  queueChoices.sort((a, b) => a.label.localeCompare(b.label));
+  queueChoices.sort((a, b) => (b.lastUsed - a.lastUsed) || a.label.localeCompare(b.label));
 
   let queueOptions = queueChoices
     .map(c => `<option value="${escapeHtmlAttr(c.value)}">${escapeHtmlAttr(c.label)}</option>`)
