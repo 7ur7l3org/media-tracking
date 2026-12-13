@@ -2,6 +2,8 @@
 // Pure, DOM-free v2 hierarchy & property-closure data module.
 // Uses portable SPARQL 1.1 (no wikibase:label) so it runs on QLever (query-next, qlever.dev) and WDQS.
 
+import { findCollidingSiblingQids, fetchDisambigMap } from './router.js';
+
 const qidOf = (uri) => uri ? uri.split('/').pop() : null;
 
 /**
@@ -158,8 +160,11 @@ export function createHierarchyService({ sparql, transport = null, cache = null,
       containerLabel = lblRes.bindings[0]?.lbl?.value || id;
     }
 
-    const askRes = await sparql.ask(`ASK { wd:${container} wdt:P527 ?x . }`);
-    if (askRes.boolean) return { data: null, meta: askRes.meta };
+    if (container !== id) {
+      // Only skip flat-collection if `id` is ALREADY covered by `container`'s P527 tree
+      const askRes = await sparql.ask(`ASK { wd:${container} wdt:P527+ wd:${id} . }`);
+      if (askRes.boolean) return { data: null, meta: askRes.meta };
+    }
 
     const membersQuery = `
       SELECT ?item ?itemLabel ?ordinal WHERE {
@@ -250,6 +255,15 @@ export function createHierarchyService({ sparql, transport = null, cache = null,
         containerLabel: flatRes.data.containerLabel,
         members: flatRes.data.members,
       });
+    }
+
+    // If any unordered siblings collide on slug, enrich & cache their P31 type + year right inside the hierarchy payload
+    const collidingQids = findCollidingSiblingQids({ structure, ancestry: ancRes.data });
+    if (collidingQids.length > 0) {
+      const fetchFn = transport
+        ? (url) => transport(url, { timeoutMs: 10000 })
+        : (typeof fetch === 'function' ? fetch : null);
+      structure.disambig = await fetchDisambigMap(collidingQids, fetchFn);
     }
 
     const endpointsUsed = new Set([

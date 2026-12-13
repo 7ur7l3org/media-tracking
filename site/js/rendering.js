@@ -431,10 +431,11 @@ async function updateEntityRefsBar(entity, qid, hierarchy) {
   const canonPath = window.yew.router.formatEntityPath(qid, { slug: canonSlug });
   const currentPath = decodeURIComponent(window.location.pathname || '') || canonPath;
 
-  const colliding = window.yew.router.findCollidingSiblingQids?.(hierarchy) || [];
-  const disambigMap = colliding.length > 0
-    ? await window.yew.router.fetchDisambigMap(colliding)
-    : {};
+  let disambigMap = hierarchy?.structure?.disambig || null;
+  if (!disambigMap) {
+    const colliding = window.yew.router.findCollidingSiblingQids?.(hierarchy) || [];
+    disambigMap = colliding.length > 0 ? await window.yew.router.fetchDisambigMap(colliding) : {};
+  }
   const partRefs = window.yew.router.computePartonomyRefs(hierarchy, qid, disambigMap);
   const isActivePart = (r) => Boolean(
     window._activeRouteRef &&

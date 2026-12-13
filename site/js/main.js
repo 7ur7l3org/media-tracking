@@ -108,10 +108,11 @@ async function navigateFromUrl() {
       }
       try {
         const hierarchy = await SeriesDataAPI.getHierarchyForEntity(route.rootQid);
-        const colliding = window.yew.router.findCollidingSiblingQids?.(hierarchy) || [];
-        const disambigMap = colliding.length > 0
-          ? await window.yew.router.fetchDisambigMap(colliding)
-          : {};
+        let disambigMap = hierarchy?.structure?.disambig || null;
+        if (!disambigMap) {
+          const colliding = window.yew.router.findCollidingSiblingQids?.(hierarchy) || [];
+          disambigMap = colliding.length > 0 ? await window.yew.router.fetchDisambigMap(colliding) : {};
+        }
         const res = window.yew.router.resolvePartonomyPath(hierarchy, route.rootQid, route.ordinals, disambigMap);
         if (res.status === 'ok') {
           // Normalize root slug & upgrade any slug segments to cleaner P1545 ordinals when available!
