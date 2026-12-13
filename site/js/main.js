@@ -61,7 +61,7 @@ function renderPartonomyNoticeBanner(kind, res, route) {
       return `<a class="ref-pill" href="${esc(href)}">${esc(label)}</a>`;
     }).join(' ');
     bannerHtml = `<div class="route-notice-banner">
-      <strong>Ordinal <code>${esc(res.segment)}</code> not found</strong> under <strong>${esc(res.parentLabel)}</strong> — showing nearest parent:
+      <strong>Partonomy ref <code>${esc(res.segment)}</code> not found</strong> under <strong>${esc(res.parentLabel)}</strong> — showing nearest parent:
       ${sample ? `<div class="route-notice-choices">${sample}${(res.children || []).length > 12 ? ' <span class="small-id">…</span>' : ''}</div>` : ''}
     </div>`;
   }

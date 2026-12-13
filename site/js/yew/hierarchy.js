@@ -125,47 +125,7 @@ export function createHierarchyService({ sparql, transport = null, cache = null,
     return { data: edges, meta };
   }
 
-  async function getFlatGroup(id) {
-    // Prefer P179 (part of the series) over P361 (part of) so e.g. Jaws picks Jaws franchise over National Film Registry
-    const containerQuery = `
-      SELECT DISTINCT ?container ?containerLabel ?prio WHERE {
-        { wd:${id} wdt:P179 ?container . BIND(1 AS ?prio) }
-        UNION
-        { wd:${id} wdt:P361 ?container . BIND(2 AS ?prio) }
-        OPTIONAL { ?container rdfs:label ?containerLabel . FILTER(LANG(?containerLabel) = "en") }
-        OPTIONAL { ?container rdfs:label ?containerLabel . FILTER(LANG(?containerLabel) = "mul") }
-      }
-      ORDER BY ?prio
-    `;
-    const cRes = await sparql.select(containerQuery);
-    let container = null;
-    let containerLabel = null;
-    if (cRes.bindings.length > 0) {
-      container = qidOf(cRes.bindings[0].container?.value);
-      containerLabel = cRes.bindings[0].containerLabel?.value || container;
-    } else {
-      // Entity itself may be a flat-collection container (incoming P179/P361 members, no P527)
-      const hasP527 = await sparql.ask(`ASK { wd:${id} wdt:P527 ?x . }`);
-      if (hasP527.boolean) return { data: null, meta: hasP527.meta };
-      const hasMembers = await sparql.ask(`ASK { { ?x wdt:P179 wd:${id} . } UNION { ?x wdt:P361 wd:${id} . } }`);
-      if (!hasMembers.boolean) return { data: null, meta: hasMembers.meta };
-      container = id;
-      const lblRes = await sparql.select(`
-        SELECT ?lbl WHERE {
-          OPTIONAL { wd:${id} rdfs:label ?en . FILTER(LANG(?en) = "en") }
-          OPTIONAL { wd:${id} rdfs:label ?mul . FILTER(LANG(?mul) = "mul") }
-          BIND(COALESCE(?en, ?mul) AS ?lbl)
-        } LIMIT 1
-      `);
-      containerLabel = lblRes.bindings[0]?.lbl?.value || id;
-    }
-
-    if (container !== id) {
-      // Only skip flat-collection if `id` is ALREADY covered by `container`'s P527 tree
-      const askRes = await sparql.ask(`ASK { wd:${container} wdt:P527+ wd:${id} . }`);
-      if (askRes.boolean) return { data: null, meta: askRes.meta };
-    }
-
+  async function fetchFlatMembers(container) {
     const membersQuery = `
       SELECT ?item ?itemLabel ?ordinal WHERE {
         { ?item wdt:P361 wd:${container} . }
@@ -198,10 +158,66 @@ export function createHierarchyService({ sparql, transport = null, cache = null,
         ordinal: r.ordinal?.value || null,
       });
     }
-    return {
-      data: { container, containerLabel, members },
-      meta: mRes.meta,
-    };
+    return { members, meta: mRes.meta };
+  }
+
+  async function getFlatGroups(id) {
+    // Prefer P179 (part of the series) over P361 (part of) so e.g. Jaws picks Jaws franchise over National Film Registry
+    const containerQuery = `
+      SELECT DISTINCT ?container ?containerLabel ?prio WHERE {
+        { wd:${id} wdt:P179 ?container . BIND(1 AS ?prio) }
+        UNION
+        { wd:${id} wdt:P361 ?container . BIND(2 AS ?prio) }
+        OPTIONAL { ?container rdfs:label ?containerLabel . FILTER(LANG(?containerLabel) = "en") }
+        OPTIONAL { ?container rdfs:label ?containerLabel . FILTER(LANG(?containerLabel) = "mul") }
+      }
+      ORDER BY ?prio
+    `;
+    const [cRes, hasIncomingRes] = await Promise.all([
+      sparql.select(containerQuery),
+      sparql.ask(`ASK { { ?x wdt:P179 wd:${id} . } UNION { ?x wdt:P361 wd:${id} . } }`),
+    ]);
+
+    const groups = [];
+    let lastMeta = cRes.meta || hasIncomingRes.meta;
+
+    // 1. Upward: check if `id` belongs to a parent's P179/P361 flat group (when not already in parent's P527+ tree)
+    if (cRes.bindings.length > 0) {
+      const container = qidOf(cRes.bindings[0].container?.value);
+      const containerLabel = cRes.bindings[0].containerLabel?.value || container;
+      if (container && container !== id) {
+        const askRes = await sparql.ask(`ASK { wd:${container} wdt:P527+ wd:${id} . }`);
+        lastMeta = askRes.meta || lastMeta;
+        if (!askRes.boolean) {
+          const m = await fetchFlatMembers(container);
+          lastMeta = m.meta || lastMeta;
+          if (m.members.length > 0) {
+            groups.push({ container, containerLabel, members: m.members });
+          }
+        }
+      }
+    }
+
+    // 2. Downward: check if `id` ITSELF has incoming P179/P361 members (e.g. flat collections or orphan story arcs)
+    if (hasIncomingRes.boolean) {
+      const [lblRes, m] = await Promise.all([
+        sparql.select(`
+          SELECT ?lbl WHERE {
+            OPTIONAL { wd:${id} rdfs:label ?en . FILTER(LANG(?en) = "en") }
+            OPTIONAL { wd:${id} rdfs:label ?mul . FILTER(LANG(?mul) = "mul") }
+            BIND(COALESCE(?en, ?mul) AS ?lbl)
+          } LIMIT 1
+        `),
+        fetchFlatMembers(id),
+      ]);
+      lastMeta = m.meta || lastMeta;
+      const containerLabel = lblRes.bindings[0]?.lbl?.value || id;
+      if (m.members.length > 0) {
+        groups.push({ container: id, containerLabel, members: m.members });
+      }
+    }
+
+    return { data: groups, meta: lastMeta };
   }
 
   async function fetchFreshHierarchy(entityId, { forceRefresh = false } = {}) {
@@ -236,25 +252,35 @@ export function createHierarchyService({ sparql, transport = null, cache = null,
       getSequence(entityId),
       getAncestry(entityId),
       getP527Roots(entityId),
-      getFlatGroup(entityId),
+      getFlatGroups(entityId),
     ]);
 
     const treeResults = await Promise.all(rootsRes.data.map(root => getP527Tree(root)));
     const structure = { trees: [] };
+    const p527CoveredIds = new Set();
     rootsRes.data.forEach((root, idx) => {
       const edges = treeResults[idx].data;
       if (edges.length > 0) {
         structure.trees.push({ type: 'hierarchy', root, edges });
+        for (const e of edges) {
+          if (e.childId) p527CoveredIds.add(e.childId);
+        }
       }
     });
 
-    if (flatRes.data) {
-      structure.trees.push({
-        type: 'flat-collection',
-        container: flatRes.data.container,
-        containerLabel: flatRes.data.containerLabel,
-        members: flatRes.data.members,
-      });
+    for (const fg of (flatRes.data || [])) {
+      // Exclude members already covered by P527 trees to avoid duplicating seasons/episodes
+      const members = p527CoveredIds.size > 0
+        ? fg.members.filter(m => !p527CoveredIds.has(m.id))
+        : fg.members;
+      if (members.length > 0) {
+        structure.trees.push({
+          type: 'flat-collection',
+          container: fg.container,
+          containerLabel: fg.containerLabel,
+          members,
+        });
+      }
     }
 
     // If any unordered siblings collide on slug, enrich & cache their P31 type + year right inside the hierarchy payload
@@ -364,7 +390,7 @@ export function createHierarchyService({ sparql, transport = null, cache = null,
     for (const t of data.structure.trees) {
       const treeId = t.type === 'hierarchy' ? t.root : t.container;
       if (!treeId) continue;
-      const treeKey = `yew:tree:v2:${treeId}`;
+      const treeKey = `yew:tree:v3:${treeId}`;
       writes.push(cacheObj.set(treeKey, t));
       const members = new Set([treeId]);
       if (t.type === 'hierarchy') {
@@ -383,14 +409,14 @@ export function createHierarchyService({ sparql, transport = null, cache = null,
       }
     }
     for (const [id, keys] of nodeToTrees.entries()) {
-      writes.push(cacheObj.set(`yew:member:v2:${id}`, Array.from(keys)));
+      writes.push(cacheObj.set(`yew:member:v3:${id}`, Array.from(keys)));
     }
     await Promise.all(writes);
   }
 
   async function lookupSharedTreeHit(cacheObj, entityId) {
     if (!cacheObj) return null;
-    const ptr = await cacheObj.get(`yew:member:v2:${entityId}`);
+    const ptr = await cacheObj.get(`yew:member:v3:${entityId}`);
     if (!ptr?.data?.length) return null;
     const trees = [];
     for (const treeKey of ptr.data) {
@@ -440,7 +466,7 @@ export function createHierarchyService({ sparql, transport = null, cache = null,
   }
 
   async function exploreHierarchy(entityId, { onRevalidate = null, onRevalidateError = null } = {}) {
-    const cacheKey = `yew:hierarchy:v2:${entityId}`;
+    const cacheKey = `yew:hierarchy:v3:${entityId}`;
     if (cache) {
       const hit = await cache.get(cacheKey);
       if (hit && hit.fresh) {

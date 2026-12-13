@@ -56,7 +56,7 @@ export async function onRequestGet(context) {
   }
 
   const cache = typeof caches !== 'undefined' ? caches.default : null;
-  const cacheKey = new Request(`https://yew-edge-cache.internal/hierarchy/v2/${qid}`, { method: 'GET' });
+  const cacheKey = new Request(`https://yew-edge-cache.internal/hierarchy/v3/${qid}`, { method: 'GET' });
 
   if (cache && !force) {
     const cached = await cache.match(cacheKey);
