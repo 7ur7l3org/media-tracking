@@ -21,6 +21,7 @@ document.addEventListener("DOMContentLoaded", function() {
     loadBackendData().then(data => {
       const repos = data.meta?.repos || [];
       const multiRepo = repos.length > 1;
+      const myLogin = (window.currentLogin?.user?.login || '').toLowerCase();
       const categoryMap = {};
 
       for (const key in data.media) {
@@ -50,7 +51,7 @@ document.addEventListener("DOMContentLoaded", function() {
             if (multiRepo && vote._repoLabel) {
               badges.push(`<span class="repo-badge${vote._repoMode === 'ro' ? ' repo-badge-ro' : ''}">${escapeHtml(vote._repoLabel)}</span>`);
             }
-            if (vote.by) {
+            if (vote.by && (!myLogin || String(vote.by).toLowerCase() !== myLogin)) {
               badges.push(`<span class="by-badge">@${escapeHtml(vote.by)}</span>`);
             }
             const noteAttr = escapeHtml(vote.note || "");

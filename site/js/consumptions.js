@@ -17,6 +17,7 @@ document.addEventListener("DOMContentLoaded", function() {
     loadBackendData().then(data => {
       const repos = data.meta?.repos || [];
       const multiRepo = repos.length > 1;
+      const myLogin = (window.currentLogin?.user?.login || '').toLowerCase();
       const events = [];
 
       for (const key in data.media) {
@@ -64,7 +65,7 @@ document.addEventListener("DOMContentLoaded", function() {
         if (multiRepo && event.repoLabel) {
           badges.push(`<span class="repo-badge${event.repoMode === 'ro' ? ' repo-badge-ro' : ''}">${escapeHtml(event.repoLabel)}</span>`);
         }
-        if (event.by) {
+        if (event.by && (!myLogin || String(event.by).toLowerCase() !== myLogin)) {
           badges.push(`<span class="by-badge">@${escapeHtml(event.by)}</span>`);
         }
         const consumptionCell = `<span title="${escapeHtml(event.note)}">${dateStr}</span>${badges.length ? ' ' + badges.join(' ') : ''}`;

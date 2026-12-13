@@ -443,7 +443,7 @@ function renderBackendDetails(qid) {
     if (multiRepo && entry._repoLabel) {
       parts.push(`<span class="repo-badge${entry._repoMode === 'ro' ? ' repo-badge-ro' : ''}">${escapeHtmlAttr(entry._repoLabel)}</span>`);
     }
-    if (entry.by) {
+    if (entry.by && (!myLogin || String(entry.by).toLowerCase() !== myLogin)) {
       parts.push(`<span class="by-badge">@${escapeHtmlAttr(entry.by)}</span>`);
     }
     return parts.length ? ' ' + parts.join(' ') : '';
