@@ -1776,7 +1776,7 @@ footer.git-info {
     min-height: 320px;
   }
   body.has-entity .entity-hero-inner {
-    padding: 3.5rem var(--page-gutter) 1.55rem;
+    padding: 3.5rem var(--page-gutter) 1rem;
     gap: 1rem;
     align-items: flex-end;
   }
