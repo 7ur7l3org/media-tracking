@@ -589,30 +589,17 @@ async function renderPartsTree(
         : (anyOrdinal ? `<span class="part-num">·</span>` : "");
 
       const qSup      = `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/${child.childId}" target="_blank" rel="noopener">${child.childId}</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=${child.childId}" target="_blank" rel="noopener">sqid</a></span></sup>`;
-      const seg = child.ordinal
-        ? String(child.ordinal).trim()
-        : (window.yew?.router?.slugify?.(child.child) || "");
-      let childHref;
-      let nextPathCtx = null;
-      if (rootCtx && seg) {
-        const nextOrds = [...rootCtx.ordinals, seg];
-        nextPathCtx = { rootId: rootCtx.rootId, rootSlug: rootCtx.rootSlug, ordinals: nextOrds };
-        childHref = window.yew?.router?.formatEntityPath
-          ? window.yew.router.formatEntityPath(rootCtx.rootId, { slug: rootCtx.rootSlug, ordinals: nextOrds })
-          : `/${rootCtx.rootSlug ? rootCtx.rootSlug + '.' : ''}${rootCtx.rootId}/${nextOrds.map(encodeURIComponent).join('/')}`;
-      } else {
-        const cSlug = window.yew?.router?.buildEntitySlug?.(child.child) || "";
-        childHref = window.yew?.router?.formatEntityPath
-          ? window.yew.router.formatEntityPath(child.childId, { slug: cSlug })
-          : `/${cSlug ? cSlug + '.' : ''}${child.childId}`;
-      }
+      const cSlug     = window.yew?.router?.buildEntitySlug?.(child.child) || "";
+      const childHref = window.yew?.router?.formatEntityPath
+        ? window.yew.router.formatEntityPath(child.childId, { slug: cSlug })
+        : `/${cSlug ? cSlug + '.' : ''}${child.childId}`;
       const mainLink  = `<a href="${childHref}">${child.child}</a>${qSup}`;
 
       const statsObj  = await SeriesDataAPI.getBackendStatsForQid(child.childId, backend);
       const titleHtml = `${ordinal}<span class="part-label">${isCurrent ? "<strong class='current-entry'>" : ""}${mainLink}${isCurrent ? "</strong>" : ""}</span>`;
       const statsHtml = statsObj.statsHTML || "";
 
-      const childHtml = await renderPartsTree(child.childId, currentQid, hierarchy, backend, nextVisited, budget, depth + 1, nextPathCtx);
+      const childHtml = await renderPartsTree(child.childId, currentQid, hierarchy, backend, nextVisited, budget, depth + 1);
 
       let aggText = "";
       if (childHtml) {                     // node has descendants

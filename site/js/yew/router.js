@@ -203,9 +203,17 @@ export function resolvePartonomyPath(hierarchyData, rootQid, ordinals = []) {
   for (const seg of ordinals) {
     const targetOrd = normalizeOrdinal(seg);
     const targetSlug = slugify(seg);
+    const qidSegMatch = String(seg || '').match(/^(?:.+\.)?(Q\d+)$/i);
     const children = byParent.get(current) || [];
-    // 1. Prefer exact P1545 ordinal match; 2. Fallback to slugified child label match
-    let matches = children.filter(e => e.ordinal && normalizeOrdinal(e.ordinal) === targetOrd);
+    // 1. Explicit QID segment (e.g. my-hero-academia-vigilantes.Q131534559)
+    // 2. Exact P1545 ordinal match
+    // 3. Fallback to slugified child label match
+    let matches = qidSegMatch
+      ? children.filter(e => e.childId.toUpperCase() === qidSegMatch[1].toUpperCase())
+      : [];
+    if (matches.length === 0) {
+      matches = children.filter(e => e.ordinal && normalizeOrdinal(e.ordinal) === targetOrd);
+    }
     if (matches.length === 0 && targetSlug) {
       matches = children.filter(e => slugify(e.childLabel) === targetSlug);
     }
@@ -214,7 +222,10 @@ export function resolvePartonomyPath(hierarchyData, rootQid, ordinals = []) {
       const m = matches[0];
       current = m.childId;
       resolvedChain.push(current);
-      canonicalSegments.push(m.ordinal || slugify(m.childLabel) || seg);
+      // Disambiguate colliding unordered sibling slugs with .Q<id>
+      const baseSlug = slugify(m.childLabel);
+      const slugCollides = !m.ordinal && baseSlug && children.filter(c => !c.ordinal && slugify(c.childLabel) === baseSlug).length > 1;
+      canonicalSegments.push(m.ordinal || (slugCollides ? `${baseSlug}.${m.childId}` : baseSlug) || seg);
       continue;
     }
 
@@ -268,11 +279,19 @@ export function computePartonomyRefs(hierarchyData, targetQid) {
   if (byParent.size === 0) return [];
 
   // Build reverse index: childId -> [{ parentId, parentLabel, segment }]
-  // Uses P1545 ordinal when available, falling back to slugified child label for unordered edges.
+  // Uses P1545 ordinal when available, falling back to slugified child label (with .Q<id> if colliding siblings share that slug).
   const byChild = new Map();
   for (const [pid, kids] of byParent.entries()) {
+    const slugCounts = new Map();
     for (const e of kids) {
-      const seg = e.ordinal || slugify(e.childLabel);
+      if (!e.ordinal) {
+        const s = slugify(e.childLabel);
+        if (s) slugCounts.set(s, (slugCounts.get(s) || 0) + 1);
+      }
+    }
+    for (const e of kids) {
+      const baseSlug = slugify(e.childLabel);
+      const seg = e.ordinal || (baseSlug ? (slugCounts.get(baseSlug) > 1 ? `${baseSlug}.${e.childId}` : baseSlug) : '');
       if (!seg) continue;
       if (!byChild.has(e.childId)) byChild.set(e.childId, []);
       byChild.get(e.childId).push({

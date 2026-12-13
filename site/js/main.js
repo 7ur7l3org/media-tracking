@@ -49,7 +49,7 @@ function renderPartonomyNoticeBanner(kind, res, route) {
       return `<a class="ref-pill" href="${esc(href)}">${esc(c.label)} <span class="small-id">(${esc(c.qid)})</span></a>`;
     }).join(' ');
     bannerHtml = `<div class="route-notice-banner">
-      <strong>Ambiguous partonomy ref</strong> <code>/${esc(route.ordinals.join('/'))}</code> — multiple items match ordinal <code>${esc(res.segment)}</code> under <strong>${esc(res.parentLabel)}</strong>:
+      <strong>Ambiguous partonomy ref</strong> <code>/${esc(route.ordinals.join('/'))}</code> — multiple items match <code>${esc(res.segment)}</code> under <strong>${esc(res.parentLabel)}</strong>:
       <div class="route-notice-choices">${items}</div>
     </div>`;
   } else if (kind === 'missing') {
