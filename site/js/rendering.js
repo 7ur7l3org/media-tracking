@@ -462,12 +462,7 @@ function updateEntityRefsBar(entity, qid, hierarchy) {
     return;
   }
 
-  if (others.length === 1) {
-    bar.innerHTML = `<div class="refs-inline-single">${renderRefGroup(activeItem, true)}<span class="ref-comma">,</span> ${renderRefGroup(others[0], false)}</div>`;
-    return;
-  }
-
-  // 2+ other refs: 1-line collapsed summary with ▸ @ and full most->least specific list with ▾ @ on first row
+  // 1+ other refs (2+ total): uniform 1-line collapsed summary with ▸ @ and full most->least specific list with ▾ @ on first row
   const isPureOrdinal = (r) => r.ordinals.every(o => /^[0-9]+[a-z]?$/i.test(o));
   const preferredPart = !activeItem.isPart
     ? [...partRefs].sort((a, b) => (Number(isPureOrdinal(b)) - Number(isPureOrdinal(a))) || (b.ordinals.length - a.ordinals.length))[0]
