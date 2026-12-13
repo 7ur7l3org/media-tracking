@@ -1929,13 +1929,13 @@ footer.git-info {
 .refs-chevron-btn {
   border: none;
   background: transparent;
-  padding: 0 2px;
+  padding: 0 3px 0 0;
   min-height: 0;
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: 13px;
   color: var(--muted);
-  opacity: 0.78;
-  line-height: 1.25;
+  opacity: 0.8;
+  line-height: 1;
   cursor: pointer;
 }
 .refs-chevron-btn:hover {

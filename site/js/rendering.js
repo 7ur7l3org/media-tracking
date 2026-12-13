@@ -475,11 +475,11 @@ function updateEntityRefsBar(entity, qid, hierarchy) {
   const preferredItem = preferredPart ? allRefs.find(x => x.path === preferredPart.path) : null;
 
   const collapsedHtml = preferredItem
-    ? `<div class="refs-inline-single">${renderRefGroup(activeItem, true)}<span class="ref-comma">,</span> ${renderRefGroup(preferredItem, false)} <button type="button" class="refs-chevron-btn" data-refs-toggle title="Show all ${allRefs.length} refs" aria-label="Expand refs">… ▸</button></div>`
-    : `<div class="refs-inline-single">${renderRefGroup(activeItem, true)}<span class="ref-comma">,</span> <button type="button" class="refs-chevron-btn" data-refs-toggle title="Show all ${allRefs.length} refs" aria-label="Expand refs">… ▸</button></div>`;
+    ? `<div class="refs-inline-single"><button type="button" class="refs-chevron-btn" data-refs-toggle title="Show all ${allRefs.length} refs" aria-label="Expand refs">▸</button>${renderRefGroup(activeItem, true)}<span class="ref-comma">,</span> ${renderRefGroup(preferredItem, false)}</div>`
+    : `<div class="refs-inline-single"><button type="button" class="refs-chevron-btn" data-refs-toggle title="Show all ${allRefs.length} refs" aria-label="Expand refs">▸</button>${renderRefGroup(activeItem, true)}</div>`;
 
   const expandedHtml = allRefs.map((item, idx) =>
-    `<div class="refs-expanded-row">${renderRefGroup(item, true)}${idx === 0 ? ` <button type="button" class="refs-chevron-btn" data-refs-toggle title="Collapse refs" aria-label="Collapse refs">▾</button>` : ''}</div>`
+    `<div class="refs-expanded-row">${idx === 0 ? `<button type="button" class="refs-chevron-btn" data-refs-toggle title="Collapse refs" aria-label="Collapse refs">▾</button>` : ''}${renderRefGroup(item, true)}</div>`
   ).join('');
 
   bar.innerHTML = `<div class="refs-view-collapsed">${collapsedHtml}</div><div class="refs-view-expanded">${expandedHtml}</div>`;
