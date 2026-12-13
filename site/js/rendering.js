@@ -435,7 +435,7 @@ function updateEntityRefsBar(entity, qid, hierarchy) {
   const isCanonActive = !window._activeRouteRef;
 
   const pills = [
-    `<span class="ref-group"><a class="ref-pill${isCanonActive ? ' active' : ''}" href="${esc(canonPath)}" title="Canonical QID permalink">${esc(canonPath.slice(1))}</a><button type="button" class="ref-copy-btn" onclick="window.copyPropVal(this, '${esc(window.location.origin + canonPath)}')" title="Copy canonical URL" aria-label="Copy canonical URL">⎘</button></span>`
+    `<span class="ref-group"><a class="ref-pill${isCanonActive ? ' active' : ''}" href="${esc(canonPath)}" title="Canonical QID permalink">@ ${esc(canonPath)}</a><button type="button" class="ref-copy-btn" onclick="window.copyPropVal(this, '${esc(window.location.origin + canonPath)}')" title="Copy canonical URL" aria-label="Copy canonical URL">⎘</button></span>`
   ];
   for (const r of partRefs) {
     const isActive = Boolean(
@@ -444,10 +444,10 @@ function updateEntityRefsBar(entity, qid, hierarchy) {
       window._activeRouteRef.ordinals.join('/').toLowerCase() === r.ordinals.join('/').toLowerCase()
     ) || currentPath.toLowerCase() === r.path.toLowerCase();
     pills.push(
-      `<span class="ref-group"><a class="ref-pill ref-pill-part${isActive ? ' active' : ''}" href="${esc(r.path)}" title="Partonomy ref under ${esc(r.rootLabel)}">${esc(r.path.slice(1))}</a><button type="button" class="ref-copy-btn" onclick="window.copyPropVal(this, '${esc(window.location.origin + r.path)}')" title="Copy partonomy URL" aria-label="Copy partonomy URL">⎘</button></span>`
+      `<span class="ref-group"><a class="ref-pill ref-pill-part${isActive ? ' active' : ''}" href="${esc(r.path)}" title="Partonomy ref under ${esc(r.rootLabel)}">@ ${esc(r.path)}</a><button type="button" class="ref-copy-btn" onclick="window.copyPropVal(this, '${esc(window.location.origin + r.path)}')" title="Copy partonomy URL" aria-label="Copy partonomy URL">⎘</button></span>`
     );
   }
-  bar.innerHTML = pills.join('');
+  bar.innerHTML = pills.join('<span class="ref-sep">·</span>');
 }
 
 window.reloadSeriesSlot = function(qid, forceRefresh = false) {
@@ -549,11 +549,12 @@ async function renderEntity(entity, qid, updateHistory = true) {
         <h1><a href="${escHtml(canonicalPath)}">${escHtml(label)}</a></h1>
         ${description ? `<p class="entity-hero-desc">${escHtml(description)}</p>` : ''}
         ${aliasList.length ? `<p class="entity-hero-aliases">also known as: ${aliasList.map(escHtml).join(', ')}</p>` : ''}
-        <div id="entityRefsBar" class="entity-refs-bar">
-          <a class="ref-pill${isCanonicalActive ? ' active' : ''}" href="${escHtml(canonicalPath)}" title="Canonical permalink">${escHtml(canonicalPath.slice(1))}</a><button type="button" class="ref-copy-btn" onclick="window.copyPropVal(this, '${escHtml(window.location.origin + canonicalPath)}')" title="Copy canonical URL" aria-label="Copy canonical URL">⎘</button>
-        </div>
       </div>
     </div>
+  </div>`;
+
+  const refsBarHtml = `<div id="entityRefsBar" class="entity-refs-bar">
+    <span class="ref-group"><a class="ref-pill${isCanonicalActive ? ' active' : ''}" href="${escHtml(canonicalPath)}" title="Canonical permalink">@ ${escHtml(canonicalPath)}</a><button type="button" class="ref-copy-btn" onclick="window.copyPropVal(this, '${escHtml(window.location.origin + canonicalPath)}')" title="Copy canonical URL" aria-label="Copy canonical URL">⎘</button></span>
   </div>`;
 
   var pageTitle = (description ? `${label} - ${description}` : label) + " - ueue🫵";
@@ -569,12 +570,14 @@ async function renderEntity(entity, qid, updateHistory = true) {
     heroSlot.innerHTML = headerHtml;
     document.body.classList.add('has-entity');
     document.getElementById('infoDisplay').innerHTML =
+      refsBarHtml +
       `<div id="backendDetailsContainer">${backendSection}</div>` +
       `<div id="propertiesSlot"></div>` +
       `<div id="seriesSlot"></div>`;
   } else {
     document.getElementById('infoDisplay').innerHTML =
       headerHtml +
+      refsBarHtml +
       `<div id="backendDetailsContainer">${backendSection}</div>` +
       `<div id="propertiesSlot"></div>` +
       `<div id="seriesSlot"></div>`;

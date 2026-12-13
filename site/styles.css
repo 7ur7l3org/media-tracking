@@ -1890,58 +1890,65 @@ footer.git-info {
   align-items: center;
 }
 
-/* GitHub-commit-style Refs bar & Partonomy route notices */
+/* Quiet monospace Refs line under the hero banner */
 .entity-refs-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.35rem 0.5rem;
-  margin-top: 0.55rem;
+  gap: 0.2rem 0.45rem;
+  margin: 0.15rem 0 0.75rem;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
 }
 .ref-group {
   display: inline-flex;
   align-items: center;
-  border: 1px solid var(--border);
-  border-radius: 3px;
-  background: rgba(128, 128, 128, 0.08);
-  overflow: hidden;
+  gap: 2px;
   max-width: 100%;
+}
+.ref-sep {
+  color: var(--muted);
+  opacity: 0.45;
+  user-select: none;
 }
 .ref-pill {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 1.4;
-  padding: 2px 6px;
   color: var(--muted);
   text-decoration: none;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 320px;
+  max-width: 340px;
 }
 .ref-pill:hover {
   color: var(--text);
-  text-decoration: none;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .ref-pill.active {
-  color: var(--accent);
-  background: rgba(212, 168, 83, 0.12);
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-color: rgba(128, 128, 128, 0.45);
+  text-underline-offset: 3px;
 }
 .ref-copy-btn {
   border: none;
-  border-left: 1px solid var(--border);
-  border-radius: 0;
   background: transparent;
   color: var(--muted);
+  opacity: 0.45;
   font-size: 10px;
-  padding: 2px 5px;
+  padding: 0 3px;
   min-height: 0;
   cursor: pointer;
   line-height: 1.4;
 }
 .ref-copy-btn:hover {
-  color: var(--accent);
-  background: rgba(212, 168, 83, 0.1);
+  opacity: 1;
+  color: var(--text);
+  background: transparent;
 }
 .route-notice-banner {
   max-width: 1100px;
