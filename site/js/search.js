@@ -441,3 +441,15 @@ if (_searchInputEl) {
     if (e.key === ' ') e.preventDefault();
   });
 }
+
+// Collapse open search dropdown when clicking outside #searchDetails (when an entity is behind it)
+document.addEventListener('click', (e) => {
+  const det = document.getElementById('searchDetails');
+  if (!det || !det.open) return;
+  if (det.contains(e.target)) return;
+  // On the bare home page with no entity behind the results, keep results open
+  if (!window.currentEntity && !new URLSearchParams(window.location.search).has('id')) return;
+  det.open = false;
+  det.removeAttribute('open');
+  document.getElementById('searchInput')?.blur();
+});

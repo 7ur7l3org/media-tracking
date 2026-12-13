@@ -10,6 +10,7 @@ TODOs
 - remove watchlist double ===== print
 - make logger also output to log file with filename reflective of trakt export and current conversion datetime
 - add trakt json record id to processing log or like just add the `imported from trakt-export--2025-01-31T02-36-14Z-7ur7l3/7ur7l3/watched/history-3.json:7831016969` that will be added to the json but with the word converting instead of imported from
+- handle Trakt release-dated consumptions (where Trakt encoded an unknown earlier watch date using the item's release date): consider recording them with the date they were actually logged/recorded (or flagging them) + a note indicating unknown earlier watch date
 
 probably not TODOs
 - consider renaming title to title_P1476 and description to description_Pblah to be clear where they're coming from.. unless they aren't from those? i can't figure out what the description property is the heck. maybe just itemLabel and itemDescription. eh probably it's just fine
