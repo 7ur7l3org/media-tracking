@@ -1,8 +1,8 @@
 {
-  "commit": "19f6786",
-  "time": "2026-12-13 00:52",
-  "timestamp": 1797151957981,
-  "fingerprint": "beac8e81",
+  "commit": "ef7e834",
+  "time": "2026-12-13 01:38",
+  "timestamp": 1797154713483,
+  "fingerprint": "faf18189",
   "files": [
     "js/auth.js",
     "js/backend.js",
@@ -22,6 +22,7 @@
     "js/yew/github-auth.js",
     "js/yew/hierarchy.js",
     "js/yew/repos.js",
+    "js/yew/router.js",
     "js/yew/settings-sync.js",
     "js/yew/sparql.js",
     "js/yew/transport.js",

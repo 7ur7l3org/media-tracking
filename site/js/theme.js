@@ -71,7 +71,8 @@ applySqidMode(localStorage.getItem("ueue.sqid") === "1");
 
 // Synchronously mark entity pages and logged-in state before first paint so header/nav never flash
 try {
-  if (new URLSearchParams(location.search).has("id")) {
+  const firstSeg = location.pathname.split("/").filter(Boolean)[0] || "";
+  if (new URLSearchParams(location.search).has("id") || /^(?:.+\.)?Q\d+$/i.test(firstSeg)) {
     document.documentElement.setAttribute("data-has-entity", "1");
   }
   if (localStorage.getItem("ueue.hasLogin") === "1") {

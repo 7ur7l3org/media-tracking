@@ -69,8 +69,10 @@ document.addEventListener("DOMContentLoaded", function() {
           badges.push(`<span class="by-badge">@${escapeHtml(event.by)}</span>`);
         }
         const consumptionCell = `<span title="${escapeHtml(event.note)}">${dateStr}</span>${badges.length ? ' ' + badges.join(' ') : ''}`;
+        const cSlug = window.yew?.router?.buildEntitySlug?.(event.title) || '';
+        const cHref = window.yew?.router?.formatEntityPath ? window.yew.router.formatEntityPath(event.qid, { slug: cSlug }) : `/${event.qid}`;
         const mediaCell = event.isQid
-          ? `<a href="./?id=${encodeURIComponent(event.qid)}">${escapeHtml(event.title)}</a> <span class="small-id">(${escapeHtml(event.qid)})</span>${event.description ? ' - ' + escapeHtml(event.description) : ''}`
+          ? `<a href="${escapeHtml(cHref)}">${escapeHtml(event.title)}</a> <span class="small-id">(${escapeHtml(event.qid)})</span>${event.description ? ' - ' + escapeHtml(event.description) : ''}`
           : `<a href="${escapeHtml(event.key)}" target="_blank" rel="noopener">${escapeHtml(event.title)}</a>${event.description ? ' - ' + escapeHtml(event.description) : ''}`;
 
         html += `<tr>

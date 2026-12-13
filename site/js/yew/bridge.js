@@ -11,6 +11,7 @@ import * as wisp from './wisp-http.js';
 import * as githubAuth from './github-auth.js';
 import * as settingsSync from './settings-sync.js';
 import * as repos from './repos.js';
+import * as router from './router.js';
 
 function createIndexedDBSwrCache({ freshMs, maxStaleMs }) {
   const DB_NAME = 'yewSwrCache';
@@ -162,5 +163,6 @@ window.yew = {
   githubAuth,
   settingsSync,
   repos,
+  router,
   nukeAllCaches,
 };

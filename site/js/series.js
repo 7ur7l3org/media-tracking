@@ -516,7 +516,8 @@ async function renderPartsTree(
   backend = null,
   visited = new Set(),
   budget = { remaining: 1200, truncated: 0 },
-  depth = 0
+  depth = 0,
+  pathCtx = null
 ) {
   if (depth > 12 || visited.has(qid) || budget.remaining <= 0) return "";
 
@@ -561,6 +562,12 @@ async function renderPartsTree(
   //   Hierarchical (P527*) branch (deduplicated)
   // ────────────────────────────────────────────────
   const rawChildren = hierarchy._allEdgesByParent.get(qid);
+  let rootCtx = pathCtx;
+  if (!rootCtx && depth === 0 && rawChildren && rawChildren.length > 0) {
+    const rootLabel = rawChildren[0]?.parent || "";
+    const rootSlug = window.yew?.router?.buildEntitySlug?.(rootLabel) || "";
+    rootCtx = { rootId: qid, rootSlug, ordinals: [] };
+  }
   if (rawChildren && rawChildren.length > 0 && budget.remaining > 0) {
     const children = [...rawChildren].sort((a, b) => ordVal(a.ordinal) - ordVal(b.ordinal));
 
@@ -582,13 +589,27 @@ async function renderPartsTree(
         : (anyOrdinal ? `<span class="part-num">·</span>` : "");
 
       const qSup      = `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/${child.childId}" target="_blank" rel="noopener">${child.childId}</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=${child.childId}" target="_blank" rel="noopener">sqid</a></span></sup>`;
-      const mainLink  = `<a href="?id=${child.childId}">${child.child}</a>${qSup}`;
+      let childHref;
+      let nextPathCtx = null;
+      if (rootCtx && child.ordinal) {
+        const nextOrds = [...rootCtx.ordinals, String(child.ordinal).trim()];
+        nextPathCtx = { rootId: rootCtx.rootId, rootSlug: rootCtx.rootSlug, ordinals: nextOrds };
+        childHref = window.yew?.router?.formatEntityPath
+          ? window.yew.router.formatEntityPath(rootCtx.rootId, { slug: rootCtx.rootSlug, ordinals: nextOrds })
+          : `/${rootCtx.rootSlug ? rootCtx.rootSlug + '.' : ''}${rootCtx.rootId}/${nextOrds.map(encodeURIComponent).join('/')}`;
+      } else {
+        const cSlug = window.yew?.router?.buildEntitySlug?.(child.child) || "";
+        childHref = window.yew?.router?.formatEntityPath
+          ? window.yew.router.formatEntityPath(child.childId, { slug: cSlug })
+          : `/${cSlug ? cSlug + '.' : ''}${child.childId}`;
+      }
+      const mainLink  = `<a href="${childHref}">${child.child}</a>${qSup}`;
 
       const statsObj  = await SeriesDataAPI.getBackendStatsForQid(child.childId, backend);
       const titleHtml = `${ordinal}<span class="part-label">${isCurrent ? "<strong class='current-entry'>" : ""}${mainLink}${isCurrent ? "</strong>" : ""}</span>`;
       const statsHtml = statsObj.statsHTML || "";
 
-      const childHtml = await renderPartsTree(child.childId, currentQid, hierarchy, backend, nextVisited, budget, depth + 1);
+      const childHtml = await renderPartsTree(child.childId, currentQid, hierarchy, backend, nextVisited, budget, depth + 1, nextPathCtx);
 
       let aggText = "";
       if (childHtml) {                     // node has descendants
@@ -634,7 +655,11 @@ async function renderPartsTree(
         budget.remaining--;
         const isCurrent = m.id === currentQid;
         const ordinal   = m.ordinal ? `${m.ordinal}. ` : "";
-        const link      = `<a href="./?id=${m.id}">${safeLabel(m, m.id)}</a>`;
+        const mSlug     = window.yew?.router?.buildEntitySlug?.(safeLabel(m, m.id)) || "";
+        const mHref     = window.yew?.router?.formatEntityPath
+          ? window.yew.router.formatEntityPath(m.id, { slug: mSlug })
+          : `/${mSlug ? mSlug + '.' : ''}${m.id}`;
+        const link      = `<a href="${mHref}">${safeLabel(m, m.id)}</a>`;
         html += `<li>${isCurrent ? "<strong class='current-entry'>" : ""}${ordinal}${link}${isCurrent ? "</strong>" : ""}</li>`;
       }
       if (omittedFlat > 0) {

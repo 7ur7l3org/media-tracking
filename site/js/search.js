@@ -346,13 +346,15 @@ function performSearch(term, cont) {
           : "";
 
         const qSup = `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/${item.id}" target="_blank" rel="noopener">${item.id}</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=${item.id}" target="_blank" rel="noopener">sqid</a></span></sup>`;
+        const itemSlug = window.yew?.router?.buildEntitySlug?.(item.label, meta?.year || '') || '';
+        const itemHref = window.yew?.router?.formatEntityPath ? window.yew.router.formatEntityPath(item.id, { slug: itemSlug }) : `/${item.id}`;
         const labelHtml = item.isCreative ? `<strong>${item.label}</strong>` : item.label;
         const descHtml = item.description ? `<div class="search-desc">${item.description}</div>` : "";
         html += `<li class="search-result-item">
-                    <a class="search-thumb" href="?id=${item.id}" data-thumb-qid="${item.id}" tabindex="-1" aria-hidden="true"></a>
+                    <a class="search-thumb" href="${itemHref}" data-thumb-qid="${item.id}" tabindex="-1" aria-hidden="true"></a>
                     <div class="search-body">
                       <div class="search-row-head">
-                        <span class="search-title-wrap"><a href="?id=${item.id}">${labelHtml}</a>${qSup}</span>
+                        <span class="search-title-wrap"><a href="${itemHref}">${labelHtml}</a>${qSup}</span>
                         ${metaHtml}
                       </div>
                       ${descHtml}
@@ -459,7 +461,8 @@ document.addEventListener('click', (e) => {
   if (!det || !det.open) return;
   if (det.contains(e.target)) return;
   // On the bare home page with no entity behind the results, keep results open
-  if (!window.currentEntity && !new URLSearchParams(window.location.search).has('id')) return;
+  const routeKind = window.yew?.router?.parseRoute?.(window.location.pathname, window.location.search)?.kind;
+  if (!window.currentEntity && routeKind !== 'entity') return;
   det.open = false;
   det.removeAttribute('open');
   document.getElementById('searchInput')?.blur();

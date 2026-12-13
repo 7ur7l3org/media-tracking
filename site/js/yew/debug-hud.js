@@ -134,7 +134,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
     // Load build-info.json (commit + timestamp + expected JS fingerprint + canonical file list)
     let canonicalFiles = null;
     try {
-      const biRes = await fetch(`build-info.json?_=${Date.now()}`, { cache: 'no-store' });
+      const biRes = await fetch(`/build-info.json?_=${Date.now()}`, { cache: 'no-store' });
       if (biRes.ok) {
         const bi = await biRes.json();
         buildTime = (bi.time || '').replace('T', ' ').slice(0, 16);
@@ -163,13 +163,13 @@ export function initDebugHud({ sparql, onEvent = null }) {
         'js/yew/settings-sync.js',
       ];
       const scriptSrcs = Array.from(document.querySelectorAll('script[src]'))
-        .map(s => s.getAttribute('src'))
+        .map(s => (s.getAttribute('src') || '').replace(/^\//, ''))
         .filter(s => s && s.startsWith('js/'));
       const files = canonicalFiles
         ? [...canonicalFiles].sort()
         : Array.from(new Set([...scriptSrcs, ...yewFiles])).sort();
       const parts = await Promise.all(files.map(async (f) => {
-        const res = await fetch(f, { cache: 'force-cache' });
+        const res = await fetch(f.startsWith('/') ? f : '/' + f, { cache: 'force-cache' });
         const txt = res.ok ? await res.text() : `ERR:${res.status}`;
         return `${f}\n${txt}\n`;
       }));
@@ -209,7 +209,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
           tries++;
           if (tries > 40) { clearInterval(deployPollTimer); deployPollTimer = null; return; }
           try {
-            const biRes = await fetch(`build-info.json?_=${Date.now()}`, { cache: 'no-store' });
+            const biRes = await fetch(`/build-info.json?_=${Date.now()}`, { cache: 'no-store' });
             if (biRes.ok) {
               const bi = await biRes.json();
               if (bi?.fingerprint && bi.fingerprint !== expectedFingerprint) {
@@ -339,8 +339,8 @@ export function initDebugHud({ sparql, onEvent = null }) {
         <label style="cursor:pointer;"><input type="checkbox" data-act="inline-debug" ${inlineDebug ? 'checked' : ''}> Show inline debug info</label>
         <label style="cursor:pointer;"><input type="checkbox" data-act="eruda" ${erudaOn ? 'checked' : ''}> Eruda on load</label>
         <button type="button" data-act="reload-assets" title="Force browser to re-fetch all JS/HTML assets">↻ Reload Assets</button>
-        <a href="settings.html" style="margin-left:auto;">Account &amp; Settings ↗</a>
-        <a href="test.html">[test.html]</a>
+        <a href="/settings.html" style="margin-left:auto;">Account &amp; Settings ↗</a>
+        <a href="/test.html">[test.html]</a>
       </div>
     `;
 
@@ -542,7 +542,15 @@ export function initDebugHud({ sparql, onEvent = null }) {
         const cssHrefs = Array.from(document.querySelectorAll('link[rel="stylesheet"][href]'))
           .map(l => l.getAttribute('href'))
           .filter(h => h && !h.startsWith('http'));
-        const targets = Array.from(new Set([location.href, location.pathname || '/', ...cssHrefs, 'build-info.json', ...scriptSrcs, ...yewFiles, ...lastCanonicalFiles]));
+        const targets = Array.from(new Set([
+          location.href,
+          location.pathname || '/',
+          ...cssHrefs,
+          '/build-info.json',
+          ...scriptSrcs.map(u => u.startsWith('/') ? u : '/' + u),
+          ...yewFiles.map(u => u.startsWith('/') ? u : '/' + u),
+          ...lastCanonicalFiles.map(u => u.startsWith('/') ? u : '/' + u),
+        ]));
         await Promise.all(targets.map(u => fetch(u, { cache: 'reload' }).catch(() => {})));
       } catch {}
       location.reload();

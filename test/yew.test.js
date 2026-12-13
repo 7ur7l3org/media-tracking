@@ -6,6 +6,7 @@ import { createTransport } from '../site/js/yew/transport.js';
 import { createSparqlClient } from '../site/js/yew/sparql.js';
 import { createHierarchyService } from '../site/js/yew/hierarchy.js';
 import { resolveRepoDag, mergeContentRepos } from '../site/js/yew/repos.js';
+import { parseRoute, buildEntitySlug, formatEntityPath, resolvePartonomyPath, computePartonomyRefs } from '../site/js/yew/router.js';
 
 function assert(cond, msg) {
   if (!cond) throw new Error(`Assertion failed: ${msg}`);
@@ -147,4 +148,51 @@ Deno.test('mergeContentRepos combines rw + ro repos with provenance and queue ow
   assert(merged.meta.queueOwners.watchlist.length === 2, 'watchlist owned by both repos');
   assert(merged.meta.queueOwners.equeue.length === 1 && merged.meta.queueOwners.equeue[0] === rPersonal.slug, 'equeue owned only by personal');
   assert(merged.meta.repos.length === 2, 'expected 2 repo stat entries');
+});
+
+Deno.test('router parses flat, partonomy, legacy, and slugified paths cleanly', () => {
+  const r1 = parseRoute('/modern-family-2009.Q16756/1/1');
+  assert(r1.kind === 'entity' && r1.rootQid === 'Q16756' && r1.slug === 'modern-family-2009', 'expected root Q16756');
+  assert(r1.ordinals.length === 2 && r1.ordinals[0] === '1' && r1.ordinals[1] === '1', 'expected ordinals 1/1');
+
+  const r2 = parseRoute('/', '?id=Q7194362');
+  assert(r2.kind === 'entity' && r2.rootQid === 'Q7194362' && r2.legacy === true, 'expected legacy entity');
+
+  const r3 = parseRoute('/Q16756/0/1a');
+  assert(r3.kind === 'entity' && r3.rootQid === 'Q16756' && r3.ordinals[0] === '0' && r3.ordinals[1] === '1a', 'expected string ordinals');
+
+  assert(buildEntitySlug('Drive My Car', '2021') === 'drive-my-car-2021', 'expected slug with year');
+  assert(buildEntitySlug('2001: A Space Odyssey', '1968') === '2001-a-space-odyssey-1968', 'expected diacritic/colon slug');
+  assert(formatEntityPath('Q16756', { slug: 'modern-family-2009', ordinals: ['1', '2'] }) === '/modern-family-2009.Q16756/1/2', 'expected formatted partonomy path');
+});
+
+Deno.test('router resolves partonomy paths, computes alt refs, and handles ambiguous/missing ordinals', () => {
+  const hierarchy = {
+    structure: {
+      trees: [
+        {
+          type: 'hierarchy',
+          root: 'Q16756',
+          edges: [
+            { parentId: 'Q16756', parent: 'Modern Family', childId: 'Q31388', child: 'Modern Family, season 1', ordinal: '1' },
+            { parentId: 'Q31388', parent: 'Modern Family, season 1', childId: 'Q7194362', child: 'Pilot', ordinal: '1' },
+            { parentId: 'Q31388', parent: 'Modern Family, season 1', childId: 'Q7194363', child: 'The Bicycle Thief', ordinal: '2' },
+            { parentId: 'Q31388', parent: 'Modern Family, season 1', childId: 'Q999', child: 'Dup Ep 2', ordinal: '2' },
+          ],
+        },
+      ],
+    },
+  };
+
+  const ok = resolvePartonomyPath(hierarchy, 'Q16756', ['1', '1']);
+  assert(ok.status === 'ok' && ok.qid === 'Q7194362' && ok.rootLabel === 'Modern Family', 'expected Q7194362');
+
+  const amb = resolvePartonomyPath(hierarchy, 'Q16756', ['1', '2']);
+  assert(amb.status === 'ambiguous' && amb.candidates.length === 2, 'expected ambiguous ordinal 2');
+
+  const miss = resolvePartonomyPath(hierarchy, 'Q16756', ['1', '99']);
+  assert(miss.status === 'missing' && miss.parentQid === 'Q31388' && miss.children.length === 3, 'expected missing ordinal 99 under Q31388');
+
+  const refs = computePartonomyRefs(hierarchy, 'Q7194362');
+  assert(refs.length === 1 && refs[0].path === '/modern-family.Q16756/1/1', `unexpected refs: ${JSON.stringify(refs)}`);
 });

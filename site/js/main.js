@@ -24,72 +24,165 @@ if (document.readyState === 'loading') {
   queueMicrotask(syncOnPageLoad);
 }
 
-// Listen for history changes (Back button collapses expanded search results first).
-window.addEventListener('popstate', function(event) {
-  const det = document.getElementById("searchDetails");
-  if (det && det.open && !event.state?.ueueSearchOpen) {
-    det.open = false;
-    det.removeAttribute("open");
-    document.getElementById("searchInput")?.blur();
-    const params = new URLSearchParams(window.location.search);
-    if (params.has("id") && window.currentEntity?.id === params.get("id")) {
-      return;
-    }
-    if (!params.has("id") && !params.has("q")) {
-      return;
-    }
+function getParsedCurrentRoute() {
+  if (window.yew?.router?.parseRoute) {
+    return window.yew.router.parseRoute(window.location.pathname, window.location.search);
   }
   const params = new URLSearchParams(window.location.search);
-  if (params.has("id")) {
-    const qid = params.get("id");
-    fetchEntity(qid, false);
-  } else if (params.has("q")) {
-    const term = params.get("q");
-    performSearch(term, 0);
-  } else {
-    document.getElementById('infoDisplay').innerHTML = "";
+  if (params.has('id')) {
+    return { kind: 'entity', rootQid: params.get('id'), slug: '', ordinals: [], legacy: true };
   }
-});
-
-function initFromUrl() {
-  const params = new URLSearchParams(window.location.search);
-  const details = document.getElementById("searchDetails");
-  if (!params.has("id") && params.has("q")) {
-    details.setAttribute("open", "");
-  } else {
-    details.removeAttribute("open");
-    if (!params.has("id")) {
-      document.getElementById("searchInput")?.focus();
-    }
+  if (params.has('q')) {
+    return { kind: 'search', query: params.get('q') };
   }
-  if (params.has("q")) {
-    const term = params.get("q");
-    document.getElementById('searchInput').value = term;
-    performSearch(term, 0);
-  }
-  if (params.has("id")) {
-    const qid = params.get("id");
-    fetchEntity(qid, false);
-  }
+  return { kind: 'home' };
 }
 
+function renderPartonomyNoticeBanner(kind, res, route) {
+  const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const formatPath = window.yew?.router?.formatEntityPath || ((q) => `/${q}`);
+  const buildSlug = window.yew?.router?.buildEntitySlug || (() => '');
+  let bannerHtml = '';
+  if (kind === 'ambiguous') {
+    const items = (res.candidates || []).map(c => {
+      const href = formatPath(c.qid, { slug: buildSlug(c.label) });
+      return `<a class="ref-pill" href="${esc(href)}">${esc(c.label)} <span class="small-id">(${esc(c.qid)})</span></a>`;
+    }).join(' ');
+    bannerHtml = `<div class="route-notice-banner">
+      <strong>Ambiguous partonomy ref</strong> <code>/${esc(route.ordinals.join('/'))}</code> — multiple items match ordinal <code>${esc(res.segment)}</code> under <strong>${esc(res.parentLabel)}</strong>:
+      <div class="route-notice-choices">${items}</div>
+    </div>`;
+  } else if (kind === 'missing') {
+    const sample = (res.children || []).slice(0, 12).map(c => {
+      const href = c.ordinal
+        ? formatPath(res.parentQid, { slug: buildSlug(res.parentLabel), ordinals: [c.ordinal] })
+        : formatPath(c.qid, { slug: buildSlug(c.label) });
+      const label = c.ordinal ? `${c.ordinal}. ${c.label}` : c.label;
+      return `<a class="ref-pill" href="${esc(href)}">${esc(label)}</a>`;
+    }).join(' ');
+    bannerHtml = `<div class="route-notice-banner">
+      <strong>Ordinal <code>${esc(res.segment)}</code> not found</strong> under <strong>${esc(res.parentLabel)}</strong> — showing nearest parent:
+      ${sample ? `<div class="route-notice-choices">${sample}${(res.children || []).length > 12 ? ' <span class="small-id">…</span>' : ''}</div>` : ''}
+    </div>`;
+  }
+  const slot = document.getElementById('routeNoticeSlot') || (() => {
+    const el = document.createElement('div');
+    el.id = 'routeNoticeSlot';
+    const info = document.getElementById('infoDisplay');
+    info?.parentNode?.insertBefore(el, info);
+    return el;
+  })();
+  slot.innerHTML = bannerHtml;
+}
+
+function clearRouteNoticeBanner() {
+  const slot = document.getElementById('routeNoticeSlot');
+  if (slot) slot.innerHTML = '';
+}
+
+async function navigateFromUrl() {
+  // Wait briefly if bridge.js (type="module") hasn't attached window.yew.router yet
+  if (!window.yew?.router) {
+    await new Promise(r => setTimeout(r, 40));
+  }
+  clearRouteNoticeBanner();
+  const route = getParsedCurrentRoute();
+  const details = document.getElementById('searchDetails');
+
+  if (route.kind === 'search') {
+    window._activeRouteRef = null;
+    if (details) details.setAttribute('open', '');
+    const inp = document.getElementById('searchInput');
+    if (inp) inp.value = route.query;
+    performSearch(route.query, 0);
+    return;
+  }
+
+  if (route.kind === 'entity') {
+    if (details) details.removeAttribute('open');
+    if (route.ordinals && route.ordinals.length > 0 && window.yew?.router?.resolvePartonomyPath) {
+      window._activeRouteRef = { rootQid: route.rootQid, slug: route.slug, ordinals: route.ordinals };
+      const info = document.getElementById('infoDisplay');
+      if (info && !window.currentEntity) {
+        info.innerHTML = `<p class="small-id" style="padding:1rem;">Resolving ${route.rootQid}/${route.ordinals.join('/')}…</p>`;
+      }
+      try {
+        const hierarchy = await SeriesDataAPI.getHierarchyForEntity(route.rootQid);
+        const res = window.yew.router.resolvePartonomyPath(hierarchy, route.rootQid, route.ordinals);
+        if (res.status === 'ok') {
+          // Normalize root slug in-place while preserving the /ord/ord partonomy tail!
+          if (res.rootLabel) {
+            const rootSlug = window.yew.router.buildEntitySlug(res.rootLabel);
+            if (rootSlug && rootSlug !== route.slug) {
+              const normPath = window.yew.router.formatEntityPath(route.rootQid, { slug: rootSlug, ordinals: route.ordinals });
+              const keepParams = new URLSearchParams(window.location.search);
+              keepParams.delete('id');
+              const qs = keepParams.toString();
+              history.replaceState({}, '', normPath + (qs ? '?' + qs : '') + window.location.hash);
+              window._activeRouteRef.slug = rootSlug;
+            }
+          }
+          fetchEntity(res.qid, false);
+        } else {
+          window._activeRouteRef = null;
+          renderPartonomyNoticeBanner(res.status, res, route);
+          fetchEntity(res.parentQid, false);
+        }
+      } catch (err) {
+        console.error('Partonomy route resolution failed:', err);
+        window._activeRouteRef = null;
+        fetchEntity(route.rootQid, false);
+      }
+    } else {
+      window._activeRouteRef = null;
+      fetchEntity(route.rootQid, false);
+    }
+    return;
+  }
+
+  // Home page
+  window._activeRouteRef = null;
+  if (details) details.removeAttribute('open');
+  const heroSlot = document.getElementById('heroSlot');
+  if (heroSlot) heroSlot.innerHTML = '';
+  document.body.classList.remove('has-entity');
+  document.documentElement.removeAttribute('data-has-entity');
+  const info = document.getElementById('infoDisplay');
+  if (info) info.innerHTML = '';
+  document.getElementById('searchInput')?.focus();
+}
+
+// Listen for history changes (Back button collapses expanded search results first).
+window.addEventListener('popstate', function(event) {
+  const det = document.getElementById('searchDetails');
+  if (det && det.open && !event.state?.ueueSearchOpen) {
+    det.open = false;
+    det.removeAttribute('open');
+    document.getElementById('searchInput')?.blur();
+    const route = getParsedCurrentRoute();
+    if (route.kind === 'entity' && window.currentEntity?.id) {
+      return;
+    }
+    if (route.kind === 'home') {
+      return;
+    }
+  }
+  navigateFromUrl();
+});
+
 if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', initFromUrl);
+  document.addEventListener('DOMContentLoaded', navigateFromUrl);
 } else {
-  initFromUrl();
+  navigateFromUrl();
 }
 
 // Listen for backend updates to refresh user tracking details without re-fetching Wikidata/SPARQL
-document.addEventListener("backendUpdated", () => {
-  const params = new URLSearchParams(window.location.search);
-  if (params.has("id")) {
-    const qid = params.get("id");
-    const container = document.getElementById("backendDetailsContainer");
-    if (container && window.currentEntity && window.currentEntity.id === qid && typeof renderBackendDetails === "function") {
-      container.innerHTML = renderBackendDetails(qid);
-      window.backendModule?.attachAddEntryHandlers?.(qid);
-    } else if (!window.currentEntity || window.currentEntity.id !== qid) {
-      fetchEntity(qid, false);
-    }
+document.addEventListener('backendUpdated', () => {
+  const qid = window.currentEntity?.id;
+  if (!qid) return;
+  const container = document.getElementById('backendDetailsContainer');
+  if (container && typeof renderBackendDetails === 'function') {
+    container.innerHTML = renderBackendDetails(qid);
+    window.backendModule?.attachAddEntryHandlers?.(qid);
   }
 });

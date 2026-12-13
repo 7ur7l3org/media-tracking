@@ -120,7 +120,9 @@ async function renderIdentifiers(entity, qid) {
         if (val.type === "wikidata") {
           const itemLabel = itemLabels[val.qid] || val.qid;
           const itemSup = `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/${val.qid}" target="_blank" rel="noopener">${val.qid}</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=${val.qid}" target="_blank" rel="noopener">sqid</a></span></sup>`;
-          cellContent += `<a href="?id=${val.qid}">${itemLabel}</a>${itemSup}, `;
+          const itemSlug = window.yew?.router?.buildEntitySlug?.(itemLabel) || '';
+          const itemHref = window.yew?.router?.formatEntityPath ? window.yew.router.formatEntityPath(val.qid, { slug: itemSlug }) : `/${val.qid}`;
+          cellContent += `<a href="${itemHref}">${itemLabel}</a>${itemSup}, `;
           plainParts.push(itemLabel);
         } else {
           if (val.hyperlink) {
@@ -247,7 +249,9 @@ async function buildSeriesTableHtml(entity, qid, hierarchy) {
     const seriesData = await fetchWikidataEntities([seriesQid]).then(data => data[seriesQid] || { label: seriesQid });
 
     const leftText = `Part of the series<sup class="id-sup"><a href="https://www.wikidata.org/wiki/Property:P179" target="_blank" rel="noopener">P179</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=P179" target="_blank" rel="noopener">sqid</a></span></sup>`;
-    const rightText = `<a href="?id=${seriesQid}">${seriesData.label}</a><sup class="id-sup"><a href="https://www.wikidata.org/wiki/${seriesQid}" target="_blank" rel="noopener">${seriesQid}</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=${seriesQid}" target="_blank" rel="noopener">sqid</a></span></sup>`;
+    const sSlug = window.yew?.router?.buildEntitySlug?.(seriesData.label) || '';
+    const sHref = window.yew?.router?.formatEntityPath ? window.yew.router.formatEntityPath(seriesQid, { slug: sSlug }) : `/${seriesQid}`;
+    const rightText = `<a href="${sHref}">${seriesData.label}</a><sup class="id-sup"><a href="https://www.wikidata.org/wiki/${seriesQid}" target="_blank" rel="noopener">${seriesQid}</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=${seriesQid}" target="_blank" rel="noopener">sqid</a></span></sup>`;
 
     const agg = await aggregateDescendantConsumptionStats(
       seriesQid,
@@ -285,7 +289,9 @@ async function buildSeriesTableHtml(entity, qid, hierarchy) {
           const childLabel = safeLabel(child, child.id);
           const ordinal = child.ordinal ? `${child.ordinal}. ` : '';
           const qSup = `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/${childId}" target="_blank" rel="noopener">${childId}</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=${childId}" target="_blank" rel="noopener">sqid</a></span></sup>`;
-          partsContent += `<li>${ordinal}<a href="?id=${childId}">${childLabel}</a>${qSup}</li>`;
+          const cSlug = window.yew?.router?.buildEntitySlug?.(childLabel) || '';
+          const cHref = window.yew?.router?.formatEntityPath ? window.yew.router.formatEntityPath(childId, { slug: cSlug }) : `/${childId}`;
+          partsContent += `<li>${ordinal}<a href="${cHref}">${childLabel}</a>${qSup}</li>`;
         });
         partsContent += "</ul>";
       }
@@ -299,14 +305,18 @@ async function buildSeriesTableHtml(entity, qid, hierarchy) {
       directSeqHtml += `<p>Follows: ${sequencing.follows.map(id => {
         const ent = seqEntities[id] || { label: id };
         const qSup = `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/${id}" target="_blank" rel="noopener">${id}</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=${id}" target="_blank" rel="noopener">sqid</a></span></sup>`;
-        return `<a href="?id=${id}">${ent.label}</a>${qSup}`;
+        const qSlug = window.yew?.router?.buildEntitySlug?.(ent.label) || '';
+        const qHref = window.yew?.router?.formatEntityPath ? window.yew.router.formatEntityPath(id, { slug: qSlug }) : `/${id}`;
+        return `<a href="${qHref}">${ent.label}</a>${qSup}`;
       }).join(", ")}</p>`;
     }
     if (sequencing.followedBy.length > 0) {
       directSeqHtml += `<p>Followed by: ${sequencing.followedBy.map(id => {
         const ent = seqEntities[id] || { label: id };
         const qSup = `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/${id}" target="_blank" rel="noopener">${id}</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=${id}" target="_blank" rel="noopener">sqid</a></span></sup>`;
-        return `<a href="?id=${id}">${ent.label}</a>${qSup}`;
+        const qSlug = window.yew?.router?.buildEntitySlug?.(ent.label) || '';
+        const qHref = window.yew?.router?.formatEntityPath ? window.yew.router.formatEntityPath(id, { slug: qSlug }) : `/${id}`;
+        return `<a href="${qHref}">${ent.label}</a>${qSup}`;
       }).join(", ")}</p>`;
     }
 
@@ -389,6 +399,7 @@ async function loadSeriesSlot(entity, qid, token, opts = {}) {
     const html = await buildSeriesTableHtml(entity, qid, hierarchy);
     if (token !== activeRenderToken) return;
     slot.innerHTML = html;
+    updateEntityRefsBar(entity, qid, hierarchy);
     window.yew?.debug?.recordSlot('hierarchy', {
       status: 'ok',
       qid,
@@ -408,6 +419,35 @@ async function loadSeriesSlot(entity, qid, token, opts = {}) {
       `<button type="button" onclick="window.reloadSeriesSlot('${qid}', true)">Retry</button> ` +
       `<button type="button" onclick="window.switchHierarchyVersion('${qid}', '${altVer}')">Try ${altVer}</button></p>`;
   }
+}
+
+function updateEntityRefsBar(entity, qid, hierarchy) {
+  const bar = document.getElementById('entityRefsBar');
+  if (!bar || !window.yew?.router?.computePartonomyRefs) return;
+  const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const label = (entity?.labels?.en?.value || entity?.labels?.mul?.value || qid);
+  const year = window.yew.router.extractEntityYear(entity);
+  const canonSlug = window.yew.router.buildEntitySlug(label, year);
+  const canonPath = window.yew.router.formatEntityPath(qid, { slug: canonSlug });
+  const currentPath = decodeURIComponent(window.location.pathname || '');
+
+  const partRefs = window.yew.router.computePartonomyRefs(hierarchy, qid).slice(0, 4);
+  const isCanonActive = !window._activeRouteRef;
+
+  const pills = [
+    `<span class="ref-group"><a class="ref-pill${isCanonActive ? ' active' : ''}" href="${esc(canonPath)}" title="Canonical QID permalink">${esc(canonPath.slice(1))}</a><button type="button" class="ref-copy-btn" onclick="window.copyPropVal(this, '${esc(window.location.origin + canonPath)}')" title="Copy canonical URL" aria-label="Copy canonical URL">⎘</button></span>`
+  ];
+  for (const r of partRefs) {
+    const isActive = Boolean(
+      window._activeRouteRef &&
+      window._activeRouteRef.rootQid === r.rootQid &&
+      window._activeRouteRef.ordinals.join('/').toLowerCase() === r.ordinals.join('/').toLowerCase()
+    ) || currentPath.toLowerCase() === r.path.toLowerCase();
+    pills.push(
+      `<span class="ref-group"><a class="ref-pill ref-pill-part${isActive ? ' active' : ''}" href="${esc(r.path)}" title="Partonomy ref under ${esc(r.rootLabel)}">${esc(r.path.slice(1))}</a><button type="button" class="ref-copy-btn" onclick="window.copyPropVal(this, '${esc(window.location.origin + r.path)}')" title="Copy partonomy URL" aria-label="Copy partonomy URL">⎘</button></span>`
+    );
+  }
+  bar.innerHTML = pills.join('');
 }
 
 window.reloadSeriesSlot = function(qid, forceRefresh = false) {
@@ -462,6 +502,37 @@ async function renderEntity(entity, qid, updateHistory = true) {
   }
   const escHtml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
+  const entityYear = window.yew?.router?.extractEntityYear?.(entity) || '';
+  const canonicalSlug = window.yew?.router?.buildEntitySlug?.(label, entityYear) || '';
+  const canonicalPath = window.yew?.router?.formatEntityPath
+    ? window.yew.router.formatEntityPath(qid, { slug: canonicalSlug })
+    : `/${canonicalSlug ? canonicalSlug + '.' : ''}${qid}`;
+
+  // Update <link rel="canonical"> for crawlers/SEO
+  try {
+    let canonLink = document.querySelector('link[rel="canonical"]');
+    if (!canonLink) {
+      canonLink = document.createElement('link');
+      canonLink.rel = 'canonical';
+      document.head.appendChild(canonLink);
+    }
+    canonLink.href = `${window.location.origin}${canonicalPath}`;
+  } catch {}
+
+  // Git-ref preservation: keep active partonomy ref in URL bar, otherwise normalize flat/legacy URL to canonical /<slug>.Q<id>
+  const keepParams = new URLSearchParams(window.location.search);
+  keepParams.delete('id');
+  const extraQs = keepParams.toString();
+  const targetUrl = canonicalPath + (extraQs ? '?' + extraQs : '') + window.location.hash;
+  if (updateHistory) {
+    window._activeRouteRef = null;
+    window.history.pushState({}, '', targetUrl);
+  } else if (!window._activeRouteRef && (window.location.pathname + window.location.search) !== (canonicalPath + (extraQs ? '?' + extraQs : ''))) {
+    window.history.replaceState({}, '', targetUrl);
+  }
+
+  const isCanonicalActive = !window._activeRouteRef;
+
   let headerHtml = `<div id="entityHero" class="entity-hero">
     <div id="entityHeroBg" class="entity-hero-bg"></div>
     <div class="entity-hero-inner">
@@ -475,16 +546,16 @@ async function renderEntity(entity, qid, updateHistory = true) {
           <a class="qid-ext" href="https://www.wikidata.org/wiki/${qid}" target="_blank" rel="noopener">wikidata</a>
           <span class="sqid-link"><span>·</span> <a class="qid-ext" href="https://sqid.toolforge.org/#/view?id=${qid}" target="_blank" rel="noopener">sqid</a></span>
         </span>
-        <h1><a href="?id=${qid}">${escHtml(label)}</a></h1>
+        <h1><a href="${escHtml(canonicalPath)}">${escHtml(label)}</a></h1>
         ${description ? `<p class="entity-hero-desc">${escHtml(description)}</p>` : ''}
         ${aliasList.length ? `<p class="entity-hero-aliases">also known as: ${aliasList.map(escHtml).join(', ')}</p>` : ''}
+        <div id="entityRefsBar" class="entity-refs-bar">
+          <a class="ref-pill${isCanonicalActive ? ' active' : ''}" href="${escHtml(canonicalPath)}" title="Canonical permalink">${escHtml(canonicalPath.slice(1))}</a><button type="button" class="ref-copy-btn" onclick="window.copyPropVal(this, '${escHtml(window.location.origin + canonicalPath)}')" title="Copy canonical URL" aria-label="Copy canonical URL">⎘</button>
+        </div>
       </div>
     </div>
   </div>`;
 
-  if (updateHistory) {
-    window.history.pushState({}, '', "?id=" + qid);
-  }
   var pageTitle = (description ? `${label} - ${description}` : label) + " - ueue🫵";
   pageTitle = pageTitle.normalize('NFKD')                   // Decompose accented letters
                        .replace(/[\u0300-\u036f]/g, '');    // Remove diacritics

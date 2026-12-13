@@ -59,8 +59,10 @@ document.addEventListener("DOMContentLoaded", function() {
           }).join(", ");
 
           const voteRepr = `${escapeHtml(cat)} ${votes.length > 1 ? "x" + votes.length : ""} (${voteSpans})`;
+          const qSlug = window.yew?.router?.buildEntitySlug?.(title) || '';
+          const qHref = window.yew?.router?.formatEntityPath ? window.yew.router.formatEntityPath(qid, { slug: qSlug }) : `/${qid}`;
           const mediaInfo = isQid
-            ? `<a href="./?id=${encodeURIComponent(qid)}">${escapeHtml(title)}</a> <span class="small-id">(${escapeHtml(qid)})</span>${description ? ' - ' + escapeHtml(description) : ''}`
+            ? `<a href="${escapeHtml(qHref)}">${escapeHtml(title)}</a> <span class="small-id">(${escapeHtml(qid)})</span>${description ? ' - ' + escapeHtml(description) : ''}`
             : `<a href="${escapeHtml(key)}" target="_blank" rel="noopener">${escapeHtml(title)}</a>${description ? ' - ' + escapeHtml(description) : ''}`;
 
           if (!categoryMap[cat]) categoryMap[cat] = [];
