@@ -762,10 +762,8 @@ async function syncAllRepos() {
   await updateDivergedBranchNotice();
 
   const count = dagResult.repos.length;
-  const summary = count === 1
-    ? `${dagResult.repos[0].label} synced`
-    : `${count} repos synced`;
-  updateGitSyncStatus(summary, false, 'green');
+  const summary = count > 0 ? 'tracking synced' : 'no tracking repos';
+  updateGitSyncStatus(summary, false, 'green', `${count} tracking repo(s) synced`);
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('ueue:reposStatus', { detail: { statuses: repoStatuses, dag: lastDag } }));
   }
