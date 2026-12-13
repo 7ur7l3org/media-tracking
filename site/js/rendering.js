@@ -440,18 +440,13 @@ async function renderEntity(entity, qid, updateHistory = true) {
   const label = pick(entity.labels, qid);
   const description = pick(entity.descriptions, "");
 
-  // Record viewed entity metadata ONLY when logged in (and push immediately via serialized git lock)
+  // Record viewed entity metadata ONLY when logged in via atomic cross-tab read-modify-write lock
   if (window.currentLogin?.token && (!backend.media[key] || !backend.media[key].meta?.title)) {
-    ensureMediaEntry(qid);
-    backend.media[key].meta.title = label;
-    backend.media[key].meta.description = description;
-    saveBackendData().then(() => {
-      if (window.gitSync?.commitAndSync) {
-        window.gitSync.commitAndSync(`Viewed ${qid} (${label})`).catch(err => {
-          console.warn("Background view sync failed:", err);
-        });
-      }
-    });
+    if (typeof recordViewedEntity === "function") {
+      recordViewedEntity(qid, label, description).catch(err => {
+        console.warn("Background view sync failed:", err);
+      });
+    }
   }
 
   window.currentEntity = entity;

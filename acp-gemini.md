@@ -51,9 +51,11 @@ In-place evolution of `media-tracking` (`mattress` branch). Reference prototypes
 - [x] Batched Cloudflare Edge-cached `/api/yew/covers` + local `yewSwrCache` + progressive client-side TVDB v4 search result thumbnails (`object-fit: contain`)
 - [x] Never nuke/re-init repo on JSON syntax error (`backend.js`); wipe local `/repo` & `/settings-repo` cleanly on logout; live upstream deploy detection (`deploying…` → `↻ Reload`)
 
-### Phase 3b — Data Recovery, Offline Reconciliation, Extensions & Multi-Host Git
-- [ ] **HIGH PRIO DATA RECOVERY:** Audit `7ur7l3org/ueue-tracking-content-7ur` git history for any clobbered/lost `ueue-media-tracking.json` consumptions/votes & merge/recover cleanly
-- [x] Serialize git sync operations via promise queue (`withGitLock` + `commitAndSync`) — next: append-only set-union offline reconciliation + multi-tab lock (`navigator.locks`) + "reset to mistress" button
+### Phase 3b — Data Recovery, Offline Sync, Multi-Content Repos & Extensions
+- [x] **HIGH PRIO DATA RECOVERY:** Audited all 2,880 commits / 6 branches / 44 PRs of `7ur7l3org/ueue-tracking-content-7ur` & restored all 15 clobbered consumptions + 12 clobbered/orphaned queue votes (`45688b0`)
+- [x] **Clobber-proof sync:** `navigator.locks` cross-tab exclusive lock + `BroadcastChannel` live multi-tab sync + atomic `mutateBackend()` read-modify-write (never commits stale per-tab RAM!) + automatic append-only set-union JSON reconciliation on remote divergence
+- [ ] **Multi-content-repo primitives (`repos.content` in `ueue-config.json`):** Support multiple personal/archive/shared content repos (primary writable + read-only Trakt archive repo + shared friend repos via 2-lock GitHub App)
+- [ ] **Clean Trakt archive repo (`ueue-trakt-import-7ur`):** Revisit past Trakt converter iterations/TODOs (`trakt-to-json/readme`), fix episode→show QID fallback & note formatting, publish as a standalone personal content repo
 - [ ] Private extension/plugin loading from `ueue-account-settings-7ur/extensions/*.js` via Blob dynamic `import()`
 - [ ] Optional swap to an off-the-shelf Wisp relay deployment (e.g. `MercuryWorkshop/wisp-server-workers`)
 - [ ] Test non-GitHub Git remotes (Codeberg / Forgejo / GitLab — free private-repo branch protection & secret-less OAuth PKCE!) behind a clean `GitHostAdapter` seam

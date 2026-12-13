@@ -14,6 +14,7 @@ async function loadBackendData() {
   const login = typeof getLogin === 'function' ? await getLogin() : window.currentLogin;
   if (!login || !login.token) {
     backendData = { media: {}, meta: { queues: [] } };
+    window.backendData = backendData;
     return backendData;
   }
   window.currentLogin = login;
@@ -25,12 +26,21 @@ async function loadBackendData() {
     if (err && err.code && err.code !== 'ENOENT') {
       console.error("Error reading ueue-media-tracking.json:", err);
       backendData = backendData || { media: {}, meta: { queues: [] } };
+      window.backendData = backendData;
       return backendData;
     }
-    console.warn("ueue-media-tracking.json not found – initializing new file.");
+    // Check if the git repo has even been cloned yet — NEVER create an empty stub before initial clone!
+    let hasGit = false;
+    try { await gitSync.pfs.stat(gitSync.repoDir + '/.git'); hasGit = true; } catch {}
+    if (!hasGit) {
+      backendData = { media: {}, meta: { queues: [] } };
+      window.backendData = backendData;
+      return backendData;
+    }
+    console.warn("ueue-media-tracking.json not found in cloned repo – initializing new file.");
     backendData = { media: {}, meta: { queues: [] } };
-    try { await gitSync.pfs.mkdir(gitSync.repoDir); } catch {}
-    await gitSync.pfs.writeFile(filePath, JSON.stringify(backendData, null, 2), 'utf8');
+    window.backendData = backendData;
+    await gitSync.pfs.writeFile(filePath, JSON.stringify(backendData, null, 2) + "\n", 'utf8');
     if (window.gitSync?.commitAndSync) {
       window.gitSync.commitAndSync("Initial commit: Created ueue-media-tracking.json")
         .catch(e => console.error("Error during initial commit/push:", e));
@@ -47,33 +57,67 @@ async function loadBackendData() {
     }
     backendData = backendData || { media: {}, meta: { queues: [] } };
   }
+  window.backendData = backendData;
   return backendData;
 }
 
 /**
- * Saves the current backendData to the JSON file.
- * After writing, we dispatch a "backendUpdated" event so that UI components can re‑render.
+ * Atomic cross-tab read-modify-write transaction on /repo/ueue-media-tracking.json.
+ * Acquires the exclusive cross-tab navigator.locks lock, ensures the repo is cloned,
+ * re-reads the latest JSON fresh from LightningFS (NEVER commits stale per-tab RAM!),
+ * applies `mutator(freshData)`, writes, commits, notifies other tabs, and syncs.
  */
-async function saveBackendData() {
-  const filePath = gitSync.repoDir + '/ueue-media-tracking.json';
-  await gitSync.pfs.writeFile(filePath, JSON.stringify(backendData, null, 2), 'utf8');
-  // Notify that the backend data has updated.
-  document.dispatchEvent(new Event('backendUpdated'));
+async function mutateBackend(mutator, commitMessage) {
+  const login = typeof getLogin === 'function' ? await getLogin() : window.currentLogin;
+  if (!login || !login.token) {
+    throw new Error("Not signed in");
+  }
+  return gitSync.withGitLock(async () => {
+    // Ensure local repo exists before mutating (never write into an uncloned directory)
+    let hasGit = false;
+    try { await gitSync.pfs.stat(gitSync.repoDir + '/.git'); hasGit = true; } catch {}
+    if (!hasGit) {
+      await gitSync.cloneOrFetchUpdates();
+    }
+
+    const filePath = gitSync.repoDir + '/ueue-media-tracking.json';
+    let freshData;
+    try {
+      const raw = await gitSync.pfs.readFile(filePath, 'utf8');
+      freshData = JSON.parse(raw);
+    } catch (err) {
+      if (err && err.code === 'ENOENT') {
+        freshData = { media: {}, meta: { queues: [] } };
+      } else {
+        throw new Error("Refusing to mutate invalid ueue-media-tracking.json: " + (err?.message || err));
+      }
+    }
+    if (!freshData.media) freshData.media = {};
+    if (!freshData.meta) freshData.meta = { queues: [] };
+
+    const changed = mutator(freshData);
+    if (changed === false) {
+      backendData = freshData;
+      window.backendData = freshData;
+      return false;
+    }
+
+    backendData = freshData;
+    window.backendData = freshData;
+    await gitSync.pfs.writeFile(filePath, JSON.stringify(freshData, null, 2) + "\n", 'utf8');
+    document.dispatchEvent(new Event('backendUpdated'));
+    gitSync.broadcastRepoUpdated?.("mutation");
+    await gitSync.commitChanges(commitMessage);
+    await gitSync.syncRepoUnlocked();
+    return true;
+  });
 }
 
-/**
- * Ensures that the media entry for the given QID exists.
- */
-function ensureMediaEntry(qid) {
-  if (!backendData) {
-    backendData = { media: {}, meta: { queues: [] } };
-  }
-  if (!backendData.media) {
-    backendData.media = {};
-  }
+function ensureMediaEntryIn(doc, qid) {
+  if (!doc.media) doc.media = {};
   const key = "http://www.wikidata.org/entity/" + qid;
-  if (!backendData.media[key]) {
-    backendData.media[key] = {
+  if (!doc.media[key]) {
+    doc.media[key] = {
       meta: {},
       notes: "",
       consumptions: [],
@@ -83,108 +127,129 @@ function ensureMediaEntry(qid) {
   return key;
 }
 
-/**
- * Sanitizes the media record for the given QID.
- * If an entity is provided, updates the meta title and description.
- * Also removes any empty queues from the "queue-votes" map.
- */
-function sanitizeMediaRecord(qid, entity) {
+function sanitizeMediaRecordIn(doc, qid, entity) {
   const key = "http://www.wikidata.org/entity/" + qid;
-  if (!backendData.media || !backendData.media[key]) return;
-  const record = backendData.media[key];
+  if (!doc.media || !doc.media[key]) return;
+  const record = doc.media[key];
   if (entity) {
     record.meta.title = (entity.labels && entity.labels.en) ? entity.labels.en.value : qid;
     record.meta.description = (entity.descriptions && entity.descriptions.en) ? entity.descriptions.en.value : "";
   }
   for (const queue in record["queue-votes"]) {
-    if (record["queue-votes"][queue].length === 0) {
+    if (!Array.isArray(record["queue-votes"][queue]) || record["queue-votes"][queue].length === 0) {
       delete record["queue-votes"][queue];
     }
   }
 }
 
 /**
- * Adds a new consumption entry for the given QID.
+ * Legacy helpers kept for compatibility; all mutations should use mutateBackend().
+ */
+async function saveBackendData() {
+  const filePath = gitSync.repoDir + '/ueue-media-tracking.json';
+  await gitSync.pfs.writeFile(filePath, JSON.stringify(backendData, null, 2) + "\n", 'utf8');
+  window.backendData = backendData;
+  document.dispatchEvent(new Event('backendUpdated'));
+  gitSync.broadcastRepoUpdated?.("save");
+}
+
+function ensureMediaEntry(qid) {
+  if (!backendData) backendData = { media: {}, meta: { queues: [] } };
+  return ensureMediaEntryIn(backendData, qid);
+}
+
+function sanitizeMediaRecord(qid, entity) {
+  if (backendData) sanitizeMediaRecordIn(backendData, qid, entity);
+}
+
+/**
+ * Records viewed entity metadata safely inside the cross-tab lock (no-op if title already saved).
+ */
+async function recordViewedEntity(qid, title, description) {
+  return mutateBackend((doc) => {
+    const key = "http://www.wikidata.org/entity/" + qid;
+    if (doc.media[key]?.meta?.title) return false;
+    ensureMediaEntryIn(doc, qid);
+    doc.media[key].meta.title = title;
+    doc.media[key].meta.description = description || "";
+    return true;
+  }, `Viewed ${qid} (${title})`);
+}
+
+/**
+ * Adds a new consumption entry for the given QID (clobber-proof read-modify-write).
  */
 async function addNewConsumption(qid, note) {
-  const key = ensureMediaEntry(qid);
-  backendData.media[key].consumptions.push({
-    when: new Date().toISOString(),
-    note: note || "",
-    rating: null
-  });
-  sanitizeMediaRecord(qid);
-  await saveBackendData();
-  await gitSync.commitChanges("Added new consumption for " + qid);
-  await gitSync.syncRepo();
+  await mutateBackend((doc) => {
+    const key = ensureMediaEntryIn(doc, qid);
+    doc.media[key].consumptions.push({
+      when: new Date().toISOString(),
+      note: note || "",
+      rating: null
+    });
+    sanitizeMediaRecordIn(doc, qid);
+    return true;
+  }, "Added new consumption for " + qid);
 }
 
 /**
- * Removes a consumption entry (by index) for the given QID.
+ * Removes a consumption entry (by index) for the given QID (clobber-proof read-modify-write).
  */
 async function removeConsumption(qid, index) {
-  const key = "http://www.wikidata.org/entity/" + qid;
-  if (backendData.media && backendData.media[key] && backendData.media[key].consumptions) {
-    backendData.media[key].consumptions.splice(index, 1);
-    sanitizeMediaRecord(qid);
-    await saveBackendData();
-    await gitSync.commitChanges("Removed consumption #" + index + " for " + qid);
-    await gitSync.syncRepo();
-  }
+  await mutateBackend((doc) => {
+    const key = "http://www.wikidata.org/entity/" + qid;
+    if (!doc.media?.[key]?.consumptions || index < 0 || index >= doc.media[key].consumptions.length) return false;
+    doc.media[key].consumptions.splice(index, 1);
+    sanitizeMediaRecordIn(doc, qid);
+    return true;
+  }, "Removed consumption #" + index + " for " + qid);
 }
 
 /**
- * Adds a new queue vote for the given QID into the specified queue.
+ * Adds a new queue vote for the given QID into the specified queue (clobber-proof read-modify-write).
  */
 async function addNewQueueVote(qid, queueName, note) {
-  const key = ensureMediaEntry(qid);
-  if (!backendData.media[key]["queue-votes"][queueName]) {
-    backendData.media[key]["queue-votes"][queueName] = [];
-  }
-  backendData.media[key]["queue-votes"][queueName].push({
-    when: new Date().toISOString(),
-    note: note || ""
-  });
-  sanitizeMediaRecord(qid);
-  await saveBackendData();
-  await gitSync.commitChanges("Added new queue vote (" + queueName + ") for " + qid);
-  await gitSync.syncRepo();
+  await mutateBackend((doc) => {
+    const key = ensureMediaEntryIn(doc, qid);
+    if (!doc.media[key]["queue-votes"][queueName]) {
+      doc.media[key]["queue-votes"][queueName] = [];
+    }
+    doc.media[key]["queue-votes"][queueName].push({
+      when: new Date().toISOString(),
+      note: note || ""
+    });
+    sanitizeMediaRecordIn(doc, qid);
+    return true;
+  }, "Added new queue vote (" + queueName + ") for " + qid);
 }
 
 /**
- * Removes a queue vote entry for the given QID.
- * If the resulting queue becomes empty, it is removed.
+ * Removes a queue vote entry for the given QID (clobber-proof read-modify-write).
  */
 async function removeQueueVote(qid, queueName, index) {
-  const key = "http://www.wikidata.org/entity/" + qid;
-  if (
-    backendData.media &&
-    backendData.media[key] &&
-    backendData.media[key]["queue-votes"] &&
-    backendData.media[key]["queue-votes"][queueName]
-  ) {
-    backendData.media[key]["queue-votes"][queueName].splice(index, 1);
-    sanitizeMediaRecord(qid);
-    await saveBackendData();
-    await gitSync.commitChanges("Removed queue vote #" + index + " from (" + queueName + ") for " + qid);
-    await gitSync.syncRepo();
-  }
+  await mutateBackend((doc) => {
+    const key = "http://www.wikidata.org/entity/" + qid;
+    const arr = doc.media?.[key]?.["queue-votes"]?.[queueName];
+    if (!Array.isArray(arr) || index < 0 || index >= arr.length) return false;
+    arr.splice(index, 1);
+    sanitizeMediaRecordIn(doc, qid);
+    return true;
+  }, "Removed queue vote #" + index + " from (" + queueName + ") for " + qid);
 }
 
 /**
- * Adds a new named queue to the global meta.queues.
+ * Adds a new named queue to the global meta.queues (clobber-proof read-modify-write).
  */
 async function addNewQueue(queueName) {
-  if (!queueName.trim()) return;
-  if (!backendData.meta) {
-    backendData.meta = { queues: [] };
-  }
-  if (!backendData.meta.queues.includes(queueName)) {
-    backendData.meta.queues.push(queueName);
-    await saveBackendData();
-    await gitSync.commitChanges("Added new queue: " + queueName);
-    await gitSync.syncRepo();
-  }
+  const clean = (queueName || "").trim();
+  if (!clean) return;
+  await mutateBackend((doc) => {
+    if (!doc.meta) doc.meta = { queues: [] };
+    if (!Array.isArray(doc.meta.queues)) doc.meta.queues = [];
+    if (doc.meta.queues.includes(clean)) return false;
+    doc.meta.queues.push(clean);
+    return true;
+  }, "Added new queue: " + clean);
 }
 
 /**
