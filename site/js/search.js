@@ -151,6 +151,70 @@ async function hydrateSearchThumbs(qids, claimsData, seq) {
   await Promise.all([edgePromise, tvdbPromise]);
 }
 
+function extractSearchMeta(claims) {
+  if (!claims) return {};
+  const firstClaim = (prop) => {
+    const arr = claims[prop];
+    if (!Array.isArray(arr) || !arr.length) return null;
+    return arr.find(c => c?.rank === 'preferred') || arr.find(c => c?.rank !== 'deprecated') || arr[0];
+  };
+  // Year from P577 (publication date) or P580 (start time)
+  let year = "";
+  for (const p of ['P577', 'P580']) {
+    const t = firstClaim(p)?.mainsnak?.datavalue?.value?.time;
+    if (typeof t === 'string') {
+      const m = t.match(/^[+-]?0*(\d{4})-/);
+      if (m) { year = m[1]; break; }
+    }
+  }
+  // Duration from P2047 (normalized to minutes)
+  let runtime = "";
+  const durVal = firstClaim('P2047')?.mainsnak?.datavalue?.value;
+  if (durVal && durVal.amount != null) {
+    const num = Math.abs(parseFloat(durVal.amount));
+    const unit = String(durVal.unit || '');
+    if (!isNaN(num) && num > 0) {
+      let mins = null;
+      if (unit.endsWith('Q7727') || unit === '1') mins = Math.round(num);
+      else if (unit.endsWith('Q25235')) mins = Math.round(num * 60);
+      else if (unit.endsWith('Q11574')) mins = Math.max(1, Math.round(num / 60));
+      if (mins != null) runtime = `${mins}m`;
+    }
+  }
+  // Seasons (P2437) / Episodes (P1113)
+  let seasons = "";
+  const sAmt = firstClaim('P2437')?.mainsnak?.datavalue?.value?.amount;
+  if (sAmt != null) {
+    const n = Math.round(Math.abs(parseFloat(sAmt)));
+    if (n > 0) seasons = n === 1 ? '1 season' : `${n} seasons`;
+  }
+  let episodes = "";
+  const eAmt = firstClaim('P1113')?.mainsnak?.datavalue?.value?.amount;
+  if (eAmt != null) {
+    const n = Math.round(Math.abs(parseFloat(eAmt)));
+    if (n > 0) episodes = n === 1 ? '1 ep' : `${n} eps`;
+  }
+  return { year, runtime, seasons, episodes };
+}
+
+function getQuickTrackingBadge(qid) {
+  const b = window.backendData;
+  if (!b || !window.currentLogin?.token) return "";
+  const rec = b[qid];
+  if (!rec) return "";
+  const cons = Array.isArray(rec.consumptions) ? rec.consumptions : [];
+  if (cons.length > 0) {
+    const last = cons[cons.length - 1];
+    const dt = String(last?.datetime || "").slice(0, 10);
+    return `<span class="backend-stat consumed">${dt || `${cons.length}×`}</span>`;
+  }
+  const queues = rec.queues && typeof rec.queues === 'object' ? Object.keys(rec.queues).filter(k => Array.isArray(rec.queues[k]) && rec.queues[k].length > 0) : [];
+  if (queues.length > 0) {
+    return `<span class="backend-stat queue">${queues[0]}</span>`;
+  }
+  return "";
+}
+
 function performSearch(term, cont) {
   if (!term) return;
   // Expand the search section (push a lightweight history entry once so mobile Back collapses it)
@@ -235,13 +299,15 @@ function performSearch(term, cont) {
             });
           }
           const isCreative = p31.some(typeId => creativeTypePriority.hasOwnProperty(typeId));
+          const meta = extractSearchMeta(claimsData[qid]?.claims);
           return {
             id: qid,
             label: ent.label || qid,
             description: ent.description || "",
             priority: priority,
             p31: p31,
-            isCreative: isCreative
+            isCreative: isCreative,
+            meta: meta
           };
         });
         // Sort results by priority (lower value comes first)
@@ -265,27 +331,32 @@ function performSearch(term, cont) {
       if (!searchResults || searchResults.length === 0) return;
       let html = "<ul>";
       searchResults.forEach(item => {
-        // Render P31 claims (instance of) concisely.
-        let p31Html = "";
-        if (item.p31 && item.p31.length > 0) {
-          const renderedTypes = item.p31.map(pid => {
-            const label = p31Labels[pid] || pid;
-            return `<a href="https://www.wikidata.org/wiki/${pid}" target="_blank">${label}</a>`;
-          });
-          p31Html = " [" + renderedTypes.join(", ") + "]";
-        }
-        // Bold the item label if it is one of the known creative types.
+        // Pick primary P31 type (prefer creative type if present)
+        const primaryPid = item.p31.find(pid => creativeTypePriority.hasOwnProperty(pid)) || item.p31[0];
+        const primaryTypeLabel = primaryPid ? (p31Labels[primaryPid] || "") : "";
+        const metaParts = [];
+        if (item.meta?.year) metaParts.push(item.meta.year);
+        if (item.meta?.seasons) metaParts.push(item.meta.seasons);
+        else if (item.meta?.episodes) metaParts.push(item.meta.episodes);
+        if (item.meta?.runtime) metaParts.push(item.meta.runtime);
+        if (primaryTypeLabel) metaParts.push(`<span class="search-type-tag">${primaryTypeLabel}</span>`);
+        const trackingBadge = getQuickTrackingBadge(item.id);
+        const metaHtml = (metaParts.length || trackingBadge)
+          ? `<span class="search-meta">${metaParts.join(" · ")}${trackingBadge ? ` ${trackingBadge}` : ""}</span>`
+          : "";
+
+        const qSup = `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/${item.id}" target="_blank" rel="noopener">${item.id}</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=${item.id}" target="_blank" rel="noopener">sqid</a></span></sup>`;
         const labelHtml = item.isCreative ? `<strong>${item.label}</strong>` : item.label;
+        const descHtml = item.description ? `<div class="search-desc">${item.description}</div>` : "";
         html += `<li class="search-result-item">
-                    <a class="search-thumb" href="index.html?id=${item.id}" data-thumb-qid="${item.id}" tabindex="-1" aria-hidden="true"></a>
-                    <span>
-                      <a href="index.html?id=${item.id}">${labelHtml} <span class="small-id">(${item.id})</span></a>
-                      <span class="extra-link">
-                        <span class="sqid-link">[<a href="https://sqid.toolforge.org/#/view?id=${item.id}" target="_blank">sqid</a>]</span>
-                        [<a href="https://www.wikidata.org/wiki/${item.id}" target="_blank">wikidata</a>]
-                      </span>
-                      – ${item.description || ""}${p31Html}
-                    </span>
+                    <a class="search-thumb" href="?id=${item.id}" data-thumb-qid="${item.id}" tabindex="-1" aria-hidden="true"></a>
+                    <div class="search-body">
+                      <div class="search-row-head">
+                        <span class="search-title-wrap"><a href="?id=${item.id}">${labelHtml}</a>${qSup}</span>
+                        ${metaHtml}
+                      </div>
+                      ${descHtml}
+                    </div>
                  </li>`;
       });
       html += "</ul>";
