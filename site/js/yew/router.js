@@ -248,52 +248,60 @@ export function resolvePartonomyPath(hierarchyData, rootQid, ordinals = []) {
 }
 
 /**
- * Computes all valid root -> ... -> targetQid partonomy ordinal refs from `hierarchyData`.
- * Returns refs sorted deepest-chain-first (e.g. show/1/1 before season/1).
+ * Computes all valid ancestor -> ... -> targetQid partonomy ordinal refs from `hierarchyData`
+ * by walking upward from `targetQid` along incoming edges that have a non-empty ordinal.
+ * Works even when a higher franchise root has no ordinal (e.g. Big Bang Theory franchise -> show -> s1 -> e17).
+ * Returns refs sorted deepest-chain-first (e.g. show/1/17 before season/17).
  */
 export function computePartonomyRefs(hierarchyData, targetQid) {
   const target = String(targetQid || '').toUpperCase();
-  const { byParent, labels, roots } = collectPartonomyGraph(hierarchyData);
+  const { byParent, labels } = collectPartonomyGraph(hierarchyData);
   if (byParent.size === 0) return [];
+
+  // Build reverse index: childId -> [{ parentId, parentLabel, ordinal }]
+  const byChild = new Map();
+  for (const [pid, kids] of byParent.entries()) {
+    for (const e of kids) {
+      if (!e.ordinal) continue;
+      if (!byChild.has(e.childId)) byChild.set(e.childId, []);
+      byChild.get(e.childId).push({
+        parentId: pid,
+        parentLabel: e.parentLabel || labels.get(pid) || pid,
+        ordinal: e.ordinal,
+      });
+    }
+  }
 
   const results = [];
   const seenPaths = new Set();
 
-  function dfs(rootId, currId, ordinals, visited) {
-    if (currId === target && ordinals.length > 0) {
-      const rootLabel = labels.get(rootId) || '';
+  function walkUp(currId, revOrdinals, visited) {
+    if (revOrdinals.length >= 8) return;
+    const parents = byChild.get(currId) || [];
+    for (const p of parents) {
+      if (visited.has(p.parentId)) continue;
+      const nextRev = [...revOrdinals, p.ordinal];
+      const ordinals = [...nextRev].reverse();
+      const rootLabel = p.parentLabel || labels.get(p.parentId) || '';
       const rootSlug = buildEntitySlug(rootLabel);
-      const path = formatEntityPath(rootId, { slug: rootSlug, ordinals });
+      const path = formatEntityPath(p.parentId, { slug: rootSlug, ordinals });
       if (!seenPaths.has(path)) {
         seenPaths.add(path);
         results.push({
-          rootQid: rootId,
-          rootLabel: rootLabel || rootId,
+          rootQid: p.parentId,
+          rootLabel: rootLabel || p.parentId,
           rootSlug,
-          ordinals: [...ordinals],
+          ordinals,
           path,
         });
       }
-      return;
-    }
-    if (ordinals.length >= 8) return;
-    const kids = byParent.get(currId) || [];
-    for (const e of kids) {
-      if (!e.ordinal || visited.has(e.childId)) continue;
-      visited.add(e.childId);
-      ordinals.push(e.ordinal);
-      dfs(rootId, e.childId, ordinals, visited);
-      ordinals.pop();
-      visited.delete(e.childId);
+      visited.add(p.parentId);
+      walkUp(p.parentId, nextRev, visited);
+      visited.delete(p.parentId);
     }
   }
 
-  const candidateRoots = roots.size > 0 ? Array.from(roots) : Array.from(byParent.keys());
-  for (const r of candidateRoots) {
-    if (!r || r === target) continue;
-    dfs(r, r, [], new Set([r]));
-  }
-
+  walkUp(target, [], new Set([target]));
   results.sort((a, b) => b.ordinals.length - a.ordinals.length || a.path.localeCompare(b.path));
   return results;
 }

@@ -194,5 +194,10 @@ Deno.test('router resolves partonomy paths, computes alt refs, and handles ambig
   assert(miss.status === 'missing' && miss.parentQid === 'Q31388' && miss.children.length === 3, 'expected missing ordinal 99 under Q31388');
 
   const refs = computePartonomyRefs(hierarchy, 'Q7194362');
-  assert(refs.length === 1 && refs[0].path === '/modern-family.Q16756/1/1', `unexpected refs: ${JSON.stringify(refs)}`);
+  assert(
+    refs.length === 2 &&
+    refs[0].path === '/modern-family.Q16756/1/1' &&
+    refs[1].path === '/modern-family-season-1.Q31388/1',
+    `unexpected refs: ${JSON.stringify(refs)}`
+  );
 });

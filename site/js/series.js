@@ -563,7 +563,7 @@ async function renderPartsTree(
   // ────────────────────────────────────────────────
   const rawChildren = hierarchy._allEdgesByParent.get(qid);
   let rootCtx = pathCtx;
-  if (!rootCtx && depth === 0 && rawChildren && rawChildren.length > 0) {
+  if (!rootCtx && rawChildren && rawChildren.length > 0) {
     const rootLabel = rawChildren[0]?.parent || "";
     const rootSlug = window.yew?.router?.buildEntitySlug?.(rootLabel) || "";
     rootCtx = { rootId: qid, rootSlug, ordinals: [] };
