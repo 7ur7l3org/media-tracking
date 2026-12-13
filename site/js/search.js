@@ -436,7 +436,18 @@ if (_searchSummaryEl) {
 }
 const _searchInputEl = document.getElementById('searchInput');
 if (_searchInputEl) {
-  _searchInputEl.addEventListener('click', (e) => e.stopPropagation());
+  const reopenIfHasResults = () => {
+    const det = document.getElementById('searchDetails');
+    const results = document.getElementById('searchResults');
+    if (det && !det.open && _searchInputEl.value.trim() && results && results.children.length > 0) {
+      det.open = true;
+    }
+  };
+  _searchInputEl.addEventListener('click', (e) => {
+    e.stopPropagation();
+    reopenIfHasResults();
+  });
+  _searchInputEl.addEventListener('focus', reopenIfHasResults);
   _searchInputEl.addEventListener('keyup', (e) => {
     if (e.key === ' ') e.preventDefault();
   });
