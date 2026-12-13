@@ -7,7 +7,7 @@ async function syncOnPageLoad() {
     if (!login || !login.token) return;
     window.currentLogin = login;
     if (login.settingsRepo && window.yew?.settingsSync?.syncSettingsRepo) {
-      window.yew.settingsSync.syncSettingsRepo(login).catch(err => {
+      await window.yew.settingsSync.syncSettingsRepo(login).catch(err => {
         console.warn("Settings repo sync failed:", err);
       });
     }

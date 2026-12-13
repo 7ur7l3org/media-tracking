@@ -1,66 +1,110 @@
 /* js/consumptions.js */
 document.addEventListener("DOMContentLoaded", function() {
-  // Format a date as "YYYY-MM-DD hh:mm:ss AM/PM TZN"
+  let selectedRepoFilter = new URLSearchParams(window.location.search).get("repo") || "";
+
+  function escapeHtml(s) {
+    return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+
   function formatFullDate(date) {
-    const datePart = date.toLocaleDateString('en-CA'); // e.g. "2025-02-22"
+    if (isNaN(date)) return "";
+    const datePart = date.toLocaleDateString('en-CA');
     const timePart = date.toLocaleTimeString('en-US', { hour12: true, timeZoneName: 'shortGeneric' });
     return `${datePart} ${timePart}`;
   }
-  
-  // Render the consumptions table.
+
   function renderConsumptions() {
     loadBackendData().then(data => {
-      let events = [];
-      // Create one event per consumption.
-      for (let key in data.media) {
-        let entry = data.media[key];
-        if (entry.consumptions && entry.consumptions.length > 0) {
-          let qid = key.split("/").pop();
-          let title = (entry.meta && entry.meta.title) || key;
-          let description = (entry.meta && entry.meta.description) || "";
-          entry.consumptions.forEach(consumption => {
-            events.push({
-              date: new Date(consumption.when),
-              note: consumption.note || "",
-              qid,
-              title,
-              description
-            });
+      const repos = data.meta?.repos || [];
+      const multiRepo = repos.length > 1;
+      const events = [];
+
+      for (const key in data.media) {
+        const entry = data.media[key];
+        if (!Array.isArray(entry.consumptions) || entry.consumptions.length === 0) continue;
+        const qid = key.split("/").pop();
+        const isQid = /^Q\d+$/.test(qid);
+        const title = (entry.meta && entry.meta.title) || key;
+        const description = (entry.meta && entry.meta.description) || "";
+        entry.consumptions.forEach(consumption => {
+          if (selectedRepoFilter && consumption._repo !== selectedRepoFilter) return;
+          events.push({
+            date: new Date(consumption.when),
+            note: consumption.note || "",
+            by: consumption.by || "",
+            repoLabel: consumption._repoLabel || "",
+            repoMode: consumption._repoMode || "rw",
+            key,
+            qid,
+            isQid,
+            title,
+            description,
           });
-        }
+        });
       }
-      // Sort events descending by date.
+
       events.sort((a, b) => b.date - a.date);
-      
-      // Update the header with the count.
       document.getElementById("consumptionsHeader").textContent = `All Consumptions (${events.length})`;
-      
+
+      let repoBarHtml = "";
+      if (multiRepo) {
+        const pills = [
+          `<button type="button" class="repo-filter-btn${!selectedRepoFilter ? ' active' : ''}" data-repo-filter="">All repos</button>`
+        ];
+        repos.forEach(r => {
+          pills.push(`<button type="button" class="repo-filter-btn${selectedRepoFilter === r.slug ? ' active' : ''}" data-repo-filter="${escapeHtml(r.slug)}">${escapeHtml(r.label)} <span class="small-id">(${r.consumptionCount})</span></button>`);
+        });
+        repoBarHtml = `<div class="repo-filter-bar">${pills.join('')}</div>`;
+      }
+
       let html = "<table class='backend-table'><thead><tr><th>Consumption</th><th>Media</th></tr></thead><tbody>";
       events.forEach(event => {
-        let dateStr = formatFullDate(event.date);
-        // Consumption cell: plain formatted date with tooltip showing the note.
-        let consumptionCell = `<span title="${event.note}">${dateStr}</span>`;
-        // Media cell: title (as link), QID, and description.
-        let mediaCell = `<a href="index.html?id=${event.qid}">${event.title}</a> <span class="small-id">(${event.qid})</span> - ${event.description}`;
-        
+        const dateStr = formatFullDate(event.date);
+        const badges = [];
+        if (multiRepo && event.repoLabel) {
+          badges.push(`<span class="repo-badge${event.repoMode === 'ro' ? ' repo-badge-ro' : ''}">${escapeHtml(event.repoLabel)}</span>`);
+        }
+        if (event.by) {
+          badges.push(`<span class="by-badge">@${escapeHtml(event.by)}</span>`);
+        }
+        const consumptionCell = `<span title="${escapeHtml(event.note)}">${dateStr}</span>${badges.length ? ' ' + badges.join(' ') : ''}`;
+        const mediaCell = event.isQid
+          ? `<a href="./?id=${encodeURIComponent(event.qid)}">${escapeHtml(event.title)}</a> <span class="small-id">(${escapeHtml(event.qid)})</span>${event.description ? ' - ' + escapeHtml(event.description) : ''}`
+          : `<a href="${escapeHtml(event.key)}" target="_blank" rel="noopener">${escapeHtml(event.title)}</a>${event.description ? ' - ' + escapeHtml(event.description) : ''}`;
+
         html += `<tr>
                    <td>${consumptionCell}</td>
                    <td>${mediaCell}</td>
                  </tr>`;
       });
       html += "</tbody></table>";
-      document.getElementById("consumptionsDisplay").innerHTML = html;
+
+      const display = document.getElementById("consumptionsDisplay");
+      display.innerHTML = repoBarHtml + html;
+      display.querySelectorAll("[data-repo-filter]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          selectedRepoFilter = btn.getAttribute("data-repo-filter") || "";
+          renderConsumptions();
+        });
+      });
     }).catch(err => {
       console.error(err);
       document.getElementById("consumptionsDisplay").innerHTML = "<p>Error loading consumptions.</p>";
     });
   }
-  
-  // Initial rendering.
+
   renderConsumptions();
-  
-  // Listen for backend updates to re-render.
-  document.addEventListener("backendUpdated", () => {
-    renderConsumptions();
+  document.addEventListener("backendUpdated", () => renderConsumptions());
+
+  queueMicrotask(async () => {
+    try {
+      const login = typeof getLogin === 'function' ? await getLogin() : null;
+      if (!login?.token) return;
+      window.currentLogin = login;
+      if (login.settingsRepo && window.yew?.settingsSync?.syncSettingsRepo) {
+        await window.yew.settingsSync.syncSettingsRepo(login).catch(() => {});
+      }
+      await window.gitSync?.syncRepo?.();
+    } catch {}
   });
 });

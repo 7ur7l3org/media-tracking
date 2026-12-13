@@ -9,6 +9,30 @@ export const SETTINGS_REPO_DIR = '/settings-repo';
 const CONFIG_FILENAME = 'ueue-config.json';
 const TVDB_COVERS_FILENAME = 'tvdb-covers.json';
 const SETTINGS_DIRTY_KEY = 'ueue.settingsDirty';
+const LOCAL_IMPORTS_KEY = 'ueue.imports';
+const CONFIG_SCHEMA_URL = 'https://ueue.7ur.it/schemas/ueue-config.schema.json';
+
+export function getLocalImports() {
+  try {
+    const raw = localStorage.getItem(LOCAL_IMPORTS_KEY);
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) return arr;
+    }
+  } catch {}
+  if (Array.isArray(cachedConfig?.imports)) return cachedConfig.imports;
+  return null;
+}
+
+export function setLocalImports(importsArr) {
+  try {
+    if (Array.isArray(importsArr)) {
+      localStorage.setItem(LOCAL_IMPORTS_KEY, JSON.stringify(importsArr));
+    } else {
+      localStorage.removeItem(LOCAL_IMPORTS_KEY);
+    }
+  } catch {}
+}
 
 export function isSettingsDirty() {
   try { return localStorage.getItem(SETTINGS_DIRTY_KEY) === '1'; } catch { return false; }
@@ -141,7 +165,15 @@ function getAuthObj(login) {
  */
 export function snapshotLocalSettings(base = {}) {
   const ls = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+  const localImports = getLocalImports();
+  const baseImports = Array.isArray(base.imports) ? base.imports : [];
+  let imports = Array.isArray(localImports) ? localImports : baseImports;
+  // Seed imports with current login.repo if empty so new configs automatically list the user's tracking repo
+  if (imports.length === 0 && window.currentLogin?.repo) {
+    imports = [{ url: window.currentLogin.repo, mode: 'rw' }];
+  }
   return {
+    $schema: CONFIG_SCHEMA_URL,
     ...base,
     version: 1,
     ui: {
@@ -165,6 +197,7 @@ export function snapshotLocalSettings(base = {}) {
       ...(base.repos || {}),
       tracking: window.currentLogin?.repo || base.repos?.tracking || '',
     },
+    imports,
     favoriteArt: base.favoriteArt || {},
     extensions: Array.isArray(base.extensions) ? base.extensions : [],
   };
@@ -210,6 +243,9 @@ export function applyConfigToLocal(cfg) {
       if (!prev && cfg.tokens.tvdb && window.currentEntity && typeof window.renderEntity === 'function') {
         window.renderEntity(window.currentEntity, window.currentEntity.id, false);
       }
+    }
+    if (Array.isArray(cfg.imports)) {
+      setLocalImports(cfg.imports);
     }
   } catch (err) {
     console.warn('Error applying synced ueue-config.json:', err);
@@ -421,6 +457,7 @@ export async function clearSettingsRepo() {
   tvdbCoversDirty = false;
   lastSyncStatus = '';
   setSettingsDirty(false);
+  setLocalImports(null);
   if (!pfs) return;
   return withSettingsLock(async () => {
     await rmDirRec(pfs, SETTINGS_REPO_DIR);

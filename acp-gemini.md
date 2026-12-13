@@ -39,30 +39,33 @@ In-place evolution of `media-tracking` (`mattress` branch). Reference prototypes
 
 ### Phase 2 — Cover Art & UI Polish (tagged `acp-hub-gemini-phase-2-editorial-ui-cover-art`)
 - [x] Pluggable `coverArt` async slot (optional client-side TVDB v4 + `enwiki` / other `*wiki` `pageimages` + Commons `P18`/`P154` + 2-hop parent fallback `P4908`/`P179`/`P361`) + *Drive My Car*-inspired obsidian-gold hero/backdrop editorial UI + watercolor warm-paper light hero
-- [x] Quick UX polish: spacebar `<details>` fix, MediaWiki Search API pagination fix, 2-step delete guard, Reddit-style clickable tree gutters, tabular sequence numbers, `null`-ordinal sorting, masked PAT, unified header + asymmetric fading hairline search bar, Back-button search collapse, O(1) `renderPartsTree` + cycle guard + 1200-node budget (`Q19756`), clickable `art: <source>` corner badge, wider Authority Control label column (`Q20687830`), surgical in-place tracking refresh
+- [x] Quick UX polish: spacebar `<details>` fix, MediaWiki Search API pagination fix, 2-step delete guard, Reddit-style clickable tree gutters, tabular sequence numbers, `null`-ordinal sorting, masked PAT, unified header + asymmetric fading hairline search bar, Back-button search collapse, O(1) `renderPartsTree` + cycle guard + 1200-node budget (`Q19756`), clickable `art: <source>` corner badge, natural `table-layout: auto` property columns (`Q20687830`), unobtrusive copy buttons on all property values, surgical in-place tracking refresh
 - [x] Clean `yew` (logged-out) vs. `ueue` (logged-in) UI separation (zero-flash `data-logged-in`, hides nav & tracking UI when logged out)
 - [ ] **Artwork gallery & favorite picker:** Browse all available posters/backdrops (TVDB artworks + Wikipedia/Commons) in a lightweight gallery modal/drawer and remember the user's favored poster & backdrop per QID (in `ueue-config.json` -> `favoriteArt`)
-- [ ] **Unobtrusive copy buttons** for property / authority control values (IMDb ID, TVDB ID, QID, dates, etc.) + series descriptions + strip remaining `/index.html` links
+- [ ] Series descriptions + strip remaining `/index.html` links
 
-### Phase 3a — Zero-Trust Transport, GitHub App Auth, Account Settings & Edge Search Covers (ready to tag!)
+### Phase 3a — Zero-Trust Transport, GitHub App Auth, Account Settings & Edge Search Covers (tagged `acp-hub-gemini-phase-3a-wisp-github-app-settings` at `fc6fddc`)
 - [x] Zero-trust Wisp v1 relay (`functions/api/wisp.js`) + browser WASM Epoxy-TLS (`site/js/yew/wisp-http.js`) for end-to-end encrypted `isomorphic-git` sync (eliminating plaintext CORS proxy)
 - [x] Zero-trust GitHub App Device Flow (`ueue-media-tracker`, `Iv23lil2EblYR4yQVQdg`) with 6-month sliding auto-refresh, authorized repo discovery dropdowns, and `+ new private repo ↗` links; pre-filled Fine-Grained PAT template link for manual PATs
 - [x] Dedicated `site/settings.html` + user icon nav (`👤`) + private `ueue-account-settings-7ur` (`ueue-config.json` + synced `tvdb-covers.json` cache) with persisted dirty flag, explicit Save & Push / Discard & Pull, live git ops streaming, and commit SHA + relative age
-- [x] Batched Cloudflare Edge-cached `/api/yew/covers` + local `yewSwrCache` + progressive client-side TVDB v4 search result thumbnails (`object-fit: contain`)
+- [x] Batched Cloudflare Edge-cached `/api/yew/covers` + local `yewSwrCache` + progressive client-side TVDB v4 search result thumbnails (`object-fit: contain`) + 2-line editorial search cards (year, runtime, seasons/episodes, type, tracking pill)
 - [x] Never nuke/re-init repo on JSON syntax error (`backend.js`); wipe local `/repo` & `/settings-repo` cleanly on logout; live upstream deploy detection (`deploying…` → `↻ Reload`)
 
-### Phase 3b — Data Recovery, Offline Sync, Multi-Content Repos & Extensions
+### Phase 3b — Data Recovery, Offline Sync, Multi-Content Repos & Trakt (in progress)
 - [x] **HIGH PRIO DATA RECOVERY:** Audited all 2,880 commits / 6 branches / 44 PRs of `7ur7l3org/ueue-tracking-content-7ur` & restored all 15 clobbered consumptions + 12 clobbered/orphaned queue votes (`45688b0`)
 - [x] **Clobber-proof local sync:** `navigator.locks` cross-tab exclusive lock + `BroadcastChannel` live multi-tab sync + atomic `mutateBackend()` read-modify-write (never commits stale per-tab RAM!); preserves classic git diverged session branches + PRs on remote divergence
-- [ ] **Multi-content-repo primitives (`repos.content` in `ueue-config.json`):** Support multiple personal/archive/shared content repos (primary writable + read-only Trakt archive repo + shared friend repos via 2-lock GitHub App)
-- [ ] **Clean Trakt archive repo (`ueue-trakt-import-7ur`):** Revisit past Trakt converter iterations/TODOs (`trakt-to-json/readme`), fix episode→show QID fallback & note formatting, publish as a standalone personal content repo
-- [ ] Private extension/plugin loading from `ueue-account-settings-7ur/extensions/*.js` via Blob dynamic `import()`
+- [ ] **Multi-content-repo primitives + recursive DAG `imports` + formal JSON Schemas (`site/schemas/`):** Uniform `ueue-config.json` manifest with recursive `imports` (cycle-safe DAG), per-repo LightningFS + lock + classic diverged-branch sync, unified in-memory roll-up with targeted writes, `by` contributor attribution (from GitHub login / per-repo `authorName`), Settings DAG editor, and repo filter/badges
+- [ ] **Clean Trakt archive repo (`ueue-trakt-import-7ur`):** Revisit past Trakt converter iterations/TODOs (`trakt-to-json/readme`), fix episode→show QID fallback & note formatting once raw export is pulled from `gopi` (or fresh GDPR export), publish as a standalone `ro` personal content repo
+- [ ] **Pretty Consumptions & Queue Votes pages + auto-closing queue votes by consumptions:** Statistics, cute visual polish, repo/contributor filtering, and review past notes on auto-closing queue votes via consumptions
+- [ ] Private extension/plugin loading from `ueue-account-settings-7ur/extensions/*.js` via Blob dynamic `import()` (reusing recursive `imports`)
 - [ ] Optional swap to an off-the-shelf Wisp relay deployment (e.g. `MercuryWorkshop/wisp-server-workers`)
-- [ ] Test non-GitHub Git remotes (Codeberg / Forgejo / GitLab — free private-repo branch protection & secret-less OAuth PKCE!) behind a clean `GitHostAdapter` seam
+- [ ] Non-GitHub Git remotes (Codeberg / Forgejo / GitLab + per-repo token overrides) behind a clean `GitHostAdapter` seam
 
-### Phase 4 — Search, Upstream Wikidata Contribution & Optional SSR
-- [ ] **Explore Wikimedia Vector Search API + Wikibase GraphQL API** (semantic/typo-tolerant search without Google API keys + cleaner entity graph fetches; evaluate pulling rich search columns like year/runtime/seasons — note: basic `P577`/`P2047`/`P2437` are already in `search.js`'s `claimsData` with 0 extra calls!)
+### Phase 4 — URL Design, Search/GraphQL, Non-Wikidata Keys & Upstream Wikidata
+- [ ] **URL design** (very soon! Review past URL design discussions — clean human-readable canonical slug + QID paths, positional `show/s3/e8` support)
+- [ ] **Wikibase GraphQL API + Wikimedia Vector Search investigation** (semantic/typo-tolerant search without Google API keys + cleaner entity graph fetches; evaluate rich search columns)
 - [ ] Pluggable `search` seam (`v1` mwapi vs. `v2` Wikidata Vector Search / Google/Serper / direct MediaWiki API) + search regression suite (`selfie`, `spy game`, `dr stone`, `"nathan for you"`, `"chasing secrets"`, `i am sam`, `seinfelt`, `monagatari`, etc.)
+- [ ] **Non-Wikidata keys & external-anything resolver** (`P8966` URL-match-pattern reverse lookup + arbitrary external URI tracking keys + Wikidata coverage page)
 - [ ] Upstream Wikidata contribution helpers (pre-filled create/edit links, QuickStatements, gap surfacing)
 - [ ] Evaluate utility of `[reasonator]` / `[scholia]` links alongside `[sqid][wikidata]`
 - [ ] Reuse pure `site/js/yew/` modules in Cloudflare Worker for public SSR / SEO / Discord OpenGraph previews

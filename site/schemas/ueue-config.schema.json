@@ -1,0 +1,119 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ueue.7ur.it/schemas/ueue-config.schema.json",
+  "title": "ueue-config.json",
+  "description": "Account settings and recursive repository import manifest for ueue.",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "format": "uri"
+    },
+    "version": {
+      "type": "integer",
+      "const": 1
+    },
+    "ui": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "theme": { "type": "string", "enum": ["", "dark", "light"] },
+        "inlineIds": { "type": "string", "enum": ["off", "sup"] },
+        "sqid": { "type": "boolean" },
+        "edgeCache": { "type": "boolean" },
+        "inlineDebug": { "type": "boolean" }
+      }
+    },
+    "pipe": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "gitTransport": { "type": "string", "enum": ["wisp", "cors"] },
+        "wispUrl": { "type": "string" }
+      }
+    },
+    "tokens": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "tvdb": { "type": "string" }
+      }
+    },
+    "repos": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "tracking": {
+          "type": "string",
+          "description": "Default tracking content repository URL (convenience mirror of first rw import)."
+        }
+      }
+    },
+    "imports": {
+      "type": "array",
+      "description": "Ordered list of content/config repositories imported by this repo. Any imported repo may itself contain a ueue-config.json with further imports (resolved as a cycle-safe DAG).",
+      "items": {
+        "$ref": "#/$defs/repoImport"
+      }
+    },
+    "favoriteArt": {
+      "type": "object",
+      "description": "Preferred poster/backdrop overrides keyed by entity ID (e.g. QID).",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "poster": { "type": "string" },
+          "backdrop": { "type": "string" }
+        }
+      }
+    },
+    "extensions": {
+      "type": "array",
+      "description": "Optional extension module paths/URLs loaded from this or imported repos.",
+      "items": { "type": "string" }
+    }
+  },
+  "$defs": {
+    "repoImport": {
+      "type": "object",
+      "required": ["url"],
+      "additionalProperties": true,
+      "properties": {
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "description": "HTTPS Git repository URL (e.g. https://github.com/owner/repo)."
+        },
+        "branch": {
+          "type": "string",
+          "description": "Target branch to sync (defaults to repo default branch, e.g. mistress or main)."
+        },
+        "label": {
+          "type": "string",
+          "description": "Short human-readable display badge for this repository (defaults to repo name)."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["rw", "ro"],
+          "default": "rw",
+          "description": "Write access mode: 'rw' allows local commits & pushes; 'ro' is read-only overlay."
+        },
+        "file": {
+          "type": "string",
+          "default": "ueue-media-tracking.json",
+          "description": "Path to the tracking JSON file inside this repository."
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Optional handle override stamped in `by` on new votes/consumptions in this repo (defaults to GitHub login)."
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Set false to temporarily keep an import in config without mounting/syncing it."
+        }
+      }
+    }
+  }
+}

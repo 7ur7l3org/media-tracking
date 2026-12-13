@@ -5,6 +5,7 @@ import { getConfig } from '../site/js/yew/config.js';
 import { createTransport } from '../site/js/yew/transport.js';
 import { createSparqlClient } from '../site/js/yew/sparql.js';
 import { createHierarchyService } from '../site/js/yew/hierarchy.js';
+import { resolveRepoDag, mergeContentRepos } from '../site/js/yew/repos.js';
 
 function assert(cond, msg) {
   if (!cond) throw new Error(`Assertion failed: ${msg}`);
@@ -75,4 +76,75 @@ Deno.test('regression QIDs resolve cleanly (Q131329005, Q28856068, Q662)', async
     assert(h.entity === qid, `entity mismatch for ${qid}`);
     assert(Array.isArray(h.structure.trees), `trees missing for ${qid}`);
   }
+});
+
+Deno.test('resolveRepoDag walks recursive imports, stops cycles, and clamps ro mode', async () => {
+  const configs = {
+    'https://github.com/7ur7l3org/ueue-tracking-content-7ur': {
+      imports: [
+        { url: 'https://github.com/7ur7l3org/ueue-trakt-import-7ur', mode: 'ro', label: 'trakt' },
+      ],
+    },
+    'https://github.com/7ur7l3org/ueue-trakt-import-7ur': {
+      imports: [
+        // Attempt to escalate back to rw from inside an ro repo — must stay clamped to ro!
+        { url: 'https://github.com/community/public-lists', mode: 'rw', label: 'community' },
+        // Cycle back to root content repo — must be skipped!
+        { url: 'https://github.com/7ur7l3org/ueue-tracking-content-7ur', mode: 'rw' },
+      ],
+    },
+    'https://github.com/community/public-lists': {
+      imports: [],
+    },
+  };
+
+  const dag = await resolveRepoDag({
+    rootImports: [{ url: 'https://github.com/7ur7l3org/ueue-tracking-content-7ur', mode: 'rw', label: 'personal' }],
+    readRepoConfig: async (r) => configs[r.url] || null,
+  });
+
+  assert(dag.repos.length === 3, `expected 3 repos, got ${dag.repos.length}`);
+  assert(dag.repos[0].label === 'personal' && dag.repos[0].mode === 'rw', 'personal should be rw');
+  assert(dag.repos[1].label === 'trakt' && dag.repos[1].mode === 'ro' && dag.repos[1].depth === 1, 'trakt should be ro depth 1');
+  assert(dag.repos[2].label === 'community' && dag.repos[2].mode === 'ro' && dag.repos[2].depth === 2, 'transitive child of ro must be clamped to ro');
+  assert(dag.cycles.length === 1, `expected 1 cycle detected, got ${dag.cycles.length}`);
+});
+
+Deno.test('mergeContentRepos combines rw + ro repos with provenance and queue ownership', () => {
+  const rPersonal = { slug: '7ur7l3org__personal', url: 'https://github.com/7ur7l3org/personal', label: 'personal', mode: 'rw' };
+  const rTrakt = { slug: '7ur7l3org__trakt', url: 'https://github.com/7ur7l3org/trakt', label: 'trakt', mode: 'ro' };
+  const docPersonal = {
+    meta: { queues: ['watchlist', 'equeue'] },
+    media: {
+      'http://www.wikidata.org/entity/Q1': {
+        meta: { title: 'Test Film', description: '2025 film' },
+        consumptions: [{ when: '2026-01-02T00:00:00.000Z', note: 'rewatch', by: '7ur7l3' }],
+        'queue-votes': { watchlist: [{ when: '2026-01-01T00:00:00.000Z', note: 'p', by: '7ur7l3' }] },
+      },
+    },
+  };
+  const docTrakt = {
+    meta: { queues: ['watchlist', 'trakt-unresolved'] },
+    media: {
+      'http://www.wikidata.org/entity/Q1': {
+        meta: { title: 'Test Film', description: '' },
+        consumptions: [{ when: '2020-05-01T00:00:00.000Z', note: 'imported from trakt' }],
+        'queue-votes': { watchlist: [{ when: '2019-01-01T00:00:00.000Z', note: 'old trakt' }] },
+      },
+    },
+  };
+
+  const merged = mergeContentRepos([
+    { repo: rPersonal, doc: docPersonal },
+    { repo: rTrakt, doc: docTrakt },
+  ]);
+
+  const item = merged.media['http://www.wikidata.org/entity/Q1'];
+  assert(item.consumptions.length === 2, 'expected 2 merged consumptions');
+  assert(item.consumptions[0]._repo === rTrakt.slug && item.consumptions[0]._repoMode === 'ro', 'oldest consumption should be trakt ro');
+  assert(item.consumptions[1]._repo === rPersonal.slug && item.consumptions[1].by === '7ur7l3', 'newest consumption should be personal rw');
+  assert(item['queue-votes'].watchlist.length === 2, 'expected 2 merged watchlist votes');
+  assert(merged.meta.queueOwners.watchlist.length === 2, 'watchlist owned by both repos');
+  assert(merged.meta.queueOwners.equeue.length === 1 && merged.meta.queueOwners.equeue[0] === rPersonal.slug, 'equeue owned only by personal');
+  assert(merged.meta.repos.length === 2, 'expected 2 repo stat entries');
 });

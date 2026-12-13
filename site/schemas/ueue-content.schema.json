@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ueue.7ur.it/schemas/ueue-content.schema.json",
+  "title": "ueue-media-tracking.json",
+  "description": "Plain-JSON media tracking content repository format for ueue.",
+  "type": "object",
+  "required": ["media", "meta"],
+  "additionalProperties": true,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "format": "uri"
+    },
+    "meta": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "queues": {
+          "type": "array",
+          "description": "Declared queue names owned by this repository.",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "media": {
+      "type": "object",
+      "description": "Tracked entities keyed by canonical URI (e.g. http://www.wikidata.org/entity/Q123).",
+      "additionalProperties": {
+        "$ref": "#/$defs/mediaRecord"
+      }
+    }
+  },
+  "$defs": {
+    "mediaRecord": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "meta": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "title": { "type": "string" },
+            "description": { "type": "string" }
+          }
+        },
+        "notes": { "type": "string" },
+        "consumptions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/consumption" }
+        },
+        "queue-votes": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": { "$ref": "#/$defs/queueVote" }
+          }
+        }
+      }
+    },
+    "consumption": {
+      "type": "object",
+      "required": ["when"],
+      "additionalProperties": true,
+      "properties": {
+        "when": { "type": "string", "format": "date-time" },
+        "note": { "type": "string" },
+        "rating": { "type": ["number", "null"] },
+        "by": {
+          "type": "string",
+          "description": "Contributor handle (GitHub login or per-repo authorName override)."
+        }
+      }
+    },
+    "queueVote": {
+      "type": "object",
+      "required": ["when"],
+      "additionalProperties": true,
+      "properties": {
+        "when": { "type": "string", "format": "date-time" },
+        "note": { "type": "string" },
+        "by": {
+          "type": "string",
+          "description": "Contributor handle (GitHub login or per-repo authorName override)."
+        }
+      }
+    }
+  }
+}

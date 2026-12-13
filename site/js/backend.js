@@ -1,306 +1,373 @@
 /* js/backend.js */
 
 /**
- * Loads the backend JSON data from the Git repo cloned into LightningFS.
- * The file used is "ueue-media-tracking.json" located at the root of the repo.
- * We now expect a structure with "media" and "meta" keys.
- * This version does not wait for the Git clone/fetch operation, so Wikidata fetches
- * can start immediately. If the file does not exist, it is created with the default structure,
- * and a commit/push is triggered asynchronously.
+ * Multi-Repo Tracking Backend & Unified Roll-up.
+ *
+ * - Reads `ueue-media-tracking.json` (or configured `file`) from every mounted
+ *   content repository in LightningFS (`/repos/<slug>/<file>`).
+ * - Builds a unified in-memory roll-up via `window.yew.repos.mergeContentRepos`,
+ *   tagging each consumption & queue vote with `_repo`, `_repoLabel`, `_repoMode`,
+ *   and `_rawIndex` (in-memory only, never written to disk).
+ * - All mutations use `mutateRepo(slug, mutator, commitMessage)` which acquires
+ *   that repo's independent cross-tab lock (`ueue-git-lock:<slug>`), re-reads
+ *   fresh JSON from disk, stamps `by` from GitHub login (or repo `authorName`),
+ *   writes, rebuilds roll-up, notifies other tabs, commits, and syncs.
  */
-let backendData = null;
+
+const CONTENT_SCHEMA_URL = 'https://ueue.7ur.it/schemas/ueue-content.schema.json';
+const LAST_WRITE_REPO_KEY = 'ueue.lastWriteRepo';
+
+let backendData = { media: {}, meta: { queues: [], queueOwners: {}, repos: [] } };
+window.backendData = backendData;
+
+function getWritableRepos() {
+  const repos = window.gitSync?.getMountedRepos?.() || [];
+  return repos.filter(r => r.mode !== 'ro');
+}
+
+function getDefaultWriteRepo() {
+  const writable = getWritableRepos();
+  if (writable.length === 0) return null;
+  try {
+    const saved = localStorage.getItem(LAST_WRITE_REPO_KEY);
+    if (saved) {
+      const match = writable.find(r => r.slug === saved);
+      if (match) return match;
+    }
+  } catch {}
+  return writable[0];
+}
+
+function setLastWriteRepo(slug) {
+  if (!slug) return;
+  try { localStorage.setItem(LAST_WRITE_REPO_KEY, slug); } catch {}
+}
+
+function getAuthorHandle(repoDesc, login) {
+  return (repoDesc?.authorName || login?.user?.login || '').trim();
+}
+
+function fallbackMergeRepos(repoDocs) {
+  if (window.yew?.repos?.mergeContentRepos) {
+    return window.yew.repos.mergeContentRepos(repoDocs);
+  }
+  // Minimal inline fallback if bridge.js hasn't loaded yet
+  const first = repoDocs[0]?.doc;
+  if (first) {
+    return {
+      media: first.media || {},
+      meta: {
+        queues: Array.isArray(first.meta?.queues) ? first.meta.queues : [],
+        queueOwners: {},
+        repos: repoDocs.map(x => x.repo),
+      },
+    };
+  }
+  return { media: {}, meta: { queues: [], queueOwners: {}, repos: [] } };
+}
 
 async function loadBackendData() {
   const login = typeof getLogin === 'function' ? await getLogin() : window.currentLogin;
   if (!login || !login.token) {
-    backendData = { media: {}, meta: { queues: [] } };
+    backendData = { media: {}, meta: { queues: [], queueOwners: {}, repos: [] } };
     window.backendData = backendData;
     return backendData;
   }
   window.currentLogin = login;
-  const filePath = gitSync.repoDir + '/ueue-media-tracking.json';
-  let fileContent;
-  try {
-    fileContent = await gitSync.pfs.readFile(filePath, 'utf8');
-  } catch (err) {
-    if (err && err.code && err.code !== 'ENOENT') {
-      console.error("Error reading ueue-media-tracking.json:", err);
-      backendData = backendData || { media: {}, meta: { queues: [] } };
-      window.backendData = backendData;
-      return backendData;
+
+  const repos = window.gitSync?.getMountedRepos?.() || [];
+  const repoDocs = [];
+
+  for (const repoDesc of repos) {
+    const dir = gitSync.getRepoDir(repoDesc);
+    const filePath = `${dir}/${repoDesc.file || 'ueue-media-tracking.json'}`;
+    let fileContent = null;
+    try {
+      fileContent = await gitSync.pfs.readFile(filePath, 'utf8');
+    } catch (err) {
+      if (err && err.code === 'ENOENT') {
+        // Check if cloned; never create stub before initial clone, and never write to ro repos
+        let hasGit = false;
+        try { await gitSync.pfs.stat(dir + '/.git'); hasGit = true; } catch {}
+        if (hasGit && repoDesc.mode !== 'ro') {
+          const emptyDoc = { $schema: CONTENT_SCHEMA_URL, media: {}, meta: { queues: [] } };
+          repoDocs.push({ repo: repoDesc, doc: emptyDoc });
+        }
+        continue;
+      }
+      console.error(`Error reading ${filePath}:`, err);
+      continue;
     }
-    // Check if the git repo has even been cloned yet — NEVER create an empty stub before initial clone!
-    let hasGit = false;
-    try { await gitSync.pfs.stat(gitSync.repoDir + '/.git'); hasGit = true; } catch {}
-    if (!hasGit) {
-      backendData = { media: {}, meta: { queues: [] } };
-      window.backendData = backendData;
-      return backendData;
+    try {
+      const parsed = JSON.parse(fileContent);
+      repoDocs.push({ repo: repoDesc, doc: parsed });
+    } catch (parseErr) {
+      // NEVER overwrite a corrupt JSON file with an empty init!
+      console.error(`${filePath} has invalid JSON — refusing to overwrite:`, parseErr);
+      if (typeof updateGitSyncStatus === 'function') {
+        updateGitSyncStatus(`Error: ${repoDesc.label} has invalid JSON (not overwritten).`, true);
+      }
     }
-    console.warn("ueue-media-tracking.json not found in cloned repo – initializing new file.");
-    backendData = { media: {}, meta: { queues: [] } };
-    window.backendData = backendData;
-    await gitSync.pfs.writeFile(filePath, JSON.stringify(backendData, null, 2) + "\n", 'utf8');
-    if (window.gitSync?.commitAndSync) {
-      window.gitSync.commitAndSync("Initial commit: Created ueue-media-tracking.json")
-        .catch(e => console.error("Error during initial commit/push:", e));
-    }
-    return backendData;
   }
-  try {
-    backendData = JSON.parse(fileContent);
-  } catch (parseErr) {
-    // NEVER overwrite a corrupt JSON file with an empty init!
-    console.error("ueue-media-tracking.json has invalid JSON — refusing to overwrite:", parseErr);
-    if (typeof updateGitSyncStatus === 'function') {
-      updateGitSyncStatus("Error: ueue-media-tracking.json has invalid JSON (not overwritten).", true);
-    }
-    backendData = backendData || { media: {}, meta: { queues: [] } };
-  }
+
+  backendData = fallbackMergeRepos(repoDocs);
   window.backendData = backendData;
   return backendData;
 }
 
 /**
- * Atomic cross-tab read-modify-write transaction on /repo/ueue-media-tracking.json.
- * Acquires the exclusive cross-tab navigator.locks lock, ensures the repo is cloned,
- * re-reads the latest JSON fresh from LightningFS (NEVER commits stale per-tab RAM!),
- * applies `mutator(freshData)`, writes, commits, notifies other tabs, and syncs.
+ * Atomic cross-tab read-modify-write transaction on a single writable content repo.
+ * Acquires `ueue-git-lock:<slug>`, re-reads fresh JSON from LightningFS, applies
+ * `mutator(freshDoc, repoDesc, authorHandle)`, writes, rebuilds roll-up, notifies
+ * other tabs, commits, and syncs just that repo.
  */
-async function mutateBackend(mutator, commitMessage) {
+async function mutateRepo(repoSlug, mutator, commitMessage) {
   const login = typeof getLogin === 'function' ? await getLogin() : window.currentLogin;
   if (!login || !login.token) {
-    throw new Error("Not signed in");
+    throw new Error('Not signed in');
   }
-  return gitSync.withGitLock(async () => {
-    // Ensure local repo exists before mutating (never write into an uncloned directory)
+  window.currentLogin = login;
+
+  const repoDesc = (repoSlug ? gitSync.getMountedRepo(repoSlug) : null) || getDefaultWriteRepo();
+  if (!repoDesc) {
+    throw new Error('No writable content repository mounted');
+  }
+  if (repoDesc.mode === 'ro') {
+    throw new Error(`Repository "${repoDesc.label}" is read-only`);
+  }
+
+  return gitSync.withRepoLock(repoDesc.slug, async () => {
+    const dir = gitSync.getRepoDir(repoDesc);
+    const filePath = `${dir}/${repoDesc.file || 'ueue-media-tracking.json'}`;
+
     let hasGit = false;
-    try { await gitSync.pfs.stat(gitSync.repoDir + '/.git'); hasGit = true; } catch {}
+    try { await gitSync.pfs.stat(dir + '/.git'); hasGit = true; } catch {}
     if (!hasGit) {
-      await gitSync.cloneOrFetchUpdates();
+      await gitSync.cloneOrFetchRepo(repoDesc, login);
     }
 
-    const filePath = gitSync.repoDir + '/ueue-media-tracking.json';
     let freshData;
     try {
       const raw = await gitSync.pfs.readFile(filePath, 'utf8');
       freshData = JSON.parse(raw);
     } catch (err) {
       if (err && err.code === 'ENOENT') {
-        freshData = { media: {}, meta: { queues: [] } };
+        freshData = { $schema: CONTENT_SCHEMA_URL, media: {}, meta: { queues: [] } };
       } else {
-        throw new Error("Refusing to mutate invalid ueue-media-tracking.json: " + (err?.message || err));
+        throw new Error(`Refusing to mutate invalid ${repoDesc.file}: ` + (err?.message || err));
       }
     }
     if (!freshData.media) freshData.media = {};
     if (!freshData.meta) freshData.meta = { queues: [] };
 
-    const changed = mutator(freshData);
+    const author = getAuthorHandle(repoDesc, login);
+    const changed = mutator(freshData, repoDesc, author);
     if (changed === false) {
-      backendData = freshData;
-      window.backendData = freshData;
       return false;
     }
 
-    backendData = freshData;
-    window.backendData = freshData;
-    await gitSync.pfs.writeFile(filePath, JSON.stringify(freshData, null, 2) + "\n", 'utf8');
+    await gitSync.pfs.writeFile(filePath, JSON.stringify(freshData, null, 2) + '\n', 'utf8');
+    await loadBackendData();
     document.dispatchEvent(new Event('backendUpdated'));
-    gitSync.broadcastRepoUpdated?.("mutation");
-    await gitSync.commitChanges(commitMessage);
-    await gitSync.syncRepoUnlocked();
+    gitSync.broadcastRepoUpdated?.('mutation', repoDesc.slug);
+    await gitSync.commitChangesInRepo(repoDesc, commitMessage, login);
+    await gitSync.syncSingleRepoUnlocked(repoDesc, login);
     return true;
   });
 }
 
+// Back-compat alias targeting the default writable repo
+async function mutateBackend(mutator, commitMessage) {
+  const def = getDefaultWriteRepo();
+  return mutateRepo(def?.slug || null, mutator, commitMessage);
+}
+
 function ensureMediaEntryIn(doc, qid) {
   if (!doc.media) doc.media = {};
-  const key = "http://www.wikidata.org/entity/" + qid;
+  const key = 'http://www.wikidata.org/entity/' + qid;
   if (!doc.media[key]) {
     doc.media[key] = {
       meta: {},
-      notes: "",
+      notes: '',
       consumptions: [],
-      "queue-votes": {}
+      'queue-votes': {},
     };
   }
   return key;
 }
 
 function sanitizeMediaRecordIn(doc, qid, entity) {
-  const key = "http://www.wikidata.org/entity/" + qid;
+  const key = 'http://www.wikidata.org/entity/' + qid;
   if (!doc.media || !doc.media[key]) return;
   const record = doc.media[key];
   if (entity) {
     record.meta.title = (entity.labels && entity.labels.en) ? entity.labels.en.value : qid;
-    record.meta.description = (entity.descriptions && entity.descriptions.en) ? entity.descriptions.en.value : "";
+    record.meta.description = (entity.descriptions && entity.descriptions.en) ? entity.descriptions.en.value : '';
   }
-  for (const queue in record["queue-votes"]) {
-    if (!Array.isArray(record["queue-votes"][queue]) || record["queue-votes"][queue].length === 0) {
-      delete record["queue-votes"][queue];
+  for (const queue in record['queue-votes']) {
+    if (!Array.isArray(record['queue-votes'][queue]) || record['queue-votes'][queue].length === 0) {
+      delete record['queue-votes'][queue];
     }
   }
 }
 
 /**
- * Legacy helpers kept for compatibility; all mutations should use mutateBackend().
- */
-async function saveBackendData() {
-  const filePath = gitSync.repoDir + '/ueue-media-tracking.json';
-  await gitSync.pfs.writeFile(filePath, JSON.stringify(backendData, null, 2) + "\n", 'utf8');
-  window.backendData = backendData;
-  document.dispatchEvent(new Event('backendUpdated'));
-  gitSync.broadcastRepoUpdated?.("save");
-}
-
-function ensureMediaEntry(qid) {
-  if (!backendData) backendData = { media: {}, meta: { queues: [] } };
-  return ensureMediaEntryIn(backendData, qid);
-}
-
-function sanitizeMediaRecord(qid, entity) {
-  if (backendData) sanitizeMediaRecordIn(backendData, qid, entity);
-}
-
-/**
- * Records viewed entity metadata safely inside the cross-tab lock (no-op if title already saved).
+ * Records viewed entity metadata safely inside the lock (no-op if title already saved
+ * in any mounted repo or if no writable repo is mounted).
  */
 async function recordViewedEntity(qid, title, description) {
-  return mutateBackend((doc) => {
-    const key = "http://www.wikidata.org/entity/" + qid;
+  const key = 'http://www.wikidata.org/entity/' + qid;
+  if (backendData?.media?.[key]?.meta?.title) return false;
+  const def = getDefaultWriteRepo();
+  if (!def) return false;
+  return mutateRepo(def.slug, (doc) => {
     if (doc.media[key]?.meta?.title) return false;
     ensureMediaEntryIn(doc, qid);
     doc.media[key].meta.title = title;
-    doc.media[key].meta.description = description || "";
+    doc.media[key].meta.description = description || '';
     return true;
   }, `Viewed ${qid} (${title})`);
 }
 
-/**
- * Adds a new consumption entry for the given QID (clobber-proof read-modify-write).
- */
-async function addNewConsumption(qid, note) {
-  await mutateBackend((doc) => {
+async function addNewConsumption(qid, note, repoSlug = null) {
+  const target = (repoSlug ? gitSync.getMountedRepo(repoSlug) : null) || getDefaultWriteRepo();
+  if (!target) throw new Error('No writable content repository mounted');
+  setLastWriteRepo(target.slug);
+  await mutateRepo(target.slug, (doc, _repo, author) => {
     const key = ensureMediaEntryIn(doc, qid);
-    doc.media[key].consumptions.push({
+    const entry = {
       when: new Date().toISOString(),
-      note: note || "",
-      rating: null
-    });
-    sanitizeMediaRecordIn(doc, qid);
+      note: note || '',
+      rating: null,
+    };
+    if (author) entry.by = author;
+    doc.media[key].consumptions.push(entry);
+    sanitizeMediaRecordIn(doc, qid, window.currentEntity?.id === qid ? window.currentEntity : null);
     return true;
-  }, "Added new consumption for " + qid);
+  }, 'Added new consumption for ' + qid);
 }
 
-/**
- * Removes a consumption entry (by index) for the given QID (clobber-proof read-modify-write).
- */
-async function removeConsumption(qid, index) {
-  await mutateBackend((doc) => {
-    const key = "http://www.wikidata.org/entity/" + qid;
-    if (!doc.media?.[key]?.consumptions || index < 0 || index >= doc.media[key].consumptions.length) return false;
-    doc.media[key].consumptions.splice(index, 1);
+async function removeConsumption(qid, rawIndex, repoSlug = null) {
+  await mutateRepo(repoSlug, (doc) => {
+    const key = 'http://www.wikidata.org/entity/' + qid;
+    if (!doc.media?.[key]?.consumptions || rawIndex < 0 || rawIndex >= doc.media[key].consumptions.length) return false;
+    doc.media[key].consumptions.splice(rawIndex, 1);
     sanitizeMediaRecordIn(doc, qid);
     return true;
-  }, "Removed consumption #" + index + " for " + qid);
+  }, 'Removed consumption #' + rawIndex + ' for ' + qid);
 }
 
-/**
- * Adds a new queue vote for the given QID into the specified queue (clobber-proof read-modify-write).
- */
-async function addNewQueueVote(qid, queueName, note) {
-  await mutateBackend((doc) => {
+async function addNewQueueVote(qid, queueName, note, repoSlug = null) {
+  const target = (repoSlug ? gitSync.getMountedRepo(repoSlug) : null) || getDefaultWriteRepo();
+  if (!target) throw new Error('No writable content repository mounted');
+  await mutateRepo(target.slug, (doc, _repo, author) => {
     const key = ensureMediaEntryIn(doc, qid);
-    if (!doc.media[key]["queue-votes"][queueName]) {
-      doc.media[key]["queue-votes"][queueName] = [];
+    if (!doc.media[key]['queue-votes'][queueName]) {
+      doc.media[key]['queue-votes'][queueName] = [];
     }
-    doc.media[key]["queue-votes"][queueName].push({
+    const entry = {
       when: new Date().toISOString(),
-      note: note || ""
-    });
-    sanitizeMediaRecordIn(doc, qid);
+      note: note || '',
+    };
+    if (author) entry.by = author;
+    doc.media[key]['queue-votes'][queueName].push(entry);
+    sanitizeMediaRecordIn(doc, qid, window.currentEntity?.id === qid ? window.currentEntity : null);
     return true;
-  }, "Added new queue vote (" + queueName + ") for " + qid);
+  }, 'Added new queue vote (' + queueName + ') for ' + qid);
 }
 
-/**
- * Removes a queue vote entry for the given QID (clobber-proof read-modify-write).
- */
-async function removeQueueVote(qid, queueName, index) {
-  await mutateBackend((doc) => {
-    const key = "http://www.wikidata.org/entity/" + qid;
-    const arr = doc.media?.[key]?.["queue-votes"]?.[queueName];
-    if (!Array.isArray(arr) || index < 0 || index >= arr.length) return false;
-    arr.splice(index, 1);
+async function removeQueueVote(qid, queueName, rawIndex, repoSlug = null) {
+  await mutateRepo(repoSlug, (doc) => {
+    const key = 'http://www.wikidata.org/entity/' + qid;
+    const arr = doc.media?.[key]?.['queue-votes']?.[queueName];
+    if (!Array.isArray(arr) || rawIndex < 0 || rawIndex >= arr.length) return false;
+    arr.splice(rawIndex, 1);
     sanitizeMediaRecordIn(doc, qid);
     return true;
-  }, "Removed queue vote #" + index + " from (" + queueName + ") for " + qid);
+  }, 'Removed queue vote #' + rawIndex + ' from (' + queueName + ') for ' + qid);
 }
 
-/**
- * Adds a new named queue to the global meta.queues (clobber-proof read-modify-write).
- */
-async function addNewQueue(queueName) {
-  const clean = (queueName || "").trim();
+async function addNewQueue(queueName, repoSlug = null) {
+  const clean = (queueName || '').trim();
   if (!clean) return;
-  await mutateBackend((doc) => {
+  await mutateRepo(repoSlug, (doc) => {
     if (!doc.meta) doc.meta = { queues: [] };
     if (!Array.isArray(doc.meta.queues)) doc.meta.queues = [];
     if (doc.meta.queues.includes(clean)) return false;
     doc.meta.queues.push(clean);
     return true;
-  }, "Added new queue: " + clean);
+  }, 'Added new queue: ' + clean);
+}
+
+function escapeHtmlAttr(s) {
+  return String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 /**
- * Renders the backend details for the given QID.
- * The "Add new consumption" form and the "Add new queue vote" form are each rendered in a single-row div.
+ * Renders the backend tracking details for the given QID across all mounted content repos.
  */
 function renderBackendDetails(qid) {
-  // Core yew mode (logged out): keep the entity page 100% clean without tracking chrome.
   if (!window.currentLogin || !window.currentLogin.token) {
-    return "";
+    return '';
   }
-  const key = "http://www.wikidata.org/entity/" + qid;
-  const data = (backendData.media && backendData.media[key])
+  const key = 'http://www.wikidata.org/entity/' + qid;
+  const data = (backendData?.media && backendData.media[key])
     ? backendData.media[key]
-    : { meta: {}, consumptions: [], "queue-votes": {} };
+    : { meta: {}, consumptions: [], 'queue-votes': {} };
+
+  const allRepos = gitSync.getMountedRepos();
+  const writableRepos = getWritableRepos();
+  const multiRepo = allRepos.length > 1;
+  const defaultWrite = getDefaultWriteRepo();
 
   const consumptionCount = Array.isArray(data.consumptions) ? data.consumptions.length : 0;
-  const qVotesObj = data["queue-votes"] || {};
+  const qVotesObj = data['queue-votes'] || {};
   const queueVoteCount = Object.values(qVotesObj).reduce((acc, arr) => acc + (Array.isArray(arr) ? arr.length : 0), 0);
 
   const pills = [];
-  if (consumptionCount > 0) {
-    pills.push(`<span class="pill-consumed">${consumptionCount} consumed</span>`);
-  }
-  if (queueVoteCount > 0) {
-    pills.push(`<span class="pill-queued">${queueVoteCount} queued</span>`);
-  }
-  if (pills.length === 0) {
-    pills.push(`<span class="section-count">not tracked</span>`);
-  }
+  if (consumptionCount > 0) pills.push(`<span class="pill-consumed">${consumptionCount} consumed</span>`);
+  if (queueVoteCount > 0) pills.push(`<span class="pill-queued">${queueVoteCount} queued</span>`);
+  if (pills.length === 0) pills.push(`<span class="section-count">not tracked</span>`);
 
-  // Keep history open if user already had it expanded on this entity (e.g. after deleting an entry)
   const wasOpen = document.getElementById('trackingDetails')?.open && window._lastTrackingQid === qid;
   window._lastTrackingQid = qid;
 
-  let queueOptions = "";
-  if (backendData.meta && Array.isArray(backendData.meta.queues)) {
-    backendData.meta.queues.forEach(qName => {
-      queueOptions += `<option value="${qName}">${qName}</option>`;
-    });
+  // Build writable queue options: value = "<repoSlug>::<queueName>"
+  const queueOwners = backendData?.meta?.queueOwners || {};
+  const writableSlugSet = new Set(writableRepos.map(r => r.slug));
+  const queueChoices = [];
+  for (const [qName, ownerSlugs] of Object.entries(queueOwners)) {
+    const rwOwners = ownerSlugs.filter(s => writableSlugSet.has(s));
+    for (const slug of rwOwners) {
+      const r = allRepos.find(x => x.slug === slug);
+      const disambig = rwOwners.length > 1 || (writableRepos.length > 1 && r);
+      queueChoices.push({
+        value: `${slug}::${qName}`,
+        label: disambig ? `${qName} (${r?.label || slug})` : qName,
+      });
+    }
   }
-  queueOptions += `<option value="new">-- new queue --</option>`;
+  queueChoices.sort((a, b) => a.label.localeCompare(b.label));
 
-  let html = `<div id="backendDetails">
-    <div class="properties-toolbar">
-      <span class="section-label">Tracking</span>
-    </div>
-    <div class="tracking-panel">
+  let queueOptions = queueChoices
+    .map(c => `<option value="${escapeHtmlAttr(c.value)}">${escapeHtmlAttr(c.label)}</option>`)
+    .join('');
+  if (writableRepos.length > 0) {
+    queueOptions += `<option value="new">-- new queue --</option>`;
+  }
+
+  const consumeRepoSelect = writableRepos.length > 1
+    ? `<select id="consumeRepoSelector" title="Target repository">${writableRepos.map(r => `<option value="${escapeHtmlAttr(r.slug)}"${r.slug === defaultWrite?.slug ? ' selected' : ''}>${escapeHtmlAttr(r.label)}</option>`).join('')}</select>`
+    : '';
+  const newQueueRepoSelect = writableRepos.length > 1
+    ? `<select id="newQueueRepoSelector" title="Repository for new queue">${writableRepos.map(r => `<option value="${escapeHtmlAttr(r.slug)}"${r.slug === defaultWrite?.slug ? ' selected' : ''}>${escapeHtmlAttr(r.label)}</option>`).join('')}</select>`
+    : '';
+
+  const quickLogHtml = writableRepos.length > 0 ? `
     <div class="quick-log-bar">
       <div class="quick-log-row">
         <span class="quick-log-label">Consume</span>
+        ${consumeRepoSelect}
         <input type="text" id="newConsumptionInput" placeholder="optional note…">
         <button type="button" id="addConsumptionBtn">+ Log</button>
       </div>
@@ -308,14 +375,22 @@ function renderBackendDetails(qid) {
         <span class="quick-log-label">Queue</span>
         <select id="newQueueSelector">${queueOptions}</select>
         <span id="newQueueNameContainer" class="hidden">
+          ${newQueueRepoSelect}
           <input type="text" id="newQueueName" placeholder="new queue name">
           <button type="button" id="addNewQueueBtn">Add Queue</button>
         </span>
         <input type="text" id="newQueueNote" placeholder="optional note…">
         <button type="button" id="addQueueVoteBtn">+ Vote</button>
       </div>
+    </div>` : `<div class="quick-log-bar"><span class="small-id">All mounted repositories are read-only.</span></div>`;
+
+  let html = `<div id="backendDetails">
+    <div class="properties-toolbar">
+      <span class="section-label">Tracking</span>
     </div>
-    <details id="trackingDetails" class="tracking-history-details"${wasOpen ? " open" : ""}>
+    <div class="tracking-panel">
+    ${quickLogHtml}
+    <details id="trackingDetails" class="tracking-history-details"${wasOpen ? ' open' : ''}>
       <summary>
         <span class="summary-left">
           <span class="section-label">History</span>
@@ -326,16 +401,6 @@ function renderBackendDetails(qid) {
       </summary>
       <div class="tracking-body">`;
 
-  // Consumptions Table
-  html += `<table class="backend-table consumptions-table">
-              <thead>
-                <tr>
-                  <th>Consumptions</th>
-                  <th>Note</th>
-                  <th>Delete</th>
-                </tr>
-              </thead>
-              <tbody>`;
   const formatAlignedTimestamp = (iso) => {
     const d = new Date(iso);
     if (isNaN(d)) return String(iso || '');
@@ -349,26 +414,50 @@ function renderBackendDetails(qid) {
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(h12)}:${p(d.getMinutes())}:${p(d.getSeconds())} ${ampm}${tz ? ' ' + tz : ''}`;
   };
 
+  const renderBadges = (entry) => {
+    const parts = [];
+    if (multiRepo && entry._repoLabel) {
+      parts.push(`<span class="repo-badge${entry._repoMode === 'ro' ? ' repo-badge-ro' : ''}">${escapeHtmlAttr(entry._repoLabel)}</span>`);
+    }
+    if (entry.by) {
+      parts.push(`<span class="by-badge">@${escapeHtmlAttr(entry.by)}</span>`);
+    }
+    return parts.length ? ' ' + parts.join(' ') : '';
+  };
+
+  // Consumptions Table
+  html += `<table class="backend-table consumptions-table">
+              <thead>
+                <tr>
+                  <th>Consumptions</th>
+                  <th>Note</th>
+                  <th>Delete</th>
+                </tr>
+              </thead>
+              <tbody>`;
   if (data.consumptions && data.consumptions.length > 0) {
     data.consumptions.forEach((consumption, idx) => {
       const d = new Date(consumption.when);
       const aligned = formatAlignedTimestamp(consumption.when);
-      const longDate = d.toLocaleString('en-US', { timeZoneName: 'short' });
+      const longDate = isNaN(d) ? '' : d.toLocaleString('en-US', { timeZoneName: 'short' });
+      const rawIdx = typeof consumption._rawIndex === 'number' ? consumption._rawIndex : idx;
+      const isRo = consumption._repoMode === 'ro';
+      const deleteCell = isRo
+        ? `<span class="small-id">read-only</span>`
+        : `<span class="delete-guard">
+             <input type="checkbox" class="delete-unlock" title="Check to unlock delete">
+             <button type="button" class="deleteConsumptionBtn delete-confirm-btn" data-repo="${escapeHtmlAttr(consumption._repo || '')}" data-index="${rawIdx}" disabled>Delete</button>
+           </span>`;
       html += `<tr class="consumptionRow">
-                 <td class="consumption-date-cell"><span class="pill-consumed" title="${longDate}">${aligned}</span></td>
-                 <td>${consumption.note}</td>
-                 <td>
-                   <span class="delete-guard">
-                     <input type="checkbox" class="delete-unlock" title="Check to unlock delete">
-                     <button type="button" class="deleteConsumptionBtn delete-confirm-btn" data-index="${idx}" disabled>Delete</button>
-                   </span>
-                 </td>
+                 <td class="consumption-date-cell"><span class="pill-consumed" title="${escapeHtmlAttr(longDate)}">${aligned}</span>${renderBadges(consumption)}</td>
+                 <td>${escapeHtmlAttr(consumption.note || '')}</td>
+                 <td>${deleteCell}</td>
                </tr>`;
     });
   } else {
     html += `<tr class="consumptionRow"><td colspan="3"><em>No consumptions recorded.</em></td></tr>`;
   }
-  html += "</tbody></table>";
+  html += '</tbody></table>';
 
   // Queue Votes Table
   html += `<table class="backend-table queue-votes-table">
@@ -380,26 +469,29 @@ function renderBackendDetails(qid) {
                 </tr>
               </thead>
               <tbody>`;
-  const qVotes = data["queue-votes"];
+  const qVotes = data['queue-votes'];
   if (qVotes && Object.keys(qVotes).length > 0) {
     Object.keys(qVotes).forEach(queueName => {
       html += `<tr class="queueHeaderRow">
-                 <td colspan="3" class="queue-header">${queueName}</td>
+                 <td colspan="3" class="queue-header">${escapeHtmlAttr(queueName)}</td>
                </tr>`;
       if (qVotes[queueName].length > 0) {
         qVotes[queueName].forEach((vote, idx) => {
           const d = new Date(vote.when);
           const aligned = formatAlignedTimestamp(vote.when);
-          const longDate = d.toLocaleString('en-US', { timeZoneName: 'short' });
+          const longDate = isNaN(d) ? '' : d.toLocaleString('en-US', { timeZoneName: 'short' });
+          const rawIdx = typeof vote._rawIndex === 'number' ? vote._rawIndex : idx;
+          const isRo = vote._repoMode === 'ro';
+          const deleteCell = isRo
+            ? `<span class="small-id">read-only</span>`
+            : `<span class="delete-guard">
+                 <input type="checkbox" class="delete-unlock" title="Check to unlock delete">
+                 <button type="button" class="deleteQueueVoteBtn delete-confirm-btn" data-repo="${escapeHtmlAttr(vote._repo || '')}" data-queue="${escapeHtmlAttr(queueName)}" data-index="${rawIdx}" disabled>Delete</button>
+               </span>`;
           html += `<tr class="queueVoteRow">
-                     <td class="consumption-date-cell"><span class="pill-queued" title="${longDate}">${aligned}</span></td>
-                     <td>${vote.note}</td>
-                     <td>
-                       <span class="delete-guard">
-                         <input type="checkbox" class="delete-unlock" title="Check to unlock delete">
-                         <button type="button" class="deleteQueueVoteBtn delete-confirm-btn" data-queue="${queueName}" data-index="${idx}" disabled>Delete</button>
-                       </span>
-                     </td>
+                     <td class="consumption-date-cell"><span class="pill-queued" title="${escapeHtmlAttr(longDate)}">${aligned}</span>${renderBadges(vote)}</td>
+                     <td>${escapeHtmlAttr(vote.note || '')}</td>
+                     <td>${deleteCell}</td>
                    </tr>`;
         });
       } else {
@@ -409,155 +501,154 @@ function renderBackendDetails(qid) {
   } else {
     html += `<tr class="queueVoteRow"><td colspan="3"><em>No queue votes recorded.</em></td></tr>`;
   }
-  html += "</tbody></table>";
+  html += '</tbody></table>';
 
-  html += "</div></details></div></div>";
+  html += '</div></details></div></div>';
   return html;
 }
 
-/**
- * Attaches event handlers to the "Add" and "Delete" buttons in the backend details section.
- * For each operation, a pending status row or update is inserted before refreshing the full view.
- */
+function parseQueueSelection(val) {
+  const idx = String(val || '').indexOf('::');
+  if (idx === -1) return { repoSlug: null, queueName: val };
+  return { repoSlug: val.slice(0, idx), queueName: val.slice(idx + 2) };
+}
+
 function attachAddEntryHandlers(qid) {
-  // 2-step delete unlock tickboxes
-  document.querySelectorAll(".delete-unlock").forEach(cb => {
-    cb.addEventListener("change", function() {
-      const btn = this.closest(".delete-guard")?.querySelector(".delete-confirm-btn");
+  document.querySelectorAll('.delete-unlock').forEach(cb => {
+    cb.addEventListener('change', function() {
+      const btn = this.closest('.delete-guard')?.querySelector('.delete-confirm-btn');
       if (btn) btn.disabled = !this.checked;
     });
   });
 
-  // Add consumption handler.
-  const consumptionBtn = document.getElementById("addConsumptionBtn");
+  const consumptionBtn = document.getElementById('addConsumptionBtn');
   if (consumptionBtn) {
-    consumptionBtn.addEventListener("click", async function() {
-      const input = document.getElementById("newConsumptionInput");
-      const note = input ? input.value.trim() : "";
+    consumptionBtn.addEventListener('click', async function() {
+      const input = document.getElementById('newConsumptionInput');
+      const note = input ? input.value.trim() : '';
+      const repoSlug = document.getElementById('consumeRepoSelector')?.value || null;
       consumptionBtn.disabled = true;
-      consumptionBtn.textContent = "Saving…";
-      updateGitSyncStatus("New consumption: committing & pushing…");
+      consumptionBtn.textContent = 'Saving…';
+      updateGitSyncStatus('New consumption: committing & pushing…');
       try {
-        await addNewConsumption(qid, note);
-        updateGitSyncStatus("New consumption added and synced.", false, "green");
+        await addNewConsumption(qid, note, repoSlug);
+        updateGitSyncStatus('New consumption added and synced.', false, 'green');
         window.refreshEntity(qid);
       } catch (e) {
         console.error(e);
         consumptionBtn.disabled = false;
-        consumptionBtn.textContent = "+ Log";
-        updateGitSyncStatus("Error adding consumption: " + e.message, true);
+        consumptionBtn.textContent = '+ Log';
+        updateGitSyncStatus('Error adding consumption: ' + e.message, true);
       }
     });
   }
 
-  // Delete consumption handler.
-  document.querySelectorAll(".deleteConsumptionBtn").forEach(btn => {
-    btn.addEventListener("click", async function() {
-      const index = parseInt(this.getAttribute("data-index"), 10);
-      const row = this.closest("tr");
-      row.innerHTML = `<td colspan="3"><em>Removing consumption: committing...</em></td>`;
+  document.querySelectorAll('.deleteConsumptionBtn').forEach(btn => {
+    btn.addEventListener('click', async function() {
+      const index = parseInt(this.getAttribute('data-index'), 10);
+      const repoSlug = this.getAttribute('data-repo') || null;
+      const row = this.closest('tr');
+      row.innerHTML = `<td colspan="3"><em>Removing consumption: committing…</em></td>`;
       try {
-        await removeConsumption(qid, index);
-        row.innerHTML = `<td colspan="3"><em>Removing consumption: pushing...</em></td>`;
-        updateGitSyncStatus("Consumption removed and synced.", false, "green");
+        await removeConsumption(qid, index, repoSlug);
+        updateGitSyncStatus('Consumption removed and synced.', false, 'green');
         window.refreshEntity(qid);
       } catch (e) {
         console.error(e);
         row.innerHTML = `<td colspan="3"><em>Error removing consumption.</em></td>`;
-        updateGitSyncStatus("Error removing consumption: " + e.message, true);
+        updateGitSyncStatus('Error removing consumption: ' + e.message, true);
       }
     });
   });
 
-  // Queue Vote Form handlers.
-  const queueSelector = document.getElementById("newQueueSelector");
+  const queueSelector = document.getElementById('newQueueSelector');
   if (queueSelector) {
-    queueSelector.addEventListener("change", function() {
-      if (this.value === "new") {
-        document.getElementById("newQueueNameContainer").classList.remove("hidden");
-      } else {
-        document.getElementById("newQueueNameContainer").classList.add("hidden");
-      }
-    });
+    const toggleNewQueue = () => {
+      const box = document.getElementById('newQueueNameContainer');
+      if (!box) return;
+      if (queueSelector.value === 'new') box.classList.remove('hidden');
+      else box.classList.add('hidden');
+    };
+    queueSelector.addEventListener('change', toggleNewQueue);
+    toggleNewQueue();
   }
-  const newQueueBtn = document.getElementById("addNewQueueBtn");
+
+  const newQueueBtn = document.getElementById('addNewQueueBtn');
   if (newQueueBtn) {
-    newQueueBtn.addEventListener("click", async function() {
-      const newQueueName = document.getElementById("newQueueName").value.trim();
+    newQueueBtn.addEventListener('click', async function() {
+      const newQueueName = document.getElementById('newQueueName').value.trim();
+      const repoSlug = document.getElementById('newQueueRepoSelector')?.value || null;
       if (!newQueueName) {
-        updateGitSyncStatus("Please enter a new queue name.", true);
+        updateGitSyncStatus('Please enter a new queue name.', true);
         return;
       }
-      updateGitSyncStatus("Adding new queue...");
+      updateGitSyncStatus('Adding new queue…');
       try {
-        await addNewQueue(newQueueName);
-        updateGitSyncStatus("New queue added.", false, "green");
-        document.getElementById("newQueueSelector").value = newQueueName;
-        document.getElementById("newQueueName").value = "";
-        document.getElementById("newQueueNameContainer").classList.add("hidden");
+        await addNewQueue(newQueueName, repoSlug);
+        updateGitSyncStatus('New queue added.', false, 'green');
+        document.getElementById('newQueueName').value = '';
+        document.getElementById('newQueueNameContainer').classList.add('hidden');
         window.refreshEntity(qid);
       } catch (e) {
         console.error(e);
-        updateGitSyncStatus("Error adding new queue: " + e.message, true);
+        updateGitSyncStatus('Error adding new queue: ' + e.message, true);
       }
     });
   }
-  const queueVoteBtn = document.getElementById("addQueueVoteBtn");
+
+  const queueVoteBtn = document.getElementById('addQueueVoteBtn');
   if (queueVoteBtn) {
-    queueVoteBtn.addEventListener("click", async function() {
-      const selectedQueue = document.getElementById("newQueueSelector").value;
-      if (selectedQueue === "new") {
-        updateGitSyncStatus("Please add the new queue first.", true);
+    queueVoteBtn.addEventListener('click', async function() {
+      const rawVal = document.getElementById('newQueueSelector')?.value;
+      if (!rawVal || rawVal === 'new') {
+        updateGitSyncStatus('Please add the new queue first.', true);
         return;
       }
-      const note = document.getElementById("newQueueNote").value.trim();
+      const { repoSlug, queueName } = parseQueueSelection(rawVal);
+      const note = document.getElementById('newQueueNote').value.trim();
       queueVoteBtn.disabled = true;
-      queueVoteBtn.textContent = "Saving…";
-      updateGitSyncStatus("New queue vote: committing & pushing…");
+      queueVoteBtn.textContent = 'Saving…';
+      updateGitSyncStatus('New queue vote: committing & pushing…');
       try {
-        await addNewQueueVote(qid, selectedQueue, note);
-        updateGitSyncStatus("New queue vote added and synced.", false, "green");
+        await addNewQueueVote(qid, queueName, note, repoSlug);
+        updateGitSyncStatus('New queue vote added and synced.', false, 'green');
         window.refreshEntity(qid);
       } catch (e) {
         console.error(e);
         queueVoteBtn.disabled = false;
-        queueVoteBtn.textContent = "+ Vote";
-        updateGitSyncStatus("Error adding queue vote: " + e.message, true);
+        queueVoteBtn.textContent = '+ Vote';
+        updateGitSyncStatus('Error adding queue vote: ' + e.message, true);
       }
     });
   }
-  // Delete queue vote handler.
-  document.querySelectorAll(".deleteQueueVoteBtn").forEach(btn => {
-    btn.addEventListener("click", async function() {
-      const queueName = this.getAttribute("data-queue");
-      const index = parseInt(this.getAttribute("data-index"), 10);
-      const row = this.closest("tr");
-      row.innerHTML = `<td colspan="3"><em>Removing queue vote: committing...</em></td>`;
+
+  document.querySelectorAll('.deleteQueueVoteBtn').forEach(btn => {
+    btn.addEventListener('click', async function() {
+      const queueName = this.getAttribute('data-queue');
+      const index = parseInt(this.getAttribute('data-index'), 10);
+      const repoSlug = this.getAttribute('data-repo') || null;
+      const row = this.closest('tr');
+      row.innerHTML = `<td colspan="3"><em>Removing queue vote: committing…</em></td>`;
       try {
-        await removeQueueVote(qid, queueName, index);
-        row.innerHTML = `<td colspan="3"><em>Removing queue vote: pushing...</em></td>`;
-        updateGitSyncStatus("Queue vote removed and synced.", false, "green");
+        await removeQueueVote(qid, queueName, index, repoSlug);
+        updateGitSyncStatus('Queue vote removed and synced.', false, 'green');
         window.refreshEntity(qid);
       } catch (e) {
         console.error(e);
         row.innerHTML = `<td colspan="3"><em>Error removing queue vote.</em></td>`;
-        updateGitSyncStatus("Error removing queue vote: " + e.message, true);
+        updateGitSyncStatus('Error removing queue vote: ' + e.message, true);
       }
     });
   });
 }
 
-/**
- * Surgically refreshes only the user tracking section (#backendDetailsContainer)
- * in-place without redrawing the hero, properties, or series tree.
- */
 function refreshEntity(qid) {
-  const container = document.getElementById("backendDetailsContainer");
-  if (container && window.currentEntity && window.currentEntity.id === qid && typeof renderBackendDetails === "function") {
-    const historyWasOpen = Boolean(container.querySelector(".tracking-history-details")?.open);
+  const container = document.getElementById('backendDetailsContainer');
+  if (container && window.currentEntity && window.currentEntity.id === qid && typeof renderBackendDetails === 'function') {
+    const historyWasOpen = Boolean(container.querySelector('.tracking-history-details')?.open);
     container.innerHTML = renderBackendDetails(qid);
     if (historyWasOpen) {
-      container.querySelector(".tracking-history-details")?.setAttribute("open", "");
+      container.querySelector('.tracking-history-details')?.setAttribute('open', '');
     }
     attachAddEntryHandlers(qid);
     return;
@@ -570,16 +661,12 @@ function refreshEntity(qid) {
 }
 
 window.refreshEntity = refreshEntity;
-
-/**
- * Alias for refreshEntity.
- */
-function refreshBackendSection(qid) {
-  refreshEntity(qid);
-}
+function refreshBackendSection(qid) { refreshEntity(qid); }
 
 window.backendModule = {
   renderBackendDetails,
   attachAddEntryHandlers,
-  refreshBackendSection
+  refreshBackendSection,
+  mutateRepo,
+  getWritableRepos,
 };

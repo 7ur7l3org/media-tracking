@@ -1,111 +1,137 @@
 /* js/git-sync.js */
 
 /**
- * Git Sync Module using isomorphic-git and LightningFS.
+ * Multi-Repo Git Sync Engine using isomorphic-git and LightningFS.
  *
- * Unified sync flow (syncRepo) now does:
- *   1. Commits any uncommitted changes.
- *   2. Calls cloneOrFetchUpdates() to ensure the repo is present and updated.
- *      This function returns true if the working tree was updated.
- *   3. Always resets local HEAD to match origin/mistress using updateLocalToOriginMistressIfPossible().
- *      This function also returns true if the working tree was updated.
- *   4. If either update occurred, syncRepo dispatches a single "backendUpdated" event.
- *   5. Calls pushOrDivergeAndPush() to push local changes.
- *   6. Updates the branch indicator.
- *
- * All log messages include the function name for easier tracing.
- *
- * Ensure that your HTML loads LightningFS, isomorphic-git, and its HTTP helper before this file.
+ * - Supports 1..N content repositories resolved via a cycle-safe recursive DAG
+ *   starting from `ueue-account-settings/ueue-config.json` (`imports`).
+ * - Each repository lives in `/repos/<owner>__<repo>` with its own independent
+ *   cross-tab `navigator.locks` lock (`ueue-git-lock:<slug>`), never nested.
+ * - Preserves classic git diverged session branches (`<branch>-session-<ts>`)
+ *   + automatic GitHub PR creation on non-fast-forward push.
+ * - Read-only (`mode: "ro"`) repositories only ever clone/fetch/reset and never push.
  */
 
-// ----- Initialization -----
-const fs = new LightningFS('repoFS'); // Ensure LightningFS is loaded before this file.
+const fs = new LightningFS('repoFS');
 const pfs = fs.promises;
-const repoDir = '/repo';
-const gitOperationsLog = [];
-let clonePromise = null;
+const REPOS_ROOT = '/repos';
+const MOUNTED_REPOS_LS_KEY = 'ueue.mountedRepos';
 
-// ----- Logging Helpers -----
-async function getCurrentBranchAndCommit() {
-  let branch = await git.currentBranch({ fs: pfs, dir: repoDir, fullname: false });
-  if (!branch) branch = "unknown";
-  let commit = await git.resolveRef({ fs: pfs, dir: repoDir, ref: "HEAD" });
-  commit = commit.slice(0, 7);
-  return `${branch} ${commit}`;
+const gitOperationsLog = [];
+const repoLocks = new Map();       // slug -> Promise chain
+const clonePromises = new Map();   // slug -> in-flight Promise
+const repoStatuses = {};           // slug -> { state, message, branch, commit, updatedAt, error }
+let mountedRepos = [];             // resolved repo descriptors from last DAG walk
+let lastDag = { repos: [], edges: [], cycles: [] };
+
+// ----- Fallback pure helpers (in case bridge.js hasn't executed yet) -----
+function fallbackParseRepoUrl(rawUrl) {
+  if (window.yew?.repos?.parseRepoUrl) return window.yew.repos.parseRepoUrl(rawUrl);
+  const clean = String(rawUrl || '').trim().replace(/\/+$/, '').replace(/\.git$/i, '');
+  const u = new URL(clean);
+  const parts = u.pathname.split('/').filter(Boolean);
+  if (parts.length < 2) throw new Error('Invalid repo URL: ' + rawUrl);
+  const owner = parts[0];
+  const repo = parts[1];
+  return {
+    host: u.host.toLowerCase(),
+    owner,
+    repo,
+    slug: `${owner}__${repo}`.replace(/[^a-zA-Z0-9._-]/g, '_'),
+    url: `${u.protocol}//${u.host}/${owner}/${repo}`,
+  };
 }
 
-async function logGitOperation(message) {
+function getRepoDir(repoOrSlug) {
+  const slug = typeof repoOrSlug === 'string' ? repoOrSlug : repoOrSlug?.slug;
+  if (!slug) throw new Error('Missing repo slug');
+  return `${REPOS_ROOT}/${slug}`;
+}
+
+async function ensureReposRoot() {
+  try { await pfs.mkdir(REPOS_ROOT); } catch {}
+}
+
+// ----- Logging & Status Helpers -----
+async function getBranchAndCommitForDir(dir) {
+  let branch = await git.currentBranch({ fs: pfs, dir, fullname: false });
+  if (!branch) branch = 'unknown';
+  let commit = await git.resolveRef({ fs: pfs, dir, ref: 'HEAD' });
+  return `${branch} ${commit.slice(0, 7)}`;
+}
+
+async function logGitOperation(message, repoDesc = null) {
+  const timestamp = new Date().toLocaleTimeString();
+  const prefix = repoDesc ? `[${repoDesc.label || repoDesc.repo}] ` : '';
   try {
-    const info = await getCurrentBranchAndCommit();
-    const timestamp = new Date().toLocaleTimeString();
-    const fullMessage = `[${timestamp} ${info}] ${message}`;
+    const dir = repoDesc ? getRepoDir(repoDesc) : (mountedRepos[0] ? getRepoDir(mountedRepos[0]) : null);
+    const info = dir ? await getBranchAndCommitForDir(dir) : '';
+    const fullMessage = info ? `[${timestamp} ${info}] ${prefix}${message}` : `[${timestamp}] ${prefix}${message}`;
     gitOperationsLog.push(fullMessage);
-    updateGitLogDisplay();
-  } catch (e) {
-    const timestamp = new Date().toLocaleTimeString();
-    const fullMessage = `[${timestamp}] ${message}`;
-    gitOperationsLog.push(fullMessage);
-    updateGitLogDisplay();
+  } catch {
+    gitOperationsLog.push(`[${timestamp}] ${prefix}${message}`);
   }
+  updateGitLogDisplay();
 }
 
 function updateGitLogDisplay() {
-  const logElem = document.getElementById("gitLogContent");
-  if (logElem) {
-    logElem.textContent = gitOperationsLog.join("\n");
+  const logElem = document.getElementById('gitLogContent');
+  if (logElem) logElem.textContent = gitOperationsLog.join('\n');
+}
+
+function setRepoStatus(repoDesc, patch) {
+  if (!repoDesc?.slug) return;
+  repoStatuses[repoDesc.slug] = {
+    ...(repoStatuses[repoDesc.slug] || {}),
+    slug: repoDesc.slug,
+    label: repoDesc.label || repoDesc.repo,
+    mode: repoDesc.mode || 'rw',
+    updatedAt: Date.now(),
+    ...patch,
+  };
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('ueue:reposStatus', { detail: { statuses: repoStatuses, dag: lastDag } }));
   }
 }
 
-function updateGitSyncStatus(message, isError = false, color = null, logMessage = null) {
-  let cls = "warning";
-  if (color === "green" || (!color && !isError)) {
-    cls = "success";
-  } else if (color === "red" || isError) {
-    cls = "error";
-  }
+function updateGitSyncStatus(message, isError = false, color = null, logMessage = null, repoDesc = null) {
+  let cls = 'warning';
+  if (color === 'green' || (!color && !isError)) cls = 'success';
+  else if (color === 'red' || isError) cls = 'error';
+
   const fullLog = logMessage || message;
   window._lastGitSyncStatus = { message, cls };
-  for (const id of ["gitSyncStatus", "trackingSyncStatus"]) {
+  for (const id of ['gitSyncStatus', 'trackingSyncStatus']) {
     const el = document.getElementById(id);
     if (!el) continue;
     el.innerHTML = message;
     el.title = fullLog;
-    el.classList.remove("error", "warning", "success");
+    el.classList.remove('error', 'warning', 'success');
     el.classList.add(cls);
   }
-  console.log("GitSyncStatus:", fullLog);
-  logGitOperation(fullLog);
+  if (repoDesc) {
+    setRepoStatus(repoDesc, {
+      state: isError ? 'error' : (cls === 'success' ? 'ok' : 'syncing'),
+      message: fullLog,
+      error: isError ? fullLog : null,
+    });
+  }
+  console.log('GitSyncStatus:', repoDesc ? `[${repoDesc.label}]` : '', fullLog);
+  logGitOperation(fullLog, repoDesc);
 }
 
 function setSyncFailedHeader() {
-  const header = document.querySelector("header.site-header");
-  if (header && !document.getElementById("syncFailureIndicator")) {
-    const indicator = document.createElement("span");
-    indicator.id = "syncFailureIndicator";
-    indicator.textContent = " SYNC FAILED! LOCAL ONLY!";
-    indicator.classList.add("sync-failure-indicator");
+  const header = document.querySelector('header.site-header');
+  if (header && !document.getElementById('syncFailureIndicator')) {
+    const indicator = document.createElement('span');
+    indicator.id = 'syncFailureIndicator';
+    indicator.textContent = ' SYNC FAILED! LOCAL ONLY!';
+    indicator.classList.add('sync-failure-indicator');
     header.appendChild(indicator);
-    updateGitSyncStatus("setSyncFailedHeader: Added failure indicator.");
   }
 }
 
-// ----- Repo URL Helper -----
-function parseRepoURL(repoURL) {
-  const urlObj = new URL(repoURL);
-  const parts = urlObj.pathname.split('/').filter(Boolean);
-  if (parts.length < 2) throw new Error("Invalid repo URL");
-  return { owner: parts[0], repo: parts[1] };
-}
-
-// ----- Sync Logic Functions -----
-
-/**
- * cloneOrFetchUpdates:
- * If the repo exists in IndexedDB, fetch updates from the remote.
- * Otherwise, clone the repo.
- * After fetching, it calls updateLocalWorkingTreeFromRemote() to update the working tree if remote is ahead.
- * Returns true if an update occurred.
- */
+// ----- Transport Helpers -----
 function getShortPipeLabel() {
   return window.yew?.wisp?.getGitTransportMode?.() === 'wisp' ? 'wisp+tls' : 'cors';
 }
@@ -120,32 +146,150 @@ function getGitPipeLabel(login) {
 
 function getGitHttpOptions(login) {
   if (window.yew?.wisp?.getGitTransportMode?.() === 'wisp') {
-    // Explicitly pass corsProxy: "" so isomorphic-git ignores any corsProxy saved in .git/config!
-    return { http: window.yew.wisp.createWispGitHttp(), corsProxy: "" };
+    return { http: window.yew.wisp.createWispGitHttp(), corsProxy: '' };
   }
-  return { http: window.GitHttp, corsProxy: login.corsProxy };
+  return { http: window.GitHttp, corsProxy: login?.corsProxy || '' };
 }
 
-async function cloneOrFetchUpdates() {
-  if (clonePromise) return clonePromise;
-  clonePromise = (async () => {
+function getAuthObj(login) {
+  if (!login?.token) return undefined;
+  return { username: 'x-access-token', password: login.token, oauth2format: 'github' };
+}
+
+// ----- Per-Repo Exclusive Cross-Tab Lock (never nested) -----
+function withRepoLock(slug, fn) {
+  const key = String(slug || 'default');
+  const prev = repoLocks.get(key) || Promise.resolve();
+  const run = async () => {
+    if (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') {
+      return navigator.locks.request(`ueue-git-lock:${key}`, () => fn());
+    }
+    return fn();
+  };
+  const next = prev.then(run, run);
+  repoLocks.set(key, next.catch(() => {}));
+  return next;
+}
+
+// ----- Cross-Tab Live Notification -----
+const _repoChannel = (typeof BroadcastChannel !== 'undefined') ? new BroadcastChannel('ueue-repo-sync') : null;
+const _tabId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+function broadcastRepoUpdated(reason = 'update', slug = null) {
+  const payload = { type: 'repo-updated', reason, slug, tabId: _tabId, at: Date.now() };
+  try { _repoChannel?.postMessage(payload); } catch {}
+  try { localStorage.setItem('ueue.repoUpdatedPing', JSON.stringify(payload)); } catch {}
+}
+
+function onRemoteTabRepoUpdated(payload) {
+  if (!payload || payload.tabId === _tabId) return;
+  if (typeof loadBackendData === 'function') {
+    loadBackendData().then(() => {
+      document.dispatchEvent(new Event('backendUpdated'));
+    }).catch(() => {});
+  }
+}
+if (_repoChannel) {
+  _repoChannel.onmessage = (e) => onRemoteTabRepoUpdated(e.data);
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e) => {
+    if (e.key === 'ueue.repoUpdatedPing' && e.newValue) {
+      try { onRemoteTabRepoUpdated(JSON.parse(e.newValue)); } catch {}
+    }
+  });
+}
+
+// ----- Mounted Repos Registry (works offline via localStorage cache) -----
+function saveMountedReposCache(repos) {
+  mountedRepos = Array.isArray(repos) ? repos : [];
+  try {
+    localStorage.setItem(MOUNTED_REPOS_LS_KEY, JSON.stringify(mountedRepos));
+  } catch {}
+}
+
+function getMountedRepos() {
+  if (mountedRepos.length > 0) return mountedRepos;
+  try {
+    const raw = localStorage.getItem(MOUNTED_REPOS_LS_KEY);
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr) && arr.length > 0) {
+        mountedRepos = arr;
+        return mountedRepos;
+      }
+    }
+  } catch {}
+  // Fallback from local imports or login.repo before first DAG sync
+  const localImports = window.yew?.settingsSync?.getLocalImports?.();
+  if (Array.isArray(localImports) && localImports.length > 0 && window.yew?.repos?.normalizeImportEntry) {
+    return localImports
+      .map(e => { try { return window.yew.repos.normalizeImportEntry(e); } catch { return null; } })
+      .filter(Boolean);
+  }
+  const fallbackUrl = window.currentLogin?.repo;
+  if (fallbackUrl) {
+    try {
+      const p = fallbackParseRepoUrl(fallbackUrl);
+      return [{
+        ...p,
+        key: p.url.toLowerCase(),
+        branch: '',
+        label: p.repo,
+        mode: 'rw',
+        file: 'ueue-media-tracking.json',
+        authorName: '',
+        enabled: true,
+        depth: 0,
+        importedBy: 'root',
+      }];
+    } catch {}
+  }
+  return [];
+}
+
+function getMountedRepo(slug) {
+  return getMountedRepos().find(r => r.slug === slug) || null;
+}
+
+// ----- Primary Branch Detection -----
+async function detectPrimaryBranch(repoDesc) {
+  if (repoDesc.branch) return repoDesc.branch;
+  const dir = getRepoDir(repoDesc);
+  try {
+    const sym = await git.resolveRef({ fs: pfs, dir, ref: 'refs/remotes/origin/HEAD', depth: 1 });
+    if (typeof sym === 'string' && sym.startsWith('refs/remotes/origin/')) {
+      return sym.replace('refs/remotes/origin/', '');
+    }
+  } catch {}
+  for (const candidate of ['mistress', 'main', 'master']) {
+    try {
+      await git.resolveRef({ fs: pfs, dir, ref: `origin/${candidate}` });
+      return candidate;
+    } catch {}
+  }
+  try {
+    const cur = await git.currentBranch({ fs: pfs, dir, fullname: false });
+    if (cur && !cur.includes('-session-')) return cur;
+  } catch {}
+  return 'mistress';
+}
+
+// ----- Per-Repo Git Operations -----
+async function cloneOrFetchRepo(repoDesc, login) {
+  const slug = repoDesc.slug;
+  if (clonePromises.has(slug)) return clonePromises.get(slug);
+
+  const p = (async () => {
+    await ensureReposRoot();
+    const dir = getRepoDir(repoDesc);
+    const authObj = getAuthObj(login);
+    const onAuth = authObj ? () => authObj : undefined;
     let updated = false;
-    const login = await getLogin();
-    if (!login || !login.token) {
-      updateGitSyncStatus("cloneOrFetchUpdates: Error: Please log in with your GitHub token first.", true);
-      return false;
-    }
-    const token = login.token;
-    if (!login.repo) {
-      updateGitSyncStatus("cloneOrFetchUpdates: Error: Repository URL not found in login info.", true);
-      return false;
-    }
-    const repoUrl = login.repo;
-    const authObj = { username: "x-access-token", password: token, oauth2format: "github" };
 
     let repoExists = false;
     try {
-      await pfs.stat(repoDir + "/.git");
+      await pfs.stat(dir + '/.git');
       repoExists = true;
     } catch {
       repoExists = false;
@@ -153,500 +297,485 @@ async function cloneOrFetchUpdates() {
 
     if (repoExists) {
       try {
-        // Ensure local origin URL stays in sync if user switched or renamed their repo
-        const currentOrigin = await git.getConfig({ fs: pfs, dir: repoDir, path: 'remote.origin.url' }).catch(() => '');
-        if (currentOrigin && currentOrigin.replace(/\.git$/, '') !== repoUrl.replace(/\.git$/, '')) {
-          await git.setConfig({ fs: pfs, dir: repoDir, path: 'remote.origin.url', value: repoUrl });
-          logGitOperation(`Updated local origin URL to ${repoUrl}`);
+        const currentOrigin = await git.getConfig({ fs: pfs, dir, path: 'remote.origin.url' }).catch(() => '');
+        if (currentOrigin && currentOrigin.replace(/\.git$/, '') !== repoDesc.url.replace(/\.git$/, '')) {
+          await git.setConfig({ fs: pfs, dir, path: 'remote.origin.url', value: repoDesc.url });
+          logGitOperation(`Updated local origin URL to ${repoDesc.url}`, repoDesc);
         }
         updateGitSyncStatus(
-          `fetching updates via ${getShortPipeLabel()}…`,
+          `fetching ${repoDesc.label} via ${getShortPipeLabel()}…`,
           false,
           null,
-          `local repo exists – fetching updates via ${getGitPipeLabel(login)}...`
+          `fetching ${repoDesc.url} via ${getGitPipeLabel(login)}…`,
+          repoDesc
         );
         await git.fetch({
           fs: pfs,
           ...getGitHttpOptions(login),
-          dir: repoDir,
-          onAuth: () => authObj,
+          dir,
+          singleBranch: true,
+          depth: 1,
+          ...(repoDesc.branch ? { ref: repoDesc.branch } : {}),
+          ...(onAuth ? { onAuth } : {}),
         });
-        updateGitSyncStatus("repo fetched successfully");
-        // After fetching, update the working tree if remote is ahead.
-        updated = await updateLocalWorkingTreeFromRemote();
+        updated = await updateLocalWorkingTreeFromRemote(repoDesc);
+        const branch = await git.currentBranch({ fs: pfs, dir, fullname: false }).catch(() => '');
+        const oid = await git.resolveRef({ fs: pfs, dir, ref: 'HEAD' }).catch(() => '');
+        setRepoStatus(repoDesc, { state: 'ok', branch, commit: oid ? oid.slice(0, 7) : '', message: 'fetched' });
       } catch (fetchErr) {
-        console.error("cloneOrFetchUpdates: Error fetching repo:", fetchErr);
-        updateGitSyncStatus("cloneOrFetchUpdates: Error fetching repo: " + fetchErr.message, true);
+        console.error(`cloneOrFetchRepo(${slug}) fetch error:`, fetchErr);
+        updateGitSyncStatus(`fetch error (${repoDesc.label}): ${fetchErr.message}`, true, null, null, repoDesc);
       }
     } else {
       updateGitSyncStatus(
-        `cloning repo via ${getShortPipeLabel()}…`,
+        `cloning ${repoDesc.label} via ${getShortPipeLabel()}…`,
         false,
         null,
-        `cloning repo via ${getGitPipeLabel(login)}...`
+        `cloning ${repoDesc.url} via ${getGitPipeLabel(login)}…`,
+        repoDesc
       );
       try {
+        try { await pfs.mkdir(dir); } catch {}
         await git.clone({
           fs: pfs,
           ...getGitHttpOptions(login),
-          dir: repoDir,
-          url: repoUrl,
+          dir,
+          url: repoDesc.url,
           singleBranch: true,
           depth: 1,
-          onAuth: () => authObj,
+          ...(repoDesc.branch ? { ref: repoDesc.branch } : {}),
+          ...(onAuth ? { onAuth } : {}),
         });
-        updateGitSyncStatus("repo cloned successfully");
-        updated = true; // Fresh clone implies new data.
+        const branch = await git.currentBranch({ fs: pfs, dir, fullname: false }).catch(() => '');
+        const oid = await git.resolveRef({ fs: pfs, dir, ref: 'HEAD' }).catch(() => '');
+        setRepoStatus(repoDesc, { state: 'ok', branch, commit: oid ? oid.slice(0, 7) : '', message: 'cloned' });
+        updateGitSyncStatus(`cloned ${repoDesc.label}`, false, 'green', null, repoDesc);
+        updated = true;
       } catch (cloneErr) {
-        console.error("cloneOrFetchUpdates: Error cloning repo:", cloneErr);
-        updateGitSyncStatus("cloneOrFetchUpdates: Error cloning repo: " + cloneErr.message, true);
+        console.error(`cloneOrFetchRepo(${slug}) clone error:`, cloneErr);
+        updateGitSyncStatus(`clone error (${repoDesc.label}): ${cloneErr.message}`, true, null, null, repoDesc);
       }
     }
     return updated;
   })().finally(() => {
-    clonePromise = null;
+    clonePromises.delete(slug);
   });
-  return clonePromise;
+
+  clonePromises.set(slug, p);
+  return p;
 }
 
-/**
- * updateLocalWorkingTreeFromRemote:
- * For the current branch (not "mistress"), checks if the remote (origin/<branch>) is ahead.
- * If local HEAD is an ancestor of the remote, then force-reset the branch.
- * Returns true if the working tree was updated, false otherwise.
- */
-async function updateLocalWorkingTreeFromRemote() {
-  let branch = await git.currentBranch({ fs: pfs, dir: repoDir, fullname: false });
+async function updateLocalWorkingTreeFromRemote(repoDesc) {
+  const dir = getRepoDir(repoDesc);
+  const branch = await git.currentBranch({ fs: pfs, dir, fullname: false });
   if (!branch) return false;
-  let localHead = await git.resolveRef({ fs: pfs, dir: repoDir, ref: branch });
-  let remoteHead;
-  try {
-    remoteHead = await git.resolveRef({ fs: pfs, dir: repoDir, ref: `origin/${branch}` });
-  } catch (e) {
-    remoteHead = null;
+  const localHead = await git.resolveRef({ fs: pfs, dir, ref: branch });
+  let remoteHead = null;
+  try { remoteHead = await git.resolveRef({ fs: pfs, dir, ref: `origin/${branch}` }); } catch {}
+  if (!remoteHead || localHead === remoteHead) return false;
+
+  // For read-only repos, always reset cleanly to origin
+  if (repoDesc.mode === 'ro') {
+    await git.writeRef({ fs: pfs, dir, ref: `refs/heads/${branch}`, value: remoteHead, force: true });
+    await git.checkout({ fs: pfs, dir, ref: branch, force: true });
+    logGitOperation(`ro reset ${branch} -> ${remoteHead.slice(0, 7)}`, repoDesc);
+    return true;
   }
-  if (!remoteHead) return false;
-  if (localHead === remoteHead) {
-    updateGitSyncStatus(`local ${branch} already matches fetched origin/${branch}`);
-    return false;
-  }
-  const logRemote = await git.log({ fs: pfs, dir: repoDir, ref: `origin/${branch}`, depth: 100 });
+
+  const logRemote = await git.log({ fs: pfs, dir, ref: `origin/${branch}`, depth: 100 });
   const isAncestor = logRemote.some(commit => commit.oid === localHead);
   if (isAncestor) {
-    updateGitSyncStatus(`local ${branch} is an ancestor of fetched origin/${branch}; updating local branch`);
-    await git.deleteRef({ fs: pfs, dir: repoDir, ref: `refs/heads/${branch}` }).catch(() => {});
-    await git.writeRef({ fs: pfs, dir: repoDir, ref: `refs/heads/${branch}`, value: remoteHead, overwrite: true });
-    await git.checkout({ fs: pfs, dir: repoDir, ref: branch, force: true });
-    updateGitSyncStatus(`local branch reset: ${branch} updated from ${localHead.slice(0,7)} to ${remoteHead.slice(0,7)}.`);
-    
+    await git.deleteRef({ fs: pfs, dir, ref: `refs/heads/${branch}` }).catch(() => {});
+    await git.writeRef({ fs: pfs, dir, ref: `refs/heads/${branch}`, value: remoteHead, overwrite: true });
+    await git.checkout({ fs: pfs, dir, ref: branch, force: true });
+    logGitOperation(`fast-forwarded ${branch} ${localHead.slice(0, 7)} -> ${remoteHead.slice(0, 7)}`, repoDesc);
     return true;
-  } else {
-    updateGitSyncStatus(`local HEAD (${localHead.slice(0,7)}) has extra commits`);
-    return false;
   }
+  logGitOperation(`local HEAD (${localHead.slice(0, 7)}) has extra commits`, repoDesc);
+  return false;
 }
 
-async function deleteUndivergedSessionBranch(branchName) {
-  // First, delete the remote branch via GitHub API.
-  const login = await getLogin();
-  if (!login || !login.token || !login.repo) {
-    updateGitSyncStatus("Missing login info for deleting branch.", true);
-    return;
-  }
-  
-  // Extract owner and repo from the repo URL.
-  const repoUrl = new URL(login.repo);
-  const [owner, repo] = repoUrl.pathname.split('/').filter(Boolean);
-  if (!owner || !repo) {
-    updateGitSyncStatus("Invalid repo URL in login info for deleting remote branch.", true);
-    return;
-  }
-  
-  const apiUrl = `https://api.github.com/repos/${owner}/${repo}/git/refs/heads/${branchName}`;
-  
+async function deleteUndivergedSessionBranch(repoDesc, branchName, login) {
+  if (!login?.token) return;
+  const apiUrl = `https://api.github.com/repos/${repoDesc.owner}/${repoDesc.repo}/git/refs/heads/${branchName}`;
   try {
     const response = await fetch(apiUrl, {
-      method: "DELETE",
+      method: 'DELETE',
       headers: {
-        "Authorization": `token ${login.token}`,
-        "Accept": "application/vnd.github.v3+json"
-      }
+        Authorization: `token ${login.token}`,
+        Accept: 'application/vnd.github.v3+json',
+      },
     });
-    
     if (response.ok) {
-      updateGitSyncStatus(`Deleted remote branch ${branchName} via GitHub API.`);
+      logGitOperation(`Deleted remote branch ${branchName}`, repoDesc);
     } else {
-      const errorData = await response.json();
-      updateGitSyncStatus(`Error deleting remote branch ${branchName} via API: ${response.status} ${errorData.message}`, true);
+      const errorData = await response.json().catch(() => ({}));
+      logGitOperation(`Error deleting remote branch ${branchName}: ${response.status} ${errorData.message || ''}`, repoDesc);
       return;
     }
   } catch (err) {
-    updateGitSyncStatus(`Error deleting remote branch ${branchName} via API: ${err.message}`, true);
+    logGitOperation(`Error deleting remote branch ${branchName}: ${err.message}`, repoDesc);
     return;
   }
-  
-  // Now, delete the branch locally.
   try {
-    await git.deleteBranch({ fs: pfs, dir: repoDir, ref: branchName });
-    updateGitSyncStatus(`Deleted local branch ${branchName}.`);
+    await git.deleteBranch({ fs: pfs, dir: getRepoDir(repoDesc), ref: branchName });
+    logGitOperation(`Deleted local branch ${branchName}`, repoDesc);
   } catch (err) {
-    updateGitSyncStatus(`Error deleting local branch ${branchName}: ${err.message}`, true);
+    logGitOperation(`Error deleting local branch ${branchName}: ${err.message}`, repoDesc);
   }
 }
 
-
-/**
- * updateLocalToOriginMistressIfPossible:
- * Compares local HEAD to origin/mistress and, if local HEAD is an ancestor,
- * force-resets the working tree to match origin/mistress.
- * If the current branch was not "mistress", deletes that branch (and attempts to push the deletion),
- * then checks out "mistress".
- * Returns true if the working tree was updated, false otherwise.
- */
-async function updateLocalToOriginMistressIfPossible() {
+async function updateLocalToOriginPrimaryIfPossible(repoDesc, login) {
+  const dir = getRepoDir(repoDesc);
   try {
-    const fetchedOriginMistress = await git.resolveRef({ fs: pfs, dir: repoDir, ref: "origin/mistress" });
-    const localHead = await git.resolveRef({ fs: pfs, dir: repoDir, ref: "HEAD" });
-    if (localHead === fetchedOriginMistress) {
-      return false;
+    const primary = await detectPrimaryBranch(repoDesc);
+    const fetchedOrigin = await git.resolveRef({ fs: pfs, dir, ref: `origin/${primary}` });
+    const localHead = await git.resolveRef({ fs: pfs, dir, ref: 'HEAD' });
+    if (localHead === fetchedOrigin) return false;
+
+    if (repoDesc.mode === 'ro') {
+      await git.writeRef({ fs: pfs, dir, ref: `refs/heads/${primary}`, value: fetchedOrigin, force: true });
+      await git.checkout({ fs: pfs, dir, ref: primary, force: true });
+      return true;
     }
-    updateGitSyncStatus(`comparing local HEAD (${localHead.slice(0,7)}) to fetched origin/mistress (${fetchedOriginMistress.slice(0,7)})`);
-    const logRemote = await git.log({ fs: pfs, dir: repoDir, ref: "origin/mistress", depth: 100 });
+
+    const logRemote = await git.log({ fs: pfs, dir, ref: `origin/${primary}`, depth: 100 });
     const isAncestor = logRemote.some(commit => commit.oid === localHead);
     if (isAncestor) {
-      updateGitSyncStatus("local HEAD is an ancestor of fetched origin/mistress; updating local clone to origin/mistress");
-      await git.deleteRef({ fs: pfs, dir: repoDir, ref: "refs/heads/mistress" }).catch(() => {});
-      await git.writeRef({ fs: pfs, dir: repoDir, ref: "refs/heads/mistress", value: fetchedOriginMistress, overwrite: true });
-
-      // If we were not already on "mistress", delete that branch and push the deletion.
-      let currentBranch = await git.currentBranch({ fs: pfs, dir: repoDir, fullname: false });
-      if (currentBranch !== "mistress") {
-        updateGitSyncStatus("deleting undiverged branch " + currentBranch);
-        await deleteUndivergedSessionBranch(currentBranch)
+      await git.deleteRef({ fs: pfs, dir, ref: `refs/heads/${primary}` }).catch(() => {});
+      await git.writeRef({ fs: pfs, dir, ref: `refs/heads/${primary}`, value: fetchedOrigin, overwrite: true });
+      const currentBranch = await git.currentBranch({ fs: pfs, dir, fullname: false });
+      if (currentBranch && currentBranch !== primary) {
+        await deleteUndivergedSessionBranch(repoDesc, currentBranch, login);
       }
-      
-      await git.checkout({ fs: pfs, dir: repoDir, ref: "mistress", force: true });
-      updateGitSyncStatus(`local clone reset: HEAD updated from ${localHead.slice(0,7)} to ${fetchedOriginMistress.slice(0,7)}.`);
-
+      await git.checkout({ fs: pfs, dir, ref: primary, force: true });
+      logGitOperation(`reset to origin/${primary} (${fetchedOrigin.slice(0, 7)})`, repoDesc);
       return true;
-    } else {
-      updateGitSyncStatus(`local HEAD (${localHead.slice(0,7)}) has extra commits`);
-      return false;
     }
-  } catch (e) {
-    console.error("updateLocalToOriginMistressIfPossible: Error:", e);
+    return false;
+  } catch {
     return false;
   }
 }
 
-/**
- * pushOrDivergeAndPush:
- * Attempts to push the current branch.
- * If local HEAD already matches the remote, it skips pushing.
- * Otherwise, it pushes; if push fails due to non-fast-forward,
- * it creates a session branch and pushes that.
- */
-async function pushOrDivergeAndPush() {
-  const login = await getLogin();
-  if (!login || !login.token) {
-    updateGitSyncStatus("pushOrDivergeAndPush: Error: Please log in with your GitHub token first.", true);
-    return;
+async function commitChangesInRepo(repoDesc, message = 'Auto-commit', login = null) {
+  if (!repoDesc || repoDesc.mode === 'ro') return false;
+  const dir = getRepoDir(repoDesc);
+  try { await pfs.stat(dir + '/.git'); } catch { return false; }
+
+  const matrix = await git.statusMatrix({ fs: pfs, dir });
+  const changes = matrix.filter(row => !(row[1] === row[2] && row[2] === row[3]));
+  if (changes.length === 0) return false;
+
+  for (const row of changes) {
+    await git.add({ fs: pfs, dir, filepath: row[0] });
   }
-  if (!login.repo) {
-    updateGitSyncStatus("pushOrDivergeAndPush: Error: Repository URL not found in login info.", true);
-    return;
-  }
-  const token = login.token;
-  const authObj = { username: "x-access-token", password: token, oauth2format: "github" };
-  let branch = await git.currentBranch({ fs: pfs, dir: repoDir, fullname: false });
-  if (!branch) branch = "mistress";
+
+  const resolvedLogin = login || (typeof getLogin === 'function' ? await getLogin() : window.currentLogin);
+  const authorName = repoDesc.authorName || resolvedLogin?.user?.login || 'ueue sync';
+  const authorEmail = resolvedLogin?.user?.login
+    ? `${resolvedLogin.user.login}@users.noreply.github.com`
+    : 'ueue@7ur.it';
 
   try {
-    const localHead = await git.resolveRef({ fs: pfs, dir: repoDir, ref: branch });
-    let remoteHead;
-    try {
-      remoteHead = await git.resolveRef({ fs: pfs, dir: repoDir, ref: `origin/${branch}` });
-    } catch (e) {
-      remoteHead = null;
+    const oid = await git.commit({
+      fs: pfs,
+      dir,
+      message,
+      author: { name: authorName, email: authorEmail },
+    });
+    setRepoStatus(repoDesc, { commit: oid ? oid.slice(0, 7) : '' });
+    logGitOperation(`committed: ${message}`, repoDesc);
+    return true;
+  } catch (err) {
+    console.error(`Error committing changes in ${repoDesc.slug}:`, err);
+    updateGitSyncStatus(`commit error (${repoDesc.label}): ${err.message}`, true, null, null, repoDesc);
+    return false;
+  }
+}
+
+async function getOrCreatePRForBranch(repoDesc, branch, primaryBranch, login) {
+  const { owner, repo } = repoDesc;
+  const timestamp = Date.now();
+  const prListUrl = `https://api.github.com/repos/${owner}/${repo}/pulls?head=${owner}:${branch}&base=${primaryBranch}&state=open&_=${timestamp}`;
+  const prListResponse = await fetch(prListUrl, {
+    headers: {
+      Authorization: `Bearer ${login.token}`,
+      Accept: 'application/vnd.github+json',
+    },
+  });
+  if (!prListResponse.ok) {
+    throw new Error('Failed to list PRs: ' + await prListResponse.text());
+  }
+  const prList = await prListResponse.json();
+  if (prList.length > 0) return prList[0];
+
+  const prCreateResponse = await fetch(`https://api.github.com/repos/${owner}/${repo}/pulls`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${login.token}`,
+      Accept: 'application/vnd.github+json',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      title: `Merge diverged changes from ${branch} into ${primaryBranch}`,
+      head: branch,
+      base: primaryBranch,
+      body: 'Automatically created PR to merge diverged changes.',
+    }),
+  });
+  if (!prCreateResponse.ok) {
+    const errorText = await prCreateResponse.text();
+    if (errorText.includes('already exists')) {
+      return getOrCreatePRForBranch(repoDesc, branch, primaryBranch, login);
     }
+    throw new Error('Failed to create PR: ' + errorText);
+  }
+  return prCreateResponse.json();
+}
+
+async function pushOrDivergeAndPushRepo(repoDesc, login) {
+  if (!repoDesc || repoDesc.mode === 'ro') return;
+  if (!login?.token) return;
+
+  const dir = getRepoDir(repoDesc);
+  const authObj = getAuthObj(login);
+  const primary = await detectPrimaryBranch(repoDesc);
+  let branch = await git.currentBranch({ fs: pfs, dir, fullname: false });
+  if (!branch) branch = primary;
+
+  try {
+    const localHead = await git.resolveRef({ fs: pfs, dir, ref: branch });
+    let remoteHead = null;
+    try { remoteHead = await git.resolveRef({ fs: pfs, dir, ref: `origin/${branch}` }); } catch {}
     if (remoteHead === localHead) {
-      updateGitSyncStatus("remote already updated (skipping push)", false, "green");
+      setRepoStatus(repoDesc, { state: 'ok', branch, commit: localHead.slice(0, 7), message: 'up to date' });
       return;
     }
   } catch (e) {
-    console.error("pushOrDivergeAndPush: Error checking push state:", e);
+    console.error('pushOrDivergeAndPushRepo check error:', e);
   }
 
   try {
     updateGitSyncStatus(
-      `pushing via ${getShortPipeLabel()}…`,
+      `pushing ${repoDesc.label} via ${getShortPipeLabel()}…`,
       false,
       null,
-      `pushing changes to GitHub via ${getGitPipeLabel(login)}...`
+      `pushing ${repoDesc.url} (${branch}) via ${getGitPipeLabel(login)}…`,
+      repoDesc
     );
     await git.push({
       fs: pfs,
       ...getGitHttpOptions(login),
-      dir: repoDir,
+      dir,
       ref: branch,
       onAuth: () => authObj,
     });
-    updateGitSyncStatus("push complete.", false, "green");
-    broadcastRepoUpdated("push");
+    const oid = await git.resolveRef({ fs: pfs, dir, ref: branch }).catch(() => '');
+    setRepoStatus(repoDesc, { state: 'ok', branch, commit: oid ? oid.slice(0, 7) : '', message: 'pushed' });
+    updateGitSyncStatus(`pushed ${repoDesc.label}`, false, 'green', null, repoDesc);
+    broadcastRepoUpdated('push', repoDesc.slug);
   } catch (err) {
-    console.error("pushOrDivergeAndPush: Error pushing changes:", err);
-    if (err.message && err.message.includes("not a simple fast-forward")) {
-      updateGitSyncStatus("pushOrDivergeAndPush: Push rejected due to non-fast-forward. Creating session branch...", true);
+    console.error(`pushOrDivergeAndPushRepo(${repoDesc.slug}) error:`, err);
+    if (err.message && err.message.includes('not a simple fast-forward')) {
       const sessionBranch = `${branch}-session-${Date.now()}`;
-      updateGitSyncStatus("pushOrDivergeAndPush: Creating and switching to branch: " + sessionBranch, true);
+      updateGitSyncStatus(`diverged (${repoDesc.label}): creating ${sessionBranch}…`, true, null, null, repoDesc);
       try {
-        await git.branch({ fs: pfs, dir: repoDir, ref: sessionBranch, checkout: true });
-        updateGitSyncStatus("pushOrDivergeAndPush: Switched to branch: " + sessionBranch, true);
+        await git.branch({ fs: pfs, dir, ref: sessionBranch, checkout: true });
         await git.push({
           fs: pfs,
           ...getGitHttpOptions(login),
-          dir: repoDir,
+          dir,
           ref: sessionBranch,
           remoteRef: sessionBranch,
           setUpstream: true,
           onAuth: () => authObj,
         });
-        updateGitSyncStatus("pushOrDivergeAndPush: Sync complete: diverged changes are now pushed to branch " + sessionBranch + ".", false, "orange");
-        getOrCreatePRForBranch(sessionBranch);
+        setRepoStatus(repoDesc, { state: 'diverged', branch: sessionBranch, message: `diverged -> ${sessionBranch}` });
+        updateGitSyncStatus(`diverged changes pushed to ${sessionBranch}`, false, 'orange', null, repoDesc);
+        getOrCreatePRForBranch(repoDesc, sessionBranch, primary, login).catch(e => {
+          logGitOperation(`PR creation failed: ${e.message}`, repoDesc);
+        });
       } catch (sessionErr) {
-        console.error("pushOrDivergeAndPush: Error creating session branch:", sessionErr);
-        updateGitSyncStatus("pushOrDivergeAndPush: Error during session branch creation: " + sessionErr.message + ". SYNC FAILED! LOCAL ONLY!", true);
+        updateGitSyncStatus(`session branch failed (${repoDesc.label}): ${sessionErr.message}`, true, null, null, repoDesc);
         setSyncFailedHeader();
       }
     } else {
-      updateGitSyncStatus("pushOrDivergeAndPush: Error pushing changes: " + err.message, true);
+      updateGitSyncStatus(`push error (${repoDesc.label}): ${err.message}`, true, null, null, repoDesc);
     }
   }
 }
 
-/**
- * commitChanges:
- * Checks for changes in all files in the repo.
- * If no file has changes (i.e. every file's status indicates no change), logs that and skips committing.
- * Otherwise, stages all changed files and creates a commit.
- */
-async function commitChanges(message = "Auto-commit") {
-  // Skip pre-sync commit if local repo has not been cloned yet.
-  try {
-    await pfs.stat(repoDir + "/.git");
-  } catch {
-    return;
-  }
-  // Get status for all files in the repo.
-  const matrix = await git.statusMatrix({ fs: pfs, dir: repoDir });
-  // Determine if there is any file that has changes.
-  // Each row is: [filepath, HEAD, workingTree, stage]
-  const changes = matrix.filter(row => !(row[1] === row[2] && row[2] === row[3]));
-  if (changes.length === 0) {
-    updateGitSyncStatus("no changes to commit");
-    return;
-  }
-  
-  // Stage all changed files.
-  for (const row of changes) {
-    const filepath = row[0];
-    await git.add({ fs: pfs, dir: repoDir, filepath });
-  }
-  
-  updateGitSyncStatus("committing changes: " + message);
-  try {
-    await git.commit({
-      fs: pfs,
-      dir: repoDir,
-      message,
-      author: { name: "ueue sync", email: "ueue@example.com" }
-    });
-    updateGitSyncStatus("committed changes: " + message);
-  } catch (err) {
-    console.error("Error committing changes:", err);
-    updateGitSyncStatus("Error committing changes: " + err.message, true);
-  }
-}
-
-/**
- * getOrCreatePRForBranch:
- * Uses the GitHub API to check for or create a pull request for the given branch.
- */
-async function getOrCreatePRForBranch(branch) {
-  const login = await getLogin();
-  const { owner, repo } = parseRepoURL(login.repo);
-  const timestamp = Date.now();
-  const prListUrl = `https://api.github.com/repos/${owner}/${repo}/pulls?head=${owner}:${branch}&base=mistress&state=open&_=${timestamp}`;
-  const prListResponse = await fetch(prListUrl, {
-    headers: {
-      Authorization: `Bearer ${login.token}`,
-      Accept: "application/vnd.github+json"
-    }
-  });
-  if (!prListResponse.ok) {
-    const errorText = await prListResponse.text();
-    throw new Error("Failed to list PRs: " + errorText + " (check PAT)");
-  }
-  const prList = await prListResponse.json();
-  if (prList.length > 0) {
-    return prList[0];
-  }
-  const prCreateUrl = `https://api.github.com/repos/${owner}/${repo}/pulls`;
-  const prData = {
-    title: `Merge diverged changes from ${branch} into mistress`,
-    head: branch,
-    base: "mistress",
-    body: "Automatically created PR to merge diverged changes."
-  };
-  updateGitSyncStatus("Creating PR for branch " + branch + "...");
-  const prCreateResponse = await fetch(prCreateUrl, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${login.token}`,
-      Accept: "application/vnd.github+json",
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify(prData)
-  });
-  if (!prCreateResponse.ok) {
-    const errorText = await prCreateResponse.text();
-    if (errorText.includes("already exists")) {
-      updateGitSyncStatus("PR already exists for branch " + branch + ". Trying again to retrieve it.");
-      return getOrCreatePRForBranch(branch);
-    }
-    throw new Error("Failed to create PR: " + errorText + " (check PAT)");
-  }
-  const pr = await prCreateResponse.json();
-  updateGitSyncStatus("PR created for branch " + branch + ".");
-  return pr;
-}
-
-/**
- * updateDivergedBranchNotice:
- * Updates the header UI with the current branch indicator.
- */
 async function updateDivergedBranchNotice() {
-  let branch = await git.currentBranch({ fs: pfs, dir: repoDir, fullname: false });
-  const header = document.querySelector("header.site-header");
-  let branchIndicator = document.getElementById("branchIndicator");
+  const header = document.querySelector('header.site-header');
+  if (!header) return;
+  let branchIndicator = document.getElementById('branchIndicator');
   if (!branchIndicator) {
-    branchIndicator = document.createElement("span");
-    branchIndicator.id = "branchIndicator";
+    branchIndicator = document.createElement('span');
+    branchIndicator.id = 'branchIndicator';
     header.appendChild(branchIndicator);
   }
-  if (branch === "mistress") {
-    branchIndicator.textContent = "";
-    branchIndicator.className = "";
-    return;
+
+  const login = typeof getLogin === 'function' ? await getLogin() : window.currentLogin;
+  const warnings = [];
+  for (const repoDesc of getMountedRepos()) {
+    if (repoDesc.mode === 'ro') continue;
+    const dir = getRepoDir(repoDesc);
+    try {
+      await pfs.stat(dir + '/.git');
+      const branch = await git.currentBranch({ fs: pfs, dir, fullname: false });
+      const primary = await detectPrimaryBranch(repoDesc);
+      if (branch && branch !== primary) {
+        let linkHtml = '';
+        if (login?.token) {
+          try {
+            const pr = await getOrCreatePRForBranch(repoDesc, branch, primary, login);
+            const prUrl = `https://github.com/${repoDesc.owner}/${repoDesc.repo}/pull/${pr.number}/conflicts`;
+            linkHtml = ` - <a href="${prUrl}" target="_blank" class="branch-warning-link">Resolve Conflicts</a>`;
+          } catch (e) {
+            linkHtml = ` - PR error: ${e.message}`;
+          }
+        }
+        warnings.push(`[WARNING ${repoDesc.label}: diverged branch ${branch} (base: ${primary})${linkHtml}]`);
+      }
+    } catch {}
   }
+
+  if (warnings.length === 0) {
+    branchIndicator.textContent = '';
+    branchIndicator.className = '';
+  } else {
+    branchIndicator.innerHTML = ' ' + warnings.join(' ');
+  }
+}
+
+// ----- Single-Repo Sync (unlocked & locked) -----
+async function syncSingleRepoUnlocked(repoDesc, login) {
   try {
-    const pr = await getOrCreatePRForBranch(branch);
-    const login = await getLogin();
-    const { owner, repo } = parseRepoURL(login.repo);
-    const prUrl = `https://github.com/${owner}/${repo}/pull/${pr.number}/conflicts`;
-    branchIndicator.innerHTML = ` [WARNING: You are on diverged branch: ${branch} (primary: mistress)] - <a href="${prUrl}" target="_blank" class="branch-warning-link">Resolve Conflicts</a>`;
+    if (repoDesc.mode !== 'ro') {
+      await commitChangesInRepo(repoDesc, 'Auto-commit pre-sync', login);
+    }
+    const updatedFromFetch = await cloneOrFetchRepo(repoDesc, login);
+    const updatedFromPrimary = await updateLocalToOriginPrimaryIfPossible(repoDesc, login);
+    if (repoDesc.mode !== 'ro') {
+      await pushOrDivergeAndPushRepo(repoDesc, login);
+    }
+    return updatedFromFetch || updatedFromPrimary;
   } catch (err) {
-    branchIndicator.textContent = ` [WARNING: You are on diverged branch: ${branch} (primary: mistress)] - Failed to create PR (check PAT): ${err}`;
-    branchIndicator.classList.add("branch-error");
+    console.error(`syncSingleRepoUnlocked(${repoDesc.slug}) error:`, err);
+    updateGitSyncStatus(`sync error (${repoDesc.label}): ${err?.message || err}`, true, null, null, repoDesc);
+    return false;
   }
 }
 
-/**
- * syncRepo:
- * Unified sync function that:
- *   1. Commits any uncommitted changes.
- *   2. Calls cloneOrFetchUpdates() to ensure the repo is present and updated.
- *   3. Always resets local HEAD to match origin/mistress using updateLocalToOriginMistressIfPossible().
- *      If either update (from cloneOrFetchUpdates or updateLocalToOriginMistressIfPossible) updated the backend,
- *      dispatch a single "backendUpdated" event.
- *   4. Calls pushOrDivergeAndPush() to push local changes.
- *   5. Updates the branch indicator.
- */
-// Serialize all git & LightningFS mutations across BOTH in-tab calls AND other open tabs via navigator.locks.
-let gitOpQueue = Promise.resolve();
-function withGitLock(fn) {
-  const run = async () => {
-    if (typeof navigator !== "undefined" && navigator.locks && typeof navigator.locks.request === "function") {
-      return navigator.locks.request("ueue-git-repo-lock", () => fn());
-    }
-    return fn();
-  };
-  const next = gitOpQueue.then(run, run);
-  gitOpQueue = next.catch(() => {});
-  return next;
+async function syncSingleRepo(repoDesc, login = null) {
+  const resolvedLogin = login || (typeof getLogin === 'function' ? await getLogin() : window.currentLogin);
+  return withRepoLock(repoDesc.slug, () => syncSingleRepoUnlocked(repoDesc, resolvedLogin));
 }
 
-// Cross-tab live notification so all open tabs reload fresh LightningFS state after any tab writes or syncs.
-const _repoChannel = (typeof BroadcastChannel !== "undefined") ? new BroadcastChannel("ueue-repo-sync") : null;
-const _tabId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-
-function broadcastRepoUpdated(reason = "update") {
+// ----- Recursive DAG Sync Across All Mounted Content Repos -----
+async function readLocalRepoConfig(repoDesc) {
   try {
-    _repoChannel?.postMessage({ type: "repo-updated", reason, tabId: _tabId, at: Date.now() });
-  } catch {}
-  try {
-    localStorage.setItem("ueue.repoUpdatedPing", JSON.stringify({ reason, tabId: _tabId, at: Date.now() }));
-  } catch {}
-}
-
-function onRemoteTabRepoUpdated(payload) {
-  if (!payload || payload.tabId === _tabId) return;
-  if (typeof loadBackendData === "function") {
-    loadBackendData().then(() => {
-      document.dispatchEvent(new Event("backendUpdated"));
-    }).catch(() => {});
-  }
-}
-if (_repoChannel) {
-  _repoChannel.onmessage = (e) => onRemoteTabRepoUpdated(e.data);
-}
-if (typeof window !== "undefined") {
-  window.addEventListener("storage", (e) => {
-    if (e.key === "ueue.repoUpdatedPing" && e.newValue) {
-      try { onRemoteTabRepoUpdated(JSON.parse(e.newValue)); } catch {}
-    }
-  });
-}
-
-async function syncRepoUnlocked() {
-  updateGitSyncStatus("syncing repo");
-  try {
-    // Pre-sync: commit any uncommitted changes (no-op if not cloned yet).
-    await commitChanges("Auto-commit pre-sync");
-    
-    const updatedFromFetch = await cloneOrFetchUpdates();
-    const updatedFromMistress = await updateLocalToOriginMistressIfPossible();
-    if (updatedFromFetch || updatedFromMistress) {
-      await loadBackendData();
-      document.dispatchEvent(new Event("backendUpdated"));
-      broadcastRepoUpdated("fetch");
-    }
-    await pushOrDivergeAndPush();
-    await updateDivergedBranchNotice();
-  } catch (err) {
-    console.error("syncRepoUnlocked error:", err);
-    updateGitSyncStatus("sync error: " + (err?.message || err), true);
+    const raw = await pfs.readFile(`${getRepoDir(repoDesc)}/ueue-config.json`, 'utf8');
+    return JSON.parse(raw);
+  } catch {
+    return null;
   }
 }
 
-async function syncRepo() {
-  return withGitLock(() => syncRepoUnlocked());
+async function getRootImports(login) {
+  // 1. Local pending or synced imports from settings-sync
+  const localImports = window.yew?.settingsSync?.getLocalImports?.();
+  if (Array.isArray(localImports) && localImports.length > 0) return localImports;
+
+  // 2. Cached or on-disk account settings config
+  let cfg = window.yew?.settingsSync?.getCachedAccountConfig?.();
+  if (!cfg && window.yew?.settingsSync?.loadLocalSettingsConfig) {
+    cfg = await window.yew.settingsSync.loadLocalSettingsConfig();
+  }
+  if (Array.isArray(cfg?.imports) && cfg.imports.length > 0) return cfg.imports;
+
+  // 3. Seed from login.repo if account settings hasn't declared imports yet
+  if (login?.repo) {
+    return [{ url: login.repo, mode: 'rw' }];
+  }
+  return [];
 }
 
-async function commitAndSync(message = "Auto-commit") {
-  return withGitLock(async () => {
-    await commitChanges(message);
-    await syncRepoUnlocked();
-  });
+async function syncAllRepos() {
+  const login = typeof getLogin === 'function' ? await getLogin() : window.currentLogin;
+  if (!login || !login.token) return [];
+  window.currentLogin = login;
+
+  updateGitSyncStatus('resolving repos…');
+  const rootImports = await getRootImports(login);
+  const rootKey = login.settingsRepo
+    ? (window.yew?.repos?.canonicalRepoKey?.(login.settingsRepo) || login.settingsRepo.toLowerCase())
+    : '';
+
+  let anyUpdated = false;
+  const resolveFn = window.yew?.repos?.resolveRepoDag;
+  let dagResult;
+
+  if (typeof resolveFn === 'function') {
+    dagResult = await resolveFn({
+      rootImports,
+      rootKey,
+      readRepoConfig: async (repoDesc) => {
+        const updated = await syncSingleRepo(repoDesc, login);
+        if (updated) anyUpdated = true;
+        return readLocalRepoConfig(repoDesc);
+      },
+    });
+  } else {
+    // Minimal fallback if bridge.js hasn't loaded yet
+    const repos = rootImports.map(e => {
+      const p = fallbackParseRepoUrl(typeof e === 'string' ? e : e.url);
+      return {
+        ...p,
+        key: p.url.toLowerCase(),
+        branch: e.branch || '',
+        label: e.label || p.repo,
+        mode: e.mode === 'ro' ? 'ro' : 'rw',
+        file: e.file || 'ueue-media-tracking.json',
+        authorName: e.authorName || '',
+        enabled: true,
+        depth: 0,
+        importedBy: 'root',
+      };
+    });
+    for (const r of repos) {
+      const updated = await syncSingleRepo(r, login);
+      if (updated) anyUpdated = true;
+    }
+    dagResult = { repos, edges: [], cycles: [] };
+  }
+
+  lastDag = dagResult;
+  saveMountedReposCache(dagResult.repos);
+
+  if (typeof loadBackendData === 'function') {
+    await loadBackendData();
+    document.dispatchEvent(new Event('backendUpdated'));
+    if (anyUpdated) broadcastRepoUpdated('fetch');
+  }
+  await updateDivergedBranchNotice();
+
+  const count = dagResult.repos.length;
+  const summary = count === 1
+    ? `${dagResult.repos[0].label} synced`
+    : `${count} repos synced`;
+  updateGitSyncStatus(summary, false, 'green');
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('ueue:reposStatus', { detail: { statuses: repoStatuses, dag: lastDag } }));
+  }
+  return dagResult.repos;
 }
 
+// ----- Cleanup on Logout -----
 async function rmRecursive(dirPath) {
   let entries;
-  try {
-    entries = await pfs.readdir(dirPath);
-  } catch {
-    return;
-  }
+  try { entries = await pfs.readdir(dirPath); } catch { return; }
   for (const name of entries) {
     const full = `${dirPath}/${name}`;
     try {
@@ -662,27 +791,38 @@ async function rmRecursive(dirPath) {
 }
 
 async function clearLocalRepo() {
-  return withGitLock(async () => {
-    clonePromise = null;
-    await rmRecursive(repoDir);
-    try { await pfs.rmdir(repoDir); } catch {}
-    logGitOperation("Cleared local LightningFS repo on logout.");
-  });
+  clonePromises.clear();
+  mountedRepos = [];
+  lastDag = { repos: [], edges: [], cycles: [] };
+  for (const k of Object.keys(repoStatuses)) delete repoStatuses[k];
+  try { localStorage.removeItem(MOUNTED_REPOS_LS_KEY); } catch {}
+  await rmRecursive(REPOS_ROOT);
+  try { await pfs.rmdir(REPOS_ROOT); } catch {}
+  // Also remove legacy /repo directory if present
+  await rmRecursive('/repo');
+  try { await pfs.rmdir('/repo'); } catch {}
+  logGitOperation('Cleared all local LightningFS content repos on logout.');
 }
 
 // ----- Unified Sync Export -----
 window.gitSync = {
-  syncRepo,             // Unified sync function (serialized across tabs).
-  syncRepoUnlocked,     // Internal unlocked sync for transactional callers already holding withGitLock.
-  withGitLock,          // Cross-tab exclusive lock (navigator.locks + promise queue).
-  broadcastRepoUpdated, // Notify other open tabs to reload fresh LightningFS data.
-  commitAndSync,        // Commit with descriptive message + sync (serialized).
-  clearLocalRepo,       // Cleanly wipes local LightningFS repo on logout.
+  syncRepo: syncAllRepos,
+  syncAllRepos,
+  syncSingleRepo,
+  syncSingleRepoUnlocked,
+  withRepoLock,
+  commitChangesInRepo,
+  cloneOrFetchRepo,
+  pushOrDivergeAndPushRepo,
+  getMountedRepos,
+  getMountedRepo,
+  getRepoDir,
+  getRepoStatuses: () => ({ ...repoStatuses }),
+  getLastDag: () => lastDag,
+  broadcastRepoUpdated,
+  clearLocalRepo,
   logOp: logGitOperation,
-  commitChanges,
-  pushOrDivergeAndPush, // Renamed function.
-  cloneOrFetchUpdates,  // Renamed function.
-  fs,                   // LightningFS instance.
-  pfs,                  // Promise-based FS API.
-  repoDir,              // Repository directory path.
+  fs,
+  pfs,
+  REPOS_ROOT,
 };

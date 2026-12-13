@@ -1823,3 +1823,69 @@ footer.git-info {
     padding: 0.25rem 0.55rem;
   }
 }
+
+/* Multi-content-repo badges, filter bar & Settings DAG rows */
+.repo-badge {
+  display: inline-block;
+  font-size: 10px;
+  line-height: 1.3;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(212, 168, 83, 0.45);
+  color: var(--accent);
+  background: rgba(212, 168, 83, 0.08);
+  vertical-align: middle;
+}
+.repo-badge-ro {
+  border-color: var(--border);
+  color: var(--muted);
+  background: transparent;
+}
+.by-badge {
+  display: inline-block;
+  font-size: 10px;
+  color: var(--muted);
+  vertical-align: middle;
+}
+.repo-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0.5rem 0 0.85rem;
+}
+.repo-filter-btn {
+  font-size: 11px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  cursor: pointer;
+}
+.repo-filter-btn.active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.import-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  padding: 0.45rem 0;
+  border-bottom: 1px solid var(--border);
+}
+.import-row:last-child {
+  border-bottom: none;
+}
+.import-row-main {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+.import-row-actions {
+  display: inline-flex;
+  gap: 0.4rem;
+  align-items: center;
+}

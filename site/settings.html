@@ -10,7 +10,7 @@
   <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=DM+Mono:ital,wght@0,300;0,400;0,500;1,400&display=swap" rel="stylesheet">
   <meta name="color-scheme" content="set-by-theme-js">
   <script src="js/theme.js"></script>
-  <link rel="stylesheet" href="styles.css?v=80">
+  <link rel="stylesheet" href="styles.css?v=81">
   <script src="external/@isomorphic-git_lightning-fs@4.6.1_dist_lightning-fs.min.js" defer></script>
   <script src="external/isomorphic-git@1.30.1_index.umd.min.js" defer></script>
   <script src="external/isomorphic-git@1.30.1_http_web_index.umd.js" defer></script>
@@ -171,6 +171,38 @@
       <div id="authFooter"><span class="small-id">Loading account…</span></div>
     </div>
 
+    <div class="settings-card" id="contentReposCard">
+      <div class="settings-card-header">
+        <span class="section-label">Content Repositories &amp; Imports (DAG)</span>
+        <span style="display:inline-flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+          <a href="schemas/ueue-config.schema.json" target="_blank" rel="noopener" class="small-id">config schema ↗</a>
+          <a href="schemas/ueue-content.schema.json" target="_blank" rel="noopener" class="small-id">content schema ↗</a>
+          <button type="button" id="syncAllReposBtn">↻ Sync All Repos</button>
+        </span>
+      </div>
+      <div id="importsListArea"><span class="small-id">No content repositories configured yet.</span></div>
+      <div id="transitiveDagArea" style="margin-top:0.65rem;"></div>
+      <div style="margin-top:0.85rem;padding-top:0.75rem;border-top:1px solid var(--border);">
+        <div class="settings-row">
+          <span class="settings-row-label">Add Content Repo</span>
+          <input type="text" id="newImportUrl" placeholder="https://github.com/owner/repo" style="flex:2;min-width:210px;">
+          <input type="text" id="newImportLabel" placeholder="label (optional)" style="width:110px;">
+          <select id="newImportMode" title="Write mode">
+            <option value="rw">rw (writable)</option>
+            <option value="ro">ro (read-only)</option>
+          </select>
+        </div>
+        <div class="settings-row">
+          <span class="settings-row-label">Options</span>
+          <input type="text" id="newImportFile" placeholder="ueue-media-tracking.json" style="flex:1;min-width:160px;" title="JSON file path inside repo">
+          <input type="text" id="newImportBranch" placeholder="branch (auto)" style="width:120px;">
+          <input type="text" id="newImportAuthor" placeholder="by handle (auto)" style="width:125px;">
+          <button type="button" id="addImportBtn">+ Add Import</button>
+        </div>
+      </div>
+      <div id="importsNotice" class="settings-notice"></div>
+    </div>
+
     <div class="settings-card">
       <div class="settings-card-header">
         <span class="section-label">Preferences &amp; Cover Art</span>
@@ -317,6 +349,103 @@
       badge.className = 'sync-pill synced';
     }
 
+    function getEditableImports() {
+      const local = window.yew?.settingsSync?.getLocalImports?.();
+      if (Array.isArray(local)) return local.map(x => (typeof x === 'string' ? { url: x, mode: 'rw' } : { ...x }));
+      const cached = window.yew?.settingsSync?.getCachedAccountConfig?.()?.imports;
+      if (Array.isArray(cached)) return cached.map(x => (typeof x === 'string' ? { url: x, mode: 'rw' } : { ...x }));
+      if (window.currentLogin?.repo) return [{ url: window.currentLogin.repo, mode: 'rw' }];
+      return [];
+    }
+
+    function escapeHtml(s) {
+      return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function renderImportsUi() {
+      const listEl = document.getElementById('importsListArea');
+      const transEl = document.getElementById('transitiveDagArea');
+      if (!listEl) return;
+      const imports = getEditableImports();
+      const statuses = window.gitSync?.getRepoStatuses?.() || {};
+      const mounted = window.gitSync?.getMountedRepos?.() || [];
+      const repoStats = window.backendData?.meta?.repos || [];
+
+      if (imports.length === 0) {
+        listEl.innerHTML = '<span class="small-id">No content repositories configured yet. Add one below (or sign in).</span>';
+      } else {
+        listEl.innerHTML = imports.map((imp, idx) => {
+          let slug = '';
+          let shortUrl = imp.url || '';
+          try {
+            const p = window.yew?.repos?.parseRepoUrl?.(imp.url);
+            if (p) { slug = p.slug; shortUrl = `${p.owner}/${p.repo}`; }
+          } catch {}
+          const st = slug ? statuses[slug] : null;
+          const stat = slug ? repoStats.find(r => r.slug === slug) : null;
+          const mode = imp.mode === 'ro' ? 'ro' : 'rw';
+          const statusBits = [];
+          if (st?.branch) statusBits.push(`${st.branch}${st.commit ? ' ' + st.commit : ''}`);
+          if (stat) statusBits.push(`${stat.itemCount} items · ${stat.consumptionCount}c / ${stat.voteCount}v`);
+          if (st?.error) statusBits.push(`err: ${st.error}`);
+          const fileTag = (imp.file && imp.file !== 'ueue-media-tracking.json') ? ` · file: ${imp.file}` : '';
+          const authorTag = imp.authorName ? ` · by: @${imp.authorName}` : '';
+          return `
+            <div class="import-row">
+              <div class="import-row-main">
+                <span class="repo-badge${mode === 'ro' ? ' repo-badge-ro' : ''}">${escapeHtml(imp.label || shortUrl.split('/').pop() || 'repo')}</span>
+                <a href="${escapeHtml(imp.url)}" target="_blank" rel="noopener" class="small-id" style="color:var(--text);">${escapeHtml(shortUrl)}</a>
+                <span class="small-id">${escapeHtml(mode.toUpperCase() + fileTag + authorTag)}</span>
+                ${statusBits.length ? `<span class="small-id" style="color:${st?.error ? 'var(--git-sync-status-error-color)' : 'var(--muted)'};">· ${escapeHtml(statusBits.join(' · '))}</span>` : ''}
+              </div>
+              <div class="import-row-actions">
+                <button type="button" class="btn-ghost" data-toggle-import-mode="${idx}">${mode === 'ro' ? 'Switch rw' : 'Switch ro'}</button>
+                <button type="button" class="btn-ghost" data-remove-import="${idx}">Remove</button>
+              </div>
+            </div>`;
+        }).join('');
+
+        listEl.querySelectorAll('[data-toggle-import-mode]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const i = parseInt(btn.getAttribute('data-toggle-import-mode'), 10);
+            const next = getEditableImports();
+            if (!next[i]) return;
+            next[i].mode = next[i].mode === 'ro' ? 'rw' : 'ro';
+            window.yew?.settingsSync?.setLocalImports?.(next);
+            markDirty();
+            renderImportsUi();
+          });
+        });
+        listEl.querySelectorAll('[data-remove-import]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const i = parseInt(btn.getAttribute('data-remove-import'), 10);
+            const next = getEditableImports();
+            next.splice(i, 1);
+            window.yew?.settingsSync?.setLocalImports?.(next);
+            markDirty();
+            renderImportsUi();
+          });
+        });
+      }
+
+      if (transEl) {
+        const transitive = mounted.filter(r => (r.depth || 0) > 0);
+        const dag = window.gitSync?.getLastDag?.() || { cycles: [] };
+        if (transitive.length === 0 && (!dag.cycles || dag.cycles.length === 0)) {
+          transEl.innerHTML = '';
+        } else {
+          const rows = transitive.map(r => {
+            const st = statuses[r.slug];
+            return `<div class="small-id" style="padding:0.2rem 0;">↳ <span class="repo-badge${r.mode === 'ro' ? ' repo-badge-ro' : ''}">${escapeHtml(r.label)}</span> ${escapeHtml(r.owner + '/' + r.repo)} (${r.mode.toUpperCase()}, depth ${r.depth}, via ${escapeHtml(r.importedBy.replace(/^https?:\/\/github\.com\//, ''))})${st?.commit ? ` · ${st.branch || ''} ${st.commit}` : ''}</div>`;
+          }).join('');
+          const cycleNote = (dag.cycles && dag.cycles.length > 0)
+            ? `<div class="small-id" style="color:var(--accent);margin-top:0.25rem;">Skipped ${dag.cycles.length} duplicate/cycle import edge(s).</div>`
+            : '';
+          transEl.innerHTML = `<div class="small-id" style="text-transform:uppercase;letter-spacing:0.06em;margin-bottom:0.25rem;">Transitive DAG Imports</div>${rows}${cycleNote}`;
+        }
+      }
+    }
+
     function refreshControls() {
       const theme = localStorage.getItem('theme') || '';
       document.querySelectorAll('[data-pref-theme]').forEach(b => {
@@ -354,6 +483,7 @@
         wispInput.placeholder = window.yew.wisp.getDefaultWispUrl();
         wispInput.value = window.yew.wisp.getWispUrl();
       }
+      renderImportsUi();
     }
 
     async function inspectStore(dbName, storeName) {
@@ -527,6 +657,62 @@
           showFeedback(`✗ Pull error: ${err?.message || err}`, 'err');
         }
       };
+      document.getElementById('addImportBtn')?.addEventListener('click', () => {
+        const rawUrl = (document.getElementById('newImportUrl')?.value || '').trim();
+        const label = (document.getElementById('newImportLabel')?.value || '').trim();
+        const mode = document.getElementById('newImportMode')?.value === 'ro' ? 'ro' : 'rw';
+        const file = (document.getElementById('newImportFile')?.value || '').trim();
+        const branch = (document.getElementById('newImportBranch')?.value || '').trim();
+        const authorName = (document.getElementById('newImportAuthor')?.value || '').trim();
+        const notice = document.getElementById('importsNotice');
+        if (!rawUrl) {
+          if (notice) notice.textContent = 'Enter a repository URL first.';
+          return;
+        }
+        try {
+          const parsed = window.yew?.repos?.parseRepoUrl?.(rawUrl);
+          if (!parsed) throw new Error('Invalid repository URL');
+          const next = getEditableImports();
+          if (next.some(x => window.yew?.repos?.canonicalRepoKey?.(x.url) === window.yew?.repos?.canonicalRepoKey?.(parsed.url))) {
+            if (notice) notice.textContent = 'That repository is already in your imports list.';
+            return;
+          }
+          const entry = { url: parsed.url, mode };
+          if (label) entry.label = label;
+          if (file && file !== 'ueue-media-tracking.json') entry.file = file;
+          if (branch) entry.branch = branch;
+          if (authorName) entry.authorName = authorName;
+          next.push(entry);
+          window.yew?.settingsSync?.setLocalImports?.(next);
+          document.getElementById('newImportUrl').value = '';
+          document.getElementById('newImportLabel').value = '';
+          document.getElementById('newImportFile').value = '';
+          document.getElementById('newImportBranch').value = '';
+          document.getElementById('newImportAuthor').value = '';
+          if (notice) notice.textContent = `Added ${parsed.owner}/${parsed.repo} locally (click Save & Push Settings to persist, or Sync All Repos to mount now).`;
+          markDirty();
+          renderImportsUi();
+        } catch (err) {
+          if (notice) notice.textContent = `Invalid URL: ${err?.message || err}`;
+        }
+      });
+      document.getElementById('syncAllReposBtn')?.addEventListener('click', async () => {
+        const btn = document.getElementById('syncAllReposBtn');
+        const notice = document.getElementById('importsNotice');
+        if (btn) { btn.disabled = true; btn.textContent = 'Syncing…'; }
+        if (notice) notice.textContent = 'Syncing all repositories in DAG…';
+        try {
+          const synced = await window.gitSync?.syncAllRepos?.();
+          renderImportsUi();
+          if (notice) notice.textContent = `Synced ${(synced || []).length} content repo(s).`;
+        } catch (err) {
+          if (notice) notice.textContent = `Sync error: ${err?.message || err}`;
+        } finally {
+          if (btn) { btn.disabled = false; btn.textContent = '↻ Sync All Repos'; }
+        }
+      });
+      window.addEventListener('ueue:reposStatus', () => renderImportsUi());
+      document.addEventListener('backendUpdated', () => renderImportsUi());
       document.getElementById('savePushSettingsBtn').addEventListener('click', doPushSettings);
       document.getElementById('bannerPushBtn').addEventListener('click', doPushSettings);
       document.getElementById('pullRemoteSettingsBtn').addEventListener('click', doPullSettings);
@@ -537,7 +723,7 @@
       });
       document.getElementById('settingsRefreshCaches').addEventListener('click', refreshCaches);
       document.getElementById('settingsReloadAssets').addEventListener('click', async () => {
-        const targets = ['/', 'settings.html', 'queues.html', 'consumptions.html', 'styles.css?v=80', 'build-info.json'];
+        const targets = ['/', 'settings.html', 'queues.html', 'consumptions.html', 'styles.css?v=81', 'build-info.json'];
         try {
           const biRes = await fetch('build-info.json', { cache: 'reload' });
           if (biRes.ok) {
