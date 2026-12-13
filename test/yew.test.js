@@ -210,4 +210,32 @@ Deno.test('router resolves partonomy paths, computes alt refs, and handles ambig
     bySlug.canonicalSegments[1] === '1',
     `expected slug fallback + upgrade to 1/1, got ${JSON.stringify(bySlug)}`
   );
+
+  // Colliding unordered siblings disambiguated by ~<type> -> ~<year> -> .Q<id>
+  const mha = {
+    structure: {
+      trees: [{
+        type: 'hierarchy',
+        root: 'Q104918088',
+        edges: [
+          { parentId: 'Q104918088', parent: 'My Hero Academia', childId: 'Q106091435', child: 'My Hero Academia: Vigilantes', ordinal: null },
+          { parentId: 'Q104918088', parent: 'My Hero Academia', childId: 'Q131534559', child: 'My Hero Academia: Vigilantes', ordinal: null },
+        ],
+      }],
+    },
+  };
+  const dMap = {
+    Q106091435: { type: 'manga series', typeSlug: 'manga-series', year: '2016' },
+    Q131534559: { type: 'anime television series', typeSlug: 'anime-television-series', year: '2025' },
+  };
+  const mhaRefs = computePartonomyRefs(mha, 'Q131534559', dMap);
+  assert(
+    mhaRefs.length === 1 && mhaRefs[0].path === '/my-hero-academia.Q104918088/my-hero-academia-vigilantes~anime-television-series',
+    `unexpected mhaRefs: ${JSON.stringify(mhaRefs)}`
+  );
+  const resAnime = resolvePartonomyPath(mha, 'Q104918088', ['my-hero-academia-vigilantes~anime'], dMap);
+  assert(
+    resAnime.status === 'ok' && resAnime.qid === 'Q131534559' && resAnime.canonicalSegments[0] === 'my-hero-academia-vigilantes~anime-television-series',
+    `expected ~anime prefix resolution, got ${JSON.stringify(resAnime)}`
+  );
 });

@@ -421,7 +421,7 @@ async function loadSeriesSlot(entity, qid, token, opts = {}) {
   }
 }
 
-function updateEntityRefsBar(entity, qid, hierarchy) {
+async function updateEntityRefsBar(entity, qid, hierarchy) {
   const bar = document.getElementById('entityRefsBar');
   if (!bar || !window.yew?.router?.computePartonomyRefs) return;
   const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -431,7 +431,11 @@ function updateEntityRefsBar(entity, qid, hierarchy) {
   const canonPath = window.yew.router.formatEntityPath(qid, { slug: canonSlug });
   const currentPath = decodeURIComponent(window.location.pathname || '') || canonPath;
 
-  const partRefs = window.yew.router.computePartonomyRefs(hierarchy, qid);
+  const colliding = window.yew.router.findCollidingSiblingQids?.(hierarchy) || [];
+  const disambigMap = colliding.length > 0
+    ? await window.yew.router.fetchDisambigMap(colliding)
+    : {};
+  const partRefs = window.yew.router.computePartonomyRefs(hierarchy, qid, disambigMap);
   const isActivePart = (r) => Boolean(
     window._activeRouteRef &&
     window._activeRouteRef.rootQid === r.rootQid &&

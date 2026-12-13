@@ -185,11 +185,114 @@ function collectPartonomyGraph(hierarchyData) {
   return { byParent: flatByParent, labels, roots };
 }
 
+const _disambigCache = new Map(); // qid -> { type, typeSlug, year }
+
+export function findCollidingSiblingQids(hierarchyData) {
+  const { byParent } = collectPartonomyGraph(hierarchyData);
+  const colliding = new Set();
+  for (const kids of byParent.values()) {
+    const groups = new Map();
+    for (const e of kids) {
+      if (e.ordinal) continue;
+      const s = slugify(e.childLabel);
+      if (!s) continue;
+      if (!groups.has(s)) groups.set(s, []);
+      groups.get(s).push(e.childId);
+    }
+    for (const ids of groups.values()) {
+      if (ids.length > 1) ids.forEach(id => colliding.add(id));
+    }
+  }
+  return Array.from(colliding);
+}
+
+export async function fetchDisambigMap(qids = [], fetchFn = (typeof fetch === 'function' ? fetch : null)) {
+  const out = {};
+  const missing = [];
+  for (const q of (Array.isArray(qids) ? qids : [])) {
+    if (!q) continue;
+    if (_disambigCache.has(q)) out[q] = _disambigCache.get(q);
+    else missing.push(q);
+  }
+  if (missing.length === 0 || !fetchFn) return out;
+
+  try {
+    const batch = missing.slice(0, 50);
+    const r1 = await fetchFn(
+      `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${batch.join('|')}&props=claims&format=json&origin=*`
+    );
+    if (!r1.ok) return out;
+    const d1 = await r1.json();
+    const p31ByQid = new Map();
+    const yearByQid = new Map();
+    const allP31s = new Set();
+    for (const q of batch) {
+      const ent = d1?.entities?.[q];
+      if (!ent) continue;
+      const p31 = ent.claims?.P31?.[0]?.mainsnak?.datavalue?.value?.id || '';
+      if (p31) {
+        p31ByQid.set(q, p31);
+        allP31s.add(p31);
+      }
+      yearByQid.set(q, extractEntityYear(ent));
+    }
+    const p31Labels = {};
+    if (allP31s.size > 0) {
+      const r2 = await fetchFn(
+        `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${Array.from(allP31s).join('|')}&props=labels&languages=en|mul&format=json&origin=*`
+      );
+      if (r2.ok) {
+        const d2 = await r2.json();
+        for (const p of allP31s) {
+          const e = d2?.entities?.[p];
+          p31Labels[p] = e?.labels?.en?.value || e?.labels?.mul?.value || '';
+        }
+      }
+    }
+    for (const q of batch) {
+      const p31 = p31ByQid.get(q) || '';
+      const type = p31 ? (p31Labels[p31] || '') : '';
+      const info = { type, typeSlug: slugify(type), year: yearByQid.get(q) || '' };
+      _disambigCache.set(q, info);
+      out[q] = info;
+    }
+  } catch {}
+  return out;
+}
+
+function pickDisambiguatedSegment(edge, collidingSiblings, disambigMap = {}) {
+  const baseSlug = slugify(edge.childLabel);
+  if (edge.ordinal) return edge.ordinal;
+  if (!baseSlug) return edge.childId;
+  if (!collidingSiblings || collidingSiblings.length <= 1) return baseSlug;
+
+  const info = disambigMap?.[edge.childId];
+  const siblingInfos = collidingSiblings.map(c => ({ id: c.childId, info: disambigMap?.[c.childId] || {} }));
+
+  // 1. Try ~<typeSlug> if unique among colliding siblings
+  if (info?.typeSlug) {
+    const sameType = siblingInfos.filter(s => s.info.typeSlug === info.typeSlug);
+    if (sameType.length === 1) return `${baseSlug}~${info.typeSlug}`;
+  }
+  // 2. Try ~<year> if unique among colliding siblings
+  if (info?.year) {
+    const sameYear = siblingInfos.filter(s => s.info.year === info.year);
+    if (sameYear.length === 1) return `${baseSlug}~${info.year}`;
+  }
+  // 3. Try ~<typeSlug>~<year> if unique
+  if (info?.typeSlug && info?.year) {
+    const sameBoth = siblingInfos.filter(s => s.info.typeSlug === info.typeSlug && s.info.year === info.year);
+    if (sameBoth.length === 1) return `${baseSlug}~${info.typeSlug}~${info.year}`;
+  }
+  // 4. Last resort: .Q<id>
+  return `${baseSlug}.${edge.childId}`;
+}
+
 /**
- * Resolves a sequence of partonomy ordinal segments starting from `rootQid`
+ * Resolves a sequence of partonomy ordinal/slug segments starting from `rootQid`
  * against the structure returned by `hierarchy.js` (`exploreHierarchy`).
  */
-export function resolvePartonomyPath(hierarchyData, rootQid, ordinals = []) {
+export function resolvePartonomyPath(hierarchyData, rootQid, ordinals = [], disambigMap = {}) {
   const cleanRoot = String(rootQid || '').toUpperCase();
   if (!Array.isArray(ordinals) || ordinals.length === 0) {
     return { status: 'ok', qid: cleanRoot, resolvedChain: [cleanRoot] };
@@ -201,31 +304,47 @@ export function resolvePartonomyPath(hierarchyData, rootQid, ordinals = []) {
   const canonicalSegments = [];
 
   for (const seg of ordinals) {
-    const targetOrd = normalizeOrdinal(seg);
-    const targetSlug = slugify(seg);
-    const qidSegMatch = String(seg || '').match(/^(?:.+\.)?(Q\d+)$/i);
+    const rawSeg = String(seg || '').trim();
+    const targetOrd = normalizeOrdinal(rawSeg);
+    const qidSegMatch = rawSeg.match(/^(?:.+\.)?(Q\d+)$/i);
+    const tildeParts = rawSeg.split('~').map(s => slugify(s)).filter(Boolean);
+    const baseTargetSlug = tildeParts[0] || slugify(rawSeg);
+    const hints = tildeParts.slice(1);
     const children = byParent.get(current) || [];
+
     // 1. Explicit QID segment (e.g. my-hero-academia-vigilantes.Q131534559)
     // 2. Exact P1545 ordinal match
-    // 3. Fallback to slugified child label match
+    // 3. Slugified child label match (+ optional ~<type> / ~<year> disambiguator hints)
     let matches = qidSegMatch
       ? children.filter(e => e.childId.toUpperCase() === qidSegMatch[1].toUpperCase())
       : [];
     if (matches.length === 0) {
       matches = children.filter(e => e.ordinal && normalizeOrdinal(e.ordinal) === targetOrd);
     }
-    if (matches.length === 0 && targetSlug) {
-      matches = children.filter(e => slugify(e.childLabel) === targetSlug);
+    if (matches.length === 0 && baseTargetSlug) {
+      let slugMatches = children.filter(e => slugify(e.childLabel) === baseTargetSlug);
+      if (slugMatches.length > 0 && hints.length > 0) {
+        const filtered = slugMatches.filter(e => {
+          const info = disambigMap?.[e.childId] || {};
+          return hints.every(h =>
+            (info.year && info.year === h) ||
+            (info.typeSlug && (info.typeSlug === h || info.typeSlug.startsWith(h)))
+          );
+        });
+        if (filtered.length > 0) slugMatches = filtered;
+      }
+      matches = slugMatches;
     }
 
     if (matches.length === 1) {
       const m = matches[0];
       current = m.childId;
       resolvedChain.push(current);
-      // Disambiguate colliding unordered sibling slugs with .Q<id>
       const baseSlug = slugify(m.childLabel);
-      const slugCollides = !m.ordinal && baseSlug && children.filter(c => !c.ordinal && slugify(c.childLabel) === baseSlug).length > 1;
-      canonicalSegments.push(m.ordinal || (slugCollides ? `${baseSlug}.${m.childId}` : baseSlug) || seg);
+      const collidingSibs = !m.ordinal && baseSlug
+        ? children.filter(c => !c.ordinal && slugify(c.childLabel) === baseSlug)
+        : [];
+      canonicalSegments.push(pickDisambiguatedSegment(m, collidingSibs, disambigMap));
       continue;
     }
 
@@ -268,30 +387,32 @@ export function resolvePartonomyPath(hierarchyData, rootQid, ordinals = []) {
 }
 
 /**
- * Computes all valid ancestor -> ... -> targetQid partonomy ordinal refs from `hierarchyData`
- * by walking upward from `targetQid` along incoming edges that have a non-empty ordinal.
- * Works even when a higher franchise root has no ordinal (e.g. Big Bang Theory franchise -> show -> s1 -> e17).
- * Returns refs sorted deepest-chain-first (e.g. show/1/17 before season/17).
+ * Computes all valid ancestor -> ... -> targetQid partonomy refs from `hierarchyData`
+ * by walking upward from `targetQid` along incoming edges.
+ * Uses P1545 ordinal when available; unordered edges use slugified title with
+ * `~<type>` -> `~<year>` -> `.Q<id>` disambiguation on sibling collision.
  */
-export function computePartonomyRefs(hierarchyData, targetQid) {
+export function computePartonomyRefs(hierarchyData, targetQid, disambigMap = {}) {
   const target = String(targetQid || '').toUpperCase();
   const { byParent, labels } = collectPartonomyGraph(hierarchyData);
   if (byParent.size === 0) return [];
 
-  // Build reverse index: childId -> [{ parentId, parentLabel, segment }]
-  // Uses P1545 ordinal when available, falling back to slugified child label (with .Q<id> if colliding siblings share that slug).
   const byChild = new Map();
   for (const [pid, kids] of byParent.entries()) {
-    const slugCounts = new Map();
+    const slugGroups = new Map();
     for (const e of kids) {
       if (!e.ordinal) {
         const s = slugify(e.childLabel);
-        if (s) slugCounts.set(s, (slugCounts.get(s) || 0) + 1);
+        if (s) {
+          if (!slugGroups.has(s)) slugGroups.set(s, []);
+          slugGroups.get(s).push(e);
+        }
       }
     }
     for (const e of kids) {
       const baseSlug = slugify(e.childLabel);
-      const seg = e.ordinal || (baseSlug ? (slugCounts.get(baseSlug) > 1 ? `${baseSlug}.${e.childId}` : baseSlug) : '');
+      const collidingSibs = !e.ordinal && baseSlug ? (slugGroups.get(baseSlug) || []) : [];
+      const seg = pickDisambiguatedSegment(e, collidingSibs, disambigMap);
       if (!seg) continue;
       if (!byChild.has(e.childId)) byChild.set(e.childId, []);
       byChild.get(e.childId).push({
