@@ -439,7 +439,7 @@ function updateEntityRefsBar(entity, qid, hierarchy) {
   ) || currentPath.toLowerCase() === r.path.toLowerCase();
 
   const renderRefRow = (path, title, prefix = '@ ') =>
-    `<span class="ref-group"><a class="ref-pill" href="${esc(path)}" title="${esc(title)}">${esc(prefix + path)}</a><button type="button" class="ref-copy-btn" onclick="window.copyPropVal(this, '${esc(window.location.origin + path)}')" title="Copy URL" aria-label="Copy URL">⎘</button></span>`;
+    `<span class="ref-group"><a class="ref-pill" href="${esc(path)}" title="${esc(title)}">${esc(prefix + path)}</a><button type="button" class="ref-copy-btn" onclick="event.preventDefault();event.stopPropagation();window.copyPropVal(this, '${esc(window.location.origin + path)}')" title="Copy URL" aria-label="Copy URL">⎘</button></span>`;
 
   const activePart = partRefs.find(isActivePart) || null;
   const line1Path = activePart ? activePart.path : canonPath;
@@ -475,15 +475,19 @@ function updateEntityRefsBar(entity, qid, hierarchy) {
     const rest = partRefs.filter(r => r.path !== preferred.path);
     const restHtml = rest.map(r => renderRefRow(r.path, `Partonomy ref under ${r.rootLabel}`, '@ ')).join('');
     bar.innerHTML = line1Html + `<details class="refs-details">
-      <summary class="refs-summary">${renderRefRow(preferred.path, `Partonomy ref under ${preferred.rootLabel}`, 'also @ ')}<span class="refs-more-btn" title="Show ${rest.length} more ref(s)">···</span></summary>
+      <summary class="refs-summary"><span class="refs-also-toggle" title="Toggle more refs">also</span> ${renderRefRow(preferred.path, `Partonomy ref under ${preferred.rootLabel}`, '@ ')}<span class="refs-when-closed refs-more-btn" title="Show ${rest.length} more ref(s)">···</span></summary>
       <div class="refs-more-list">${restHtml}</div>
     </details>`;
   } else {
-    // Already on a partonomy ref with 2+ other refs: line 2 is quiet expandable 'also @ ···'
-    const othersHtml = others.map(o => renderRefRow(o.path, o.title, '@ ')).join('');
+    // Already on a partonomy ref with 2+ other refs: collapsed = 'also @ ···', expanded = 'also @ <first>' + rest
+    const [firstOther, ...restOthers] = others;
+    const restHtml = restOthers.map(o => renderRefRow(o.path, o.title, '@ ')).join('');
     bar.innerHTML = line1Html + `<details class="refs-details">
-      <summary class="refs-summary"><span class="refs-more-label">also @ ···</span></summary>
-      <div class="refs-more-list">${othersHtml}</div>
+      <summary class="refs-summary">
+        <span class="refs-when-closed refs-more-label">also @ ···</span>
+        <span class="refs-when-open"><span class="refs-also-toggle" title="Collapse refs">also</span> ${renderRefRow(firstOther.path, firstOther.title, '@ ')}</span>
+      </summary>
+      <div class="refs-more-list">${restHtml}</div>
     </details>`;
   }
 }

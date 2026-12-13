@@ -1925,16 +1925,29 @@ footer.git-info {
   display: none;
 }
 .refs-more-btn,
-.refs-more-label {
+.refs-more-label,
+.refs-also-toggle {
   color: var(--muted);
   opacity: 0.72;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.02em;
   line-height: 1.25;
 }
 .refs-more-btn:hover,
-.refs-more-label:hover {
+.refs-more-label:hover,
+.refs-also-toggle:hover {
   opacity: 1;
   color: var(--link);
+}
+.refs-when-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.refs-details[open] > .refs-summary .refs-when-closed {
+  display: none;
+}
+.refs-details:not([open]) > .refs-summary .refs-when-open {
+  display: none;
 }
 .refs-more-list {
   display: flex;
