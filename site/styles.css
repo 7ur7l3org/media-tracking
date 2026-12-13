@@ -1766,7 +1766,7 @@ footer.git-info {
   }
   .entity-hero {
     min-height: 280px;
-    margin-bottom: 1rem;
+    margin-bottom: 0;
   }
   .entity-hero.has-cover {
     min-height: 320px;
