@@ -420,12 +420,29 @@
                 ${statusBits.length ? `<span class="small-id" style="color:${st?.error ? 'var(--git-sync-status-error-color)' : 'var(--muted)'};">· ${escapeHtml(statusBits.join(' · '))}</span>` : ''}
               </div>
               <div class="import-row-actions">
+                <button type="button" class="btn-ghost" data-rename-import="${idx}">Rename</button>
                 <button type="button" class="btn-ghost" data-toggle-import-mode="${idx}">${mode === 'ro' ? 'Switch rw' : 'Switch ro'}</button>
                 <button type="button" class="btn-ghost" data-remove-import="${idx}">Remove</button>
               </div>
             </div>`;
         }).join('');
 
+        listEl.querySelectorAll('[data-rename-import]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const i = parseInt(btn.getAttribute('data-rename-import'), 10);
+            const next = getEditableImports();
+            if (!next[i]) return;
+            const current = next[i].label || '';
+            const val = window.prompt('Display label for this repo (leave blank for default repo name):', current);
+            if (val === null) return;
+            const trimmed = val.trim();
+            if (trimmed) next[i].label = trimmed;
+            else delete next[i].label;
+            window.yew?.settingsSync?.setLocalImports?.(next);
+            markDirty();
+            renderImportsUi();
+          });
+        });
         listEl.querySelectorAll('[data-toggle-import-mode]').forEach(btn => {
           btn.addEventListener('click', () => {
             const i = parseInt(btn.getAttribute('data-toggle-import-mode'), 10);
