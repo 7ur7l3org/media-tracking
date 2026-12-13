@@ -1890,13 +1890,13 @@ footer.git-info {
   align-items: center;
 }
 
-/* Quiet monospace Refs line at the bottom of the hero text */
+/* Right-aligned monospace Refs list under the hero banner */
 .entity-refs-bar {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.2rem 0.45rem;
-  margin-top: 0.5rem;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.12rem;
+  margin: 0.15rem 0 0.55rem;
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--muted);
