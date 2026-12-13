@@ -346,7 +346,7 @@ function performSearch(term, cont) {
           : "";
 
         const qSup = `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/${item.id}" target="_blank" rel="noopener">${item.id}</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=${item.id}" target="_blank" rel="noopener">sqid</a></span></sup>`;
-        const itemSlug = window.yew?.router?.buildEntitySlug?.(item.label, meta?.year || '') || '';
+        const itemSlug = window.yew?.router?.buildEntitySlug?.(item.label, item.meta?.year || '') || '';
         const itemHref = window.yew?.router?.formatEntityPath ? window.yew.router.formatEntityPath(item.id, { slug: itemSlug }) : `/${item.id}`;
         const labelHtml = item.isCreative ? `<strong>${item.label}</strong>` : item.label;
         const descHtml = item.description ? `<div class="search-desc">${item.description}</div>` : "";

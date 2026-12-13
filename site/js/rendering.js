@@ -431,23 +431,52 @@ function updateEntityRefsBar(entity, qid, hierarchy) {
   const canonPath = window.yew.router.formatEntityPath(qid, { slug: canonSlug });
   const currentPath = decodeURIComponent(window.location.pathname || '');
 
-  const partRefs = window.yew.router.computePartonomyRefs(hierarchy, qid).slice(0, 4);
-  const isCanonActive = !window._activeRouteRef;
-
-  const pills = [
-    `<span class="ref-group"><a class="ref-pill${isCanonActive ? ' active' : ''}" href="${esc(canonPath)}" title="Canonical QID permalink">@ ${esc(canonPath)}</a><button type="button" class="ref-copy-btn" onclick="window.copyPropVal(this, '${esc(window.location.origin + canonPath)}')" title="Copy canonical URL" aria-label="Copy canonical URL">⎘</button></span>`
-  ];
-  for (const r of partRefs) {
-    const isActive = Boolean(
-      window._activeRouteRef &&
-      window._activeRouteRef.rootQid === r.rootQid &&
-      window._activeRouteRef.ordinals.join('/').toLowerCase() === r.ordinals.join('/').toLowerCase()
-    ) || currentPath.toLowerCase() === r.path.toLowerCase();
-    pills.push(
-      `<span class="ref-group"><a class="ref-pill ref-pill-part${isActive ? ' active' : ''}" href="${esc(r.path)}" title="Partonomy ref under ${esc(r.rootLabel)}">@ ${esc(r.path)}</a><button type="button" class="ref-copy-btn" onclick="window.copyPropVal(this, '${esc(window.location.origin + r.path)}')" title="Copy partonomy URL" aria-label="Copy partonomy URL">⎘</button></span>`
-    );
+  const partRefs = window.yew.router.computePartonomyRefs(hierarchy, qid);
+  if (partRefs.length === 0) {
+    bar.innerHTML = '';
+    return;
   }
-  bar.innerHTML = pills.join('');
+
+  const isActivePart = (r) => Boolean(
+    window._activeRouteRef &&
+    window._activeRouteRef.rootQid === r.rootQid &&
+    window._activeRouteRef.ordinals.join('/').toLowerCase() === r.ordinals.join('/').toLowerCase()
+  ) || currentPath.toLowerCase() === r.path.toLowerCase();
+
+  const renderRefRow = (path, title, prefix = '@ ') =>
+    `<span class="ref-group"><a class="ref-pill" href="${esc(path)}" title="${esc(title)}">${esc(prefix + path)}</a><button type="button" class="ref-copy-btn" onclick="window.copyPropVal(this, '${esc(window.location.origin + path)}')" title="Copy URL" aria-label="Copy URL">⎘</button></span>`;
+
+  const onPartonomyRef = partRefs.some(isActivePart);
+
+  // Pick preferred partonomy suggestion: deepest ref whose segments are all short/numeric ordinals; fallback to deepest ref
+  const isPureOrdinal = (r) => r.ordinals.every(o => /^[0-9]+[a-z]?$/i.test(o));
+  const preferredPart = [...partRefs]
+    .sort((a, b) => (Number(isPureOrdinal(b)) - Number(isPureOrdinal(a))) || (b.ordinals.length - a.ordinals.length))[0];
+
+  if (!onPartonomyRef && preferredPart) {
+    // On canonical QID: show single suggested partonomy ref inline, tuck remaining refs behind '···'
+    const rest = partRefs.filter(r => r.path !== preferredPart.path);
+    if (rest.length === 0) {
+      bar.innerHTML = `<div class="refs-inline-row">${renderRefRow(preferredPart.path, `Partonomy ref under ${preferredPart.rootLabel}`, 'also @ ')}</div>`;
+    } else {
+      const restHtml = rest.map(r => renderRefRow(r.path, `Partonomy ref under ${r.rootLabel}`, '@ ')).join('');
+      bar.innerHTML = `<details class="refs-details">
+        <summary class="refs-summary">${renderRefRow(preferredPart.path, `Partonomy ref under ${preferredPart.rootLabel}`, 'also @ ')}<span class="refs-more-btn" title="Show ${rest.length} more ref(s)">···</span></summary>
+        <div class="refs-more-list">${restHtml}</div>
+      </details>`;
+    }
+  } else {
+    // Already on a partonomy ref: show quiet 'also @ ···' disclosure revealing canonical + other refs
+    const others = [
+      { path: canonPath, title: 'Canonical QID permalink' },
+      ...partRefs.filter(r => !isActivePart(r)).map(r => ({ path: r.path, title: `Partonomy ref under ${r.rootLabel}` })),
+    ];
+    const othersHtml = others.map(o => renderRefRow(o.path, o.title, '@ ')).join('');
+    bar.innerHTML = `<details class="refs-details">
+      <summary class="refs-summary"><span class="refs-more-label">also @ ···</span></summary>
+      <div class="refs-more-list">${othersHtml}</div>
+    </details>`;
+  }
 }
 
 window.reloadSeriesSlot = function(qid, forceRefresh = false) {
@@ -553,9 +582,7 @@ async function renderEntity(entity, qid, updateHistory = true) {
     </div>
   </div>`;
 
-  const refsBarHtml = `<div id="entityRefsBar" class="entity-refs-bar">
-    <span class="ref-group"><a class="ref-pill${isCanonicalActive ? ' active' : ''}" href="${escHtml(canonicalPath)}" title="Canonical permalink">@ ${escHtml(canonicalPath)}</a><button type="button" class="ref-copy-btn" onclick="window.copyPropVal(this, '${escHtml(window.location.origin + canonicalPath)}')" title="Copy canonical URL" aria-label="Copy canonical URL">⎘</button></span>
-  </div>`;
+  const refsBarHtml = `<div id="entityRefsBar" class="entity-refs-bar"></div>`;
 
   var pageTitle = (description ? `${label} - ${description}` : label) + " - ueue🫵";
   pageTitle = pageTitle.normalize('NFKD')                   // Decompose accented letters

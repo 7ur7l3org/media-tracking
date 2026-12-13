@@ -1890,18 +1890,58 @@ footer.git-info {
   align-items: center;
 }
 
-/* Right-aligned monospace Refs list mirrored 0.22rem under hero border (matching .hero-art-source bottom: 0.22rem) */
+/* Right-aligned collapsible 'also @ ...' Refs list directly under hero border */
 .entity-refs-bar {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 0.04rem;
   max-width: 1100px;
   margin: 0 auto 0.35rem;
   padding: 0.22rem var(--page-gutter) 0;
   font-family: var(--font-mono);
   font-size: 9.5px;
   color: var(--muted);
+}
+.entity-refs-bar:empty {
+  padding-top: 0;
+  margin-bottom: 0.35rem;
+}
+.refs-details {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  max-width: 100%;
+}
+.refs-summary {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  cursor: pointer;
+  user-select: none;
+  justify-content: flex-end;
+}
+.refs-summary::-webkit-details-marker {
+  display: none;
+}
+.refs-more-btn,
+.refs-more-label {
+  color: var(--muted);
+  opacity: 0.72;
+  letter-spacing: 0.04em;
+  line-height: 1.25;
+}
+.refs-more-btn:hover,
+.refs-more-label:hover {
+  opacity: 1;
+  color: var(--link);
+}
+.refs-more-list {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.04rem;
+  margin-top: 0.08rem;
 }
 .ref-group {
   display: inline-flex;
