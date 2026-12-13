@@ -53,7 +53,7 @@ In-place evolution of `media-tracking` (`mattress` branch). Reference prototypes
 
 ### Phase 3b — Data Recovery, Offline Sync, Multi-Content Repos & Extensions
 - [x] **HIGH PRIO DATA RECOVERY:** Audited all 2,880 commits / 6 branches / 44 PRs of `7ur7l3org/ueue-tracking-content-7ur` & restored all 15 clobbered consumptions + 12 clobbered/orphaned queue votes (`45688b0`)
-- [x] **Clobber-proof sync:** `navigator.locks` cross-tab exclusive lock + `BroadcastChannel` live multi-tab sync + atomic `mutateBackend()` read-modify-write (never commits stale per-tab RAM!) + automatic append-only set-union JSON reconciliation on remote divergence
+- [x] **Clobber-proof local sync:** `navigator.locks` cross-tab exclusive lock + `BroadcastChannel` live multi-tab sync + atomic `mutateBackend()` read-modify-write (never commits stale per-tab RAM!); preserves classic git diverged session branches + PRs on remote divergence
 - [ ] **Multi-content-repo primitives (`repos.content` in `ueue-config.json`):** Support multiple personal/archive/shared content repos (primary writable + read-only Trakt archive repo + shared friend repos via 2-lock GitHub App)
 - [ ] **Clean Trakt archive repo (`ueue-trakt-import-7ur`):** Revisit past Trakt converter iterations/TODOs (`trakt-to-json/readme`), fix episode→show QID fallback & note formatting, publish as a standalone personal content repo
 - [ ] Private extension/plugin loading from `ueue-account-settings-7ur/extensions/*.js` via Blob dynamic `import()`

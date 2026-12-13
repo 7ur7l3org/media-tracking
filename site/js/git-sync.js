@@ -396,14 +396,7 @@ async function pushOrDivergeAndPush() {
   } catch (err) {
     console.error("pushOrDivergeAndPush: Error pushing changes:", err);
     if (err.message && err.message.includes("not a simple fast-forward")) {
-      // Attempt automatic set-union JSON reconciliation before falling back to a diverged session branch!
-      updateGitSyncStatus("remote ahead — reconciling via set-union merge…", false, null);
-      const reconciled = await trySetUnionReconcileAndPush(login, branch, authObj);
-      if (reconciled) {
-        broadcastRepoUpdated("reconciled-push");
-        return;
-      }
-      updateGitSyncStatus("pushOrDivergeAndPush: Set-union merge failed; creating session branch...", true);
+      updateGitSyncStatus("pushOrDivergeAndPush: Push rejected due to non-fast-forward. Creating session branch...", true);
       const sessionBranch = `${branch}-session-${Date.now()}`;
       updateGitSyncStatus("pushOrDivergeAndPush: Creating and switching to branch: " + sessionBranch, true);
       try {
@@ -428,118 +421,6 @@ async function pushOrDivergeAndPush() {
     } else {
       updateGitSyncStatus("pushOrDivergeAndPush: Error pushing changes: " + err.message, true);
     }
-  }
-}
-
-/**
- * Pure append-only set-union merge of two ueue-media-tracking.json documents.
- * Never drops a consumption or queue vote from either side (deduplicated by `when`).
- */
-function mergeTrackingDocuments(remoteDoc, localDoc) {
-  const r = (remoteDoc && typeof remoteDoc === "object") ? remoteDoc : { media: {}, meta: { queues: [] } };
-  const l = (localDoc && typeof localDoc === "object") ? localDoc : { media: {}, meta: { queues: [] } };
-  const merged = {
-    media: {},
-    meta: {
-      ...(r.meta || {}),
-      ...(l.meta || {}),
-      queues: Array.from(new Set([...(r.meta?.queues || []), ...(l.meta?.queues || [])])),
-    },
-  };
-  const allKeys = new Set([...Object.keys(r.media || {}), ...Object.keys(l.media || {})]);
-  for (const key of allKeys) {
-    const rm = r.media?.[key];
-    const lm = l.media?.[key];
-    if (!rm) { merged.media[key] = lm; continue; }
-    if (!lm) { merged.media[key] = rm; continue; }
-
-    // Deduplicate consumptions by `when` (preserve order chronologically)
-    const consByWhen = new Map();
-    for (const c of [...(rm.consumptions || []), ...(lm.consumptions || [])]) {
-      if (!c || typeof c !== "object") continue;
-      const k = c.when || JSON.stringify(c);
-      const prev = consByWhen.get(k);
-      if (!prev || (!prev.note && c.note)) consByWhen.set(k, c);
-    }
-    const mergedCons = Array.from(consByWhen.values()).sort((a, b) => String(a.when || "").localeCompare(String(b.when || "")));
-
-    // Deduplicate queue-votes per queue by `when`
-    const mergedQv = {};
-    const qNames = new Set([...Object.keys(rm["queue-votes"] || {}), ...Object.keys(lm["queue-votes"] || {})]);
-    for (const qn of qNames) {
-      const vByWhen = new Map();
-      for (const v of [...(rm["queue-votes"]?.[qn] || []), ...(lm["queue-votes"]?.[qn] || [])]) {
-        if (!v || typeof v !== "object") continue;
-        const k = v.when || JSON.stringify(v);
-        const prev = vByWhen.get(k);
-        if (!prev || (!prev.note && v.note)) vByWhen.set(k, v);
-      }
-      const arr = Array.from(vByWhen.values()).sort((a, b) => String(a.when || "").localeCompare(String(b.when || "")));
-      if (arr.length > 0) mergedQv[qn] = arr;
-    }
-
-    merged.media[key] = {
-      meta: {
-        ...(rm.meta || {}),
-        ...(lm.meta || {}),
-        title: lm.meta?.title || rm.meta?.title || "",
-        description: lm.meta?.description || rm.meta?.description || "",
-      },
-      notes: lm.notes || rm.notes || "",
-      consumptions: mergedCons,
-      "queue-votes": mergedQv,
-    };
-  }
-  return merged;
-}
-
-async function trySetUnionReconcileAndPush(login, branch, authObj) {
-  try {
-    const filePath = `${repoDir}/ueue-media-tracking.json`;
-    const localRaw = await pfs.readFile(filePath, "utf8");
-    const localDoc = JSON.parse(localRaw);
-
-    await git.fetch({
-      fs: pfs,
-      ...getGitHttpOptions(login),
-      dir: repoDir,
-      onAuth: () => authObj,
-    });
-    const remoteOid = await git.resolveRef({ fs: pfs, dir: repoDir, ref: `origin/${branch}` });
-    const { blob } = await git.readBlob({
-      fs: pfs,
-      dir: repoDir,
-      oid: remoteOid,
-      filepath: "ueue-media-tracking.json",
-    });
-    const remoteDoc = JSON.parse(new TextDecoder().decode(blob));
-    const mergedDoc = mergeTrackingDocuments(remoteDoc, localDoc);
-
-    // Rebase cleanly onto origin/<branch> with the set-union merged JSON
-    await git.writeRef({ fs: pfs, dir: repoDir, ref: `refs/heads/${branch}`, value: remoteOid, overwrite: true });
-    await git.checkout({ fs: pfs, dir: repoDir, ref: branch, force: true });
-    await pfs.writeFile(filePath, JSON.stringify(mergedDoc, null, 2) + "\n", "utf8");
-    await git.add({ fs: pfs, dir: repoDir, filepath: "ueue-media-tracking.json" });
-    await git.commit({
-      fs: pfs,
-      dir: repoDir,
-      message: "Auto-merge diverged offline changes (set-union)",
-      author: { name: "ueue sync", email: "ueue@example.com" },
-    });
-    await git.push({
-      fs: pfs,
-      ...getGitHttpOptions(login),
-      dir: repoDir,
-      ref: branch,
-      onAuth: () => authObj,
-    });
-    if (typeof loadBackendData === "function") await loadBackendData();
-    document.dispatchEvent(new Event("backendUpdated"));
-    updateGitSyncStatus("reconciled & pushed cleanly.", false, "green");
-    return true;
-  } catch (mergeErr) {
-    console.warn("trySetUnionReconcileAndPush failed:", mergeErr);
-    return false;
   }
 }
 
@@ -795,7 +676,6 @@ window.gitSync = {
   syncRepoUnlocked,     // Internal unlocked sync for transactional callers already holding withGitLock.
   withGitLock,          // Cross-tab exclusive lock (navigator.locks + promise queue).
   broadcastRepoUpdated, // Notify other open tabs to reload fresh LightningFS data.
-  mergeTrackingDocuments,
   commitAndSync,        // Commit with descriptive message + sync (serialized).
   clearLocalRepo,       // Cleanly wipes local LightningFS repo on logout.
   logOp: logGitOperation,
