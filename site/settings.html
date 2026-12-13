@@ -411,10 +411,12 @@
           if (st?.error) statusBits.push(`err: ${st.error}`);
           const fileTag = (imp.file && imp.file !== 'ueue-media-tracking.json') ? ` · file: ${imp.file}` : '';
           const authorTag = imp.authorName ? ` · by: @${imp.authorName}` : '';
+          const hasHiddenBadge = imp.label === '';
+          const badgeDisplay = hasHiddenBadge ? '(no badge)' : (imp.label || shortUrl.split('/').pop() || 'repo');
           return `
             <div class="import-row">
               <div class="import-row-main">
-                <span class="repo-badge${mode === 'ro' ? ' repo-badge-ro' : ''}">${escapeHtml(imp.label || shortUrl.split('/').pop() || 'repo')}</span>
+                <span class="repo-badge${(mode === 'ro' || hasHiddenBadge) ? ' repo-badge-ro' : ''}">${escapeHtml(badgeDisplay)}</span>
                 <a href="${escapeHtml(imp.url)}" target="_blank" rel="noopener" class="small-id" style="color:var(--text);">${escapeHtml(shortUrl)}</a>
                 <span class="small-id">${escapeHtml(mode.toUpperCase() + fileTag + authorTag)}</span>
                 ${statusBits.length ? `<span class="small-id" style="color:${st?.error ? 'var(--git-sync-status-error-color)' : 'var(--muted)'};">· ${escapeHtml(statusBits.join(' · '))}</span>` : ''}
@@ -432,13 +434,21 @@
             const i = parseInt(btn.getAttribute('data-rename-import'), 10);
             const next = getEditableImports();
             if (!next[i]) return;
-            const current = next[i].label || '';
-            const val = window.prompt('Display label for this repo (leave blank for default repo name):', current);
+            const current = typeof next[i].label === 'string' ? next[i].label : '';
+            const val = window.prompt('Display badge label (leave blank to hide badge on tracking rows):', current);
             if (val === null) return;
-            const trimmed = val.trim();
-            if (trimmed) next[i].label = trimmed;
-            else delete next[i].label;
+            next[i].label = val.trim();
             window.yew?.settingsSync?.setLocalImports?.(next);
+            // Update cached mountedRepos label immediately so badges reflect the change without re-syncing
+            try {
+              const mounted = window.gitSync?.getMountedRepos?.() || [];
+              const targetKey = window.yew?.repos?.canonicalRepoKey?.(next[i].url);
+              const m = mounted.find(r => r.key === targetKey);
+              if (m) {
+                m.label = next[i].label;
+                localStorage.setItem('ueue.mountedRepos', JSON.stringify(mounted));
+              }
+            } catch {}
             markDirty();
             renderImportsUi();
           });

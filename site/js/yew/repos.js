@@ -47,7 +47,7 @@ export function normalizeImportEntry(entry, { inheritedMode = 'rw', depth = 0, i
     repo: parsed.repo,
     slug: parsed.slug,
     branch: typeof rawObj.branch === 'string' ? rawObj.branch.trim() : '',
-    label: (typeof rawObj.label === 'string' && rawObj.label.trim()) ? rawObj.label.trim() : parsed.repo,
+    label: typeof rawObj.label === 'string' ? rawObj.label.trim() : parsed.repo,
     mode: effectiveMode,
     file: (typeof rawObj.file === 'string' && rawObj.file.trim()) ? rawObj.file.trim() : DEFAULT_TRACKING_FILE,
     authorName: typeof rawObj.authorName === 'string' ? rawObj.authorName.trim() : '',
@@ -147,7 +147,8 @@ export function mergeContentRepos(repoDocs = []) {
     if (!repo || !doc || typeof doc !== 'object') continue;
 
     const slug = repo.slug;
-    const label = repo.label || repo.repo || slug;
+    const badgeLabel = typeof repo.label === 'string' ? repo.label : (repo.repo || slug);
+    const displayLabel = badgeLabel || repo.repo || slug;
     const mode = repo.mode === 'ro' ? 'ro' : 'rw';
 
     let itemCount = 0;
@@ -182,7 +183,7 @@ export function mergeContentRepos(repoDocs = []) {
         if (!media[key].meta.title && rec.meta?.title) media[key].meta.title = rec.meta.title;
         if (!media[key].meta.description && rec.meta?.description) media[key].meta.description = rec.meta.description;
         if (rec.notes) {
-          media[key].notes = media[key].notes ? `${media[key].notes}\n[${label}] ${rec.notes}` : rec.notes;
+          media[key].notes = media[key].notes ? `${media[key].notes}\n[${displayLabel}] ${rec.notes}` : rec.notes;
         }
       }
 
@@ -193,7 +194,7 @@ export function mergeContentRepos(repoDocs = []) {
           media[key].consumptions.push({
             ...c,
             _repo: slug,
-            _repoLabel: label,
+            _repoLabel: badgeLabel,
             _repoMode: mode,
             _rawIndex: idx,
           });
@@ -216,7 +217,7 @@ export function mergeContentRepos(repoDocs = []) {
             media[key]['queue-votes'][qName].push({
               ...v,
               _repo: slug,
-              _repoLabel: label,
+              _repoLabel: badgeLabel,
               _repoMode: mode,
               _rawIndex: idx,
               _queueName: qName,
@@ -229,7 +230,7 @@ export function mergeContentRepos(repoDocs = []) {
     repoStats.push({
       slug,
       url: repo.url,
-      label,
+      label: displayLabel,
       mode,
       branch: repo.branch || '',
       file: repo.file || DEFAULT_TRACKING_FILE,
