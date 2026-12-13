@@ -1926,6 +1926,9 @@ footer.git-info {
   opacity: 0.65;
   margin-left: -2px;
 }
+.ref-at {
+  margin-right: 0.25rem;
+}
 .refs-chevron-btn {
   border: none;
   background: transparent;
