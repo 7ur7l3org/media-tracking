@@ -462,16 +462,8 @@ function updateEntityRefsBar(entity, qid, hierarchy) {
     return;
   }
 
-  // 1+ other refs (2+ total): uniform 1-line collapsed summary with ▸ @ and full most->least specific list with ▾ @ on first row
-  const isPureOrdinal = (r) => r.ordinals.every(o => /^[0-9]+[a-z]?$/i.test(o));
-  const preferredPart = !activeItem.isPart
-    ? [...partRefs].sort((a, b) => (Number(isPureOrdinal(b)) - Number(isPureOrdinal(a))) || (b.ordinals.length - a.ordinals.length))[0]
-    : null;
-  const preferredItem = preferredPart ? allRefs.find(x => x.path === preferredPart.path) : null;
-
-  const collapsedHtml = preferredItem
-    ? `<div class="refs-inline-single"><button type="button" class="refs-chevron-btn" data-refs-toggle title="Show all ${allRefs.length} refs" aria-label="Expand refs">▸</button>${renderRefGroup(activeItem, true)}<span class="ref-comma">,</span> ${renderRefGroup(preferredItem, false)}</div>`
-    : `<div class="refs-inline-single"><button type="button" class="refs-chevron-btn" data-refs-toggle title="Show all ${allRefs.length} refs" aria-label="Expand refs">▸</button>${renderRefGroup(activeItem, true)}</div>`;
+  // 1+ other refs (2+ total): always 1-line collapsed summary '▸ @ /<active> ⎘, …' and full most->least specific list with '▾ @' on row 1
+  const collapsedHtml = `<div class="refs-inline-single"><button type="button" class="refs-chevron-btn" data-refs-toggle title="Show all ${allRefs.length} refs" aria-label="Expand refs">▸</button>${renderRefGroup(activeItem, true)}<span class="ref-comma">, …</span></div>`;
 
   const expandedHtml = allRefs.map((item, idx) =>
     `<div class="refs-expanded-row">${idx === 0 ? `<button type="button" class="refs-chevron-btn" data-refs-toggle title="Collapse refs" aria-label="Collapse refs">▾</button>` : ''}${renderRefGroup(item, idx === 0)}</div>`
