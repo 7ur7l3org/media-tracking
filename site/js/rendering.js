@@ -462,8 +462,8 @@ function updateEntityRefsBar(entity, qid, hierarchy) {
     return;
   }
 
-  // 1+ other refs (2+ total): always 1-line collapsed summary '▸ @ /<active> ⎘, …' and full most->least specific list with '▾ @' on row 1
-  const collapsedHtml = `<div class="refs-inline-single"><button type="button" class="refs-chevron-btn" data-refs-toggle title="Show all ${allRefs.length} refs" aria-label="Expand refs">▸</button>${renderRefGroup(activeItem, true)}<span class="ref-comma">, …</span></div>`;
+  // 1+ other refs (2+ total): always 1-line collapsed summary '▸ @ /<active> ⎘' and full most->least specific list with '▾ @' on row 1
+  const collapsedHtml = `<div class="refs-inline-single"><button type="button" class="refs-chevron-btn" data-refs-toggle title="Show all ${allRefs.length} refs" aria-label="Expand refs">▸</button>${renderRefGroup(activeItem, true)}</div>`;
 
   const expandedHtml = allRefs.map((item, idx) =>
     `<div class="refs-expanded-row">${idx === 0 ? `<button type="button" class="refs-chevron-btn" data-refs-toggle title="Collapse refs" aria-label="Collapse refs">▾</button>` : ''}${renderRefGroup(item, idx === 0)}</div>`
