@@ -302,6 +302,7 @@ export function computePartonomyRefs(hierarchyData, targetQid) {
   }
 
   walkUp(target, [], new Set([target]));
-  results.sort((a, b) => b.ordinals.length - a.ordinals.length || a.path.localeCompare(b.path));
+  // Sort most-specific (closest parent, fewest hops) -> least-specific (highest ancestor)
+  results.sort((a, b) => a.ordinals.length - b.ordinals.length || a.path.localeCompare(b.path));
   return results;
 }

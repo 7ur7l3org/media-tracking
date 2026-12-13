@@ -196,8 +196,8 @@ Deno.test('router resolves partonomy paths, computes alt refs, and handles ambig
   const refs = computePartonomyRefs(hierarchy, 'Q7194362');
   assert(
     refs.length === 2 &&
-    refs[0].path === '/modern-family.Q16756/1/1' &&
-    refs[1].path === '/modern-family-season-1.Q31388/1',
+    refs[0].path === '/modern-family-season-1.Q31388/1' &&
+    refs[1].path === '/modern-family.Q16756/1/1',
     `unexpected refs: ${JSON.stringify(refs)}`
   );
 });
