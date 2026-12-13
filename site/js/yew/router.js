@@ -158,7 +158,7 @@ function collectPartonomyGraph(hierarchyData) {
     } else if (tree?.type === 'flat-collection' && tree.container && Array.isArray(tree.members)) {
       roots.add(tree.container);
       for (const m of tree.members) {
-        addEdge(tree.container, '', m.id, m.label || m.title || '', m.ordinal);
+        addEdge(tree.container, tree.containerLabel || '', m.id, m.label || m.title || '', m.ordinal);
       }
     }
   }

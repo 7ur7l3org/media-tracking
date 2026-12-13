@@ -136,10 +136,27 @@ export function createHierarchyService({ sparql, transport = null, cache = null,
       ORDER BY ?prio
     `;
     const cRes = await sparql.select(containerQuery);
-    if (cRes.bindings.length === 0) return { data: null, meta: cRes.meta };
-
-    const container = qidOf(cRes.bindings[0].container?.value);
-    const containerLabel = cRes.bindings[0].containerLabel?.value || container;
+    let container = null;
+    let containerLabel = null;
+    if (cRes.bindings.length > 0) {
+      container = qidOf(cRes.bindings[0].container?.value);
+      containerLabel = cRes.bindings[0].containerLabel?.value || container;
+    } else {
+      // Entity itself may be a flat-collection container (incoming P179/P361 members, no P527)
+      const hasP527 = await sparql.ask(`ASK { wd:${id} wdt:P527 ?x . }`);
+      if (hasP527.boolean) return { data: null, meta: hasP527.meta };
+      const hasMembers = await sparql.ask(`ASK { { ?x wdt:P179 wd:${id} . } UNION { ?x wdt:P361 wd:${id} . } }`);
+      if (!hasMembers.boolean) return { data: null, meta: hasMembers.meta };
+      container = id;
+      const lblRes = await sparql.select(`
+        SELECT ?lbl WHERE {
+          OPTIONAL { wd:${id} rdfs:label ?en . FILTER(LANG(?en) = "en") }
+          OPTIONAL { wd:${id} rdfs:label ?mul . FILTER(LANG(?mul) = "mul") }
+          BIND(COALESCE(?en, ?mul) AS ?lbl)
+        } LIMIT 1
+      `);
+      containerLabel = lblRes.bindings[0]?.lbl?.value || id;
+    }
 
     const askRes = await sparql.ask(`ASK { wd:${container} wdt:P527 ?x . }`);
     if (askRes.boolean) return { data: null, meta: askRes.meta };

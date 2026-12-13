@@ -124,7 +124,7 @@ async function navigateFromUrl() {
           }
           fetchEntity(res.qid, false);
         } else {
-          window._activeRouteRef = null;
+          // Keep window._activeRouteRef set so renderEntity preserves what the user punched into the URL bar!
           renderPartonomyNoticeBanner(res.status, res, route);
           fetchEntity(res.parentQid, false);
         }
