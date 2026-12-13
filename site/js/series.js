@@ -535,88 +535,98 @@ async function renderPartsTree(
   let html = "";
   const ordVal = (v) => (v == null || v === "" || isNaN(Number(v))) ? Infinity : Number(v);
 
+  // Build a single deduplicated parent -> unique children Map across all hierarchy trees once
+  // (prevents 39 overlapping ancestor trees from rendering 39x duplicate sibling subgraphs like Q59668787!)
+  if (!hierarchy._allEdgesByParent) {
+    const byParent = new Map();
+    for (const tree of hierarchy.structure.trees) {
+      if (tree.type !== "hierarchy") continue;
+      for (const e of tree.edges) {
+        let childMap = byParent.get(e.parentId);
+        if (!childMap) { childMap = new Map(); byParent.set(e.parentId, childMap); }
+        const prev = childMap.get(e.childId);
+        if (!prev || (!prev.ordinal && e.ordinal)) {
+          childMap.set(e.childId, e);
+        }
+      }
+    }
+    const flatByParent = new Map();
+    for (const [pid, childMap] of byParent.entries()) {
+      flatByParent.set(pid, Array.from(childMap.values()));
+    }
+    hierarchy._allEdgesByParent = flatByParent;
+  }
+
+  // ────────────────────────────────────────────────
+  //   Hierarchical (P527*) branch (deduplicated)
+  // ────────────────────────────────────────────────
+  const rawChildren = hierarchy._allEdgesByParent.get(qid);
+  if (rawChildren && rawChildren.length > 0 && budget.remaining > 0) {
+    const children = [...rawChildren].sort((a, b) => ordVal(a.ordinal) - ordVal(b.ordinal));
+
+    html += "<ul class='parts-tree'>";
+    const anyOrdinal = children.some(c => c.ordinal);
+    let omittedHere = 0;
+    for (const child of children) {
+      if (nextVisited.has(child.childId)) continue;
+      if (budget.remaining <= 0) {
+        omittedHere++;
+        budget.truncated++;
+        continue;
+      }
+      budget.remaining--;
+
+      const isCurrent = child.childId === currentQid;
+      const ordinal   = child.ordinal
+        ? `<span class="part-num">${child.ordinal}.</span>`
+        : (anyOrdinal ? `<span class="part-num">·</span>` : "");
+
+      const qSup      = `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/${child.childId}" target="_blank" rel="noopener">${child.childId}</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=${child.childId}" target="_blank" rel="noopener">sqid</a></span></sup>`;
+      const mainLink  = `<a href="?id=${child.childId}">${child.child}</a>${qSup}`;
+
+      const statsObj  = await SeriesDataAPI.getBackendStatsForQid(child.childId, backend);
+      const titleHtml = `${ordinal}<span class="part-label">${isCurrent ? "<strong class='current-entry'>" : ""}${mainLink}${isCurrent ? "</strong>" : ""}</span>`;
+      const statsHtml = statsObj.statsHTML || "";
+
+      const childHtml = await renderPartsTree(child.childId, currentQid, hierarchy, backend, nextVisited, budget, depth + 1);
+
+      let aggText = "";
+      if (childHtml) {                     // node has descendants
+        const openAttr = isCurrent || childHtml.includes("current-entry") ? " open" : "";
+        const agg = await aggregateDescendantConsumptionStats(
+                      child.childId,
+                      new Set(), new Set(),
+                      backend, hierarchy, adjacency);
+        if (agg.total > 0) {
+          const pct = ((agg.consumed / agg.total) * 100).toFixed(1);
+          aggText = `<span class="consumption-agg">${agg.consumed}/${agg.total} (${pct}%)</span>`;
+        }
+        const rightSide = (statsHtml || aggText) ? `<span class="parts-row-badges">${statsHtml}${aggText}</span>` : "";
+        html += `<details class="parts-tree"${openAttr}>
+                  <summary><span class="tree-caret">▸</span><span class="parts-row-title">${titleHtml}</span>${rightSide}</summary>
+                  <div class="tree-children">
+                    <button type="button" class="tree-gutter" title="Collapse" aria-label="Collapse branch" onclick="this.closest('details').open = false"></button>
+                    ${childHtml}
+                  </div>
+                </details>`;
+      } else {
+        const rightSide = statsHtml ? `<span class="parts-row-badges">${statsHtml}</span>` : "";
+        html += `<li class="parts-row"><span class="parts-row-title">${titleHtml}</span>${rightSide}</li>`;
+      }
+    }
+    if (omittedHere > 0) {
+      html += `<li class="parts-row"><span class="small-id">… ${omittedHere} more parts omitted for performance</span></li>`;
+    }
+    html += "</ul>";
+  }
+
   for (const tree of hierarchy.structure.trees) {
     if (budget.remaining <= 0) break;
 
     // ────────────────────────────────────────────────
-    //   Hierarchical (P527*) branch
-    // ────────────────────────────────────────────────
-    if (tree.type === "hierarchy") {
-      // Pre-index edges by parentId once per tree (O(1) lookup instead of O(E) filter per node)
-      if (!tree._edgesByParent) {
-        const byParent = new Map();
-        for (const e of tree.edges) {
-          let arr = byParent.get(e.parentId);
-          if (!arr) { arr = []; byParent.set(e.parentId, arr); }
-          arr.push(e);
-        }
-        tree._edgesByParent = byParent;
-      }
-      const rawChildren = tree._edgesByParent.get(qid);
-      if (!rawChildren || rawChildren.length === 0) continue;
-
-      const children = [...rawChildren].sort((a, b) => ordVal(a.ordinal) - ordVal(b.ordinal));
-
-      html += "<ul class='parts-tree'>";
-      const anyOrdinal = children.some(c => c.ordinal);
-      let omittedHere = 0;
-      for (const child of children) {
-        if (nextVisited.has(child.childId)) continue;
-        if (budget.remaining <= 0) {
-          omittedHere++;
-          budget.truncated++;
-          continue;
-        }
-        budget.remaining--;
-
-        const isCurrent = child.childId === currentQid;
-        const ordinal   = child.ordinal
-          ? `<span class="part-num">${child.ordinal}.</span>`
-          : (anyOrdinal ? `<span class="part-num">·</span>` : "");
-
-        const qSup      = `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/${child.childId}" target="_blank" rel="noopener">${child.childId}</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=${child.childId}" target="_blank" rel="noopener">sqid</a></span></sup>`;
-        const mainLink  = `<a href="?id=${child.childId}">${child.child}</a>${qSup}`;
-
-        const statsObj  = await SeriesDataAPI.getBackendStatsForQid(child.childId, backend);
-        const titleHtml = `${ordinal}<span class="part-label">${isCurrent ? "<strong class='current-entry'>" : ""}${mainLink}${isCurrent ? "</strong>" : ""}</span>`;
-        const statsHtml = statsObj.statsHTML || "";
-
-        const childHtml = await renderPartsTree(child.childId, currentQid, hierarchy, backend, nextVisited, budget, depth + 1);
-
-        let aggText = "";
-        if (childHtml) {                     // node has descendants
-          const openAttr = isCurrent || childHtml.includes("current-entry") ? " open" : "";
-          const agg = await aggregateDescendantConsumptionStats(
-                        child.childId,
-                        new Set(), new Set(),
-                        backend, hierarchy, adjacency);
-          if (agg.total > 0) {
-            const pct = ((agg.consumed / agg.total) * 100).toFixed(1);
-            aggText = `<span class="consumption-agg">${agg.consumed}/${agg.total} (${pct}%)</span>`;
-          }
-          const rightSide = (statsHtml || aggText) ? `<span class="parts-row-badges">${statsHtml}${aggText}</span>` : "";
-          html += `<details class="parts-tree"${openAttr}>
-                    <summary><span class="tree-caret">▸</span><span class="parts-row-title">${titleHtml}</span>${rightSide}</summary>
-                    <div class="tree-children">
-                      <button type="button" class="tree-gutter" title="Collapse" aria-label="Collapse branch" onclick="this.closest('details').open = false"></button>
-                      ${childHtml}
-                    </div>
-                  </details>`;
-        } else {
-          const rightSide = statsHtml ? `<span class="parts-row-badges">${statsHtml}</span>` : "";
-          html += `<li class="parts-row"><span class="parts-row-title">${titleHtml}</span>${rightSide}</li>`;
-        }
-      }
-      if (omittedHere > 0) {
-        html += `<li class="parts-row"><span class="small-id">… ${omittedHere} more parts omitted for performance</span></li>`;
-      }
-      html += "</ul>";
-    }
-
-    // ────────────────────────────────────────────────
     //   Flat collection branch
     // ────────────────────────────────────────────────
-    else if (tree.type === "flat-collection" && (tree.container === qid || tree.members.some(m => m.id === qid))) {
+    if (tree.type === "flat-collection" && (tree.container === qid || tree.members.some(m => m.id === qid))) {
       html += `<div class="flat-collection"><ul>`;
       let omittedFlat = 0;
       for (const m of tree.members) {
