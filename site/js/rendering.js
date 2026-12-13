@@ -438,58 +438,67 @@ function updateEntityRefsBar(entity, qid, hierarchy) {
     window._activeRouteRef.ordinals.join('/').toLowerCase() === r.ordinals.join('/').toLowerCase()
   ) || currentPath.toLowerCase() === r.path.toLowerCase();
 
-  const renderRefRow = (path, title, prefix = '@ ') =>
-    `<span class="ref-group"><a class="ref-pill" href="${esc(path)}" title="${esc(title)}">${esc(prefix + path)}</a><button type="button" class="ref-copy-btn" onclick="event.preventDefault();event.stopPropagation();window.copyPropVal(this, '${esc(window.location.origin + path)}')" title="Copy URL" aria-label="Copy URL">⎘</button></span>`;
+  // Unified list strictly ordered most-specific -> least-specific: canonical (depth 0), then partRefs (depth 1, 2, ...)
+  const allRefs = [
+    { path: canonPath, title: 'Canonical QID permalink', depth: 0, isPart: false, active: !partRefs.some(isActivePart) },
+    ...partRefs.map(r => ({
+      path: r.path,
+      title: `Partonomy ref under ${r.rootLabel}`,
+      depth: r.ordinals.length,
+      isPart: true,
+      ref: r,
+      active: isActivePart(r),
+    })),
+  ];
 
-  const activePart = partRefs.find(isActivePart) || null;
-  const line1Path = activePart ? activePart.path : canonPath;
-  const line1Title = activePart ? `Partonomy ref under ${activePart.rootLabel}` : 'Canonical QID permalink';
-  const line1Html = renderRefRow(line1Path, line1Title, '@ ');
+  const renderRefGroup = (item, extraPrefixHtml = '') =>
+    `<span class="ref-group">${extraPrefixHtml}<a class="ref-pill${item.active ? ' active' : ''}" href="${esc(item.path)}" title="${esc(item.title)}">@ ${esc(item.path)}</a><button type="button" class="ref-copy-btn" onclick="event.preventDefault();event.stopPropagation();window.copyPropVal(this, '${esc(window.location.origin + item.path)}')" title="Copy URL" aria-label="Copy URL">⎘</button></span>`;
 
-  // Collect all other refs (excluding whichever ref is currently active)
-  const others = [];
-  if (activePart) {
-    others.push({ path: canonPath, title: 'Canonical QID permalink', isPart: false });
-  }
-  for (const r of partRefs) {
-    if (activePart && r.path.toLowerCase() === activePart.path.toLowerCase()) continue;
-    others.push({ path: r.path, title: `Partonomy ref under ${r.rootLabel}`, isPart: true, ref: r });
-  }
+  const activeItem = allRefs.find(x => x.active) || allRefs[0];
+  const others = allRefs.filter(x => !x.active);
 
   if (others.length === 0) {
-    bar.innerHTML = line1Html;
+    bar.innerHTML = renderRefGroup(activeItem);
     return;
   }
 
   if (others.length === 1) {
-    bar.innerHTML = line1Html + renderRefRow(others[0].path, others[0].title, 'also @ ');
+    bar.innerHTML = allRefs.map(item =>
+      renderRefGroup(item, item.active ? '' : '<span class="refs-also-static">also</span> ')
+    ).join('');
     return;
   }
 
-  // 2+ other refs
-  if (!activePart) {
-    // On canonical QID: recommend preferred ordered partonomy ref on line 2 + expandable '···' for the rest
-    const isPureOrdinal = (r) => r.ordinals.every(o => /^[0-9]+[a-z]?$/i.test(o));
-    const preferred = [...partRefs]
-      .sort((a, b) => (Number(isPureOrdinal(b)) - Number(isPureOrdinal(a))) || (b.ordinals.length - a.ordinals.length))[0];
-    const rest = partRefs.filter(r => r.path !== preferred.path);
-    const restHtml = rest.map(r => renderRefRow(r.path, `Partonomy ref under ${r.rootLabel}`, '@ ')).join('');
-    bar.innerHTML = line1Html + `<details class="refs-details">
-      <summary class="refs-summary"><span class="refs-also-toggle" title="Toggle more refs">also</span> ${renderRefRow(preferred.path, `Partonomy ref under ${preferred.rootLabel}`, '@ ')}<span class="refs-when-closed refs-more-btn" title="Show ${rest.length} more ref(s)">···</span></summary>
-      <div class="refs-more-list">${restHtml}</div>
-    </details>`;
-  } else {
-    // Already on a partonomy ref with 2+ other refs: collapsed = 'also @ ···', expanded = 'also @ <first>' + rest
-    const [firstOther, ...restOthers] = others;
-    const restHtml = restOthers.map(o => renderRefRow(o.path, o.title, '@ ')).join('');
-    bar.innerHTML = line1Html + `<details class="refs-details">
-      <summary class="refs-summary">
-        <span class="refs-when-closed refs-more-label">also @ ···</span>
-        <span class="refs-when-open"><span class="refs-also-toggle" title="Collapse refs">also</span> ${renderRefRow(firstOther.path, firstOther.title, '@ ')}</span>
-      </summary>
-      <div class="refs-more-list">${restHtml}</div>
-    </details>`;
-  }
+  // 2+ other refs: render compact collapsed view OR full most->least specific spliced view
+  const isPureOrdinal = (r) => r.ordinals.every(o => /^[0-9]+[a-z]?$/i.test(o));
+  const preferredPart = !activeItem.isPart
+    ? [...partRefs].sort((a, b) => (Number(isPureOrdinal(b)) - Number(isPureOrdinal(a))) || (b.ordinals.length - a.ordinals.length))[0]
+    : null;
+  const preferredItem = preferredPart ? allRefs.find(x => x.path === preferredPart.path) : null;
+
+  // In expanded view, attach the 'also' collapse toggle to the least-specific non-active ref
+  let lastOtherIdx = -1;
+  allRefs.forEach((item, i) => { if (!item.active) lastOtherIdx = i; });
+
+  const collapsedHtml = preferredItem
+    ? renderRefGroup(activeItem) +
+      `<span class="ref-group"><button type="button" class="refs-also-toggle" data-refs-toggle>also</button> <a class="ref-pill" href="${esc(preferredItem.path)}" title="${esc(preferredItem.title)}">@ ${esc(preferredItem.path)}</a><button type="button" class="ref-copy-btn" onclick="event.preventDefault();event.stopPropagation();window.copyPropVal(this, '${esc(window.location.origin + preferredItem.path)}')" title="Copy URL" aria-label="Copy URL">⎘</button> <button type="button" class="refs-more-btn" data-refs-toggle title="Show all ${allRefs.length} refs">···</button></span>`
+    : renderRefGroup(activeItem) +
+      `<button type="button" class="refs-more-label" data-refs-toggle title="Show all ${allRefs.length} refs">also @ ···</button>`;
+
+  const expandedHtml = allRefs.map((item, idx) =>
+    renderRefGroup(item, idx === lastOtherIdx ? '<button type="button" class="refs-also-toggle" data-refs-toggle title="Collapse refs">also</button> ' : '')
+  ).join('');
+
+  bar.innerHTML = `<div class="refs-view-collapsed">${collapsedHtml}</div><div class="refs-view-expanded">${expandedHtml}</div>`;
+  bar.classList.remove('refs-open');
+  bar.querySelectorAll('[data-refs-toggle]').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      bar.classList.toggle('refs-open');
+    });
+  });
 }
 
 window.reloadSeriesSlot = function(qid, forceRefresh = false) {

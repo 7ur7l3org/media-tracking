@@ -1906,30 +1906,38 @@ footer.git-info {
   padding-top: 0;
   margin-bottom: 0.35rem;
 }
-.refs-details {
+.refs-view-collapsed,
+.refs-view-expanded {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
+  gap: 0.04rem;
   max-width: 100%;
 }
-.refs-summary {
-  list-style: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  cursor: pointer;
-  user-select: none;
-  justify-content: flex-end;
+.entity-refs-bar:not(.refs-open) .refs-view-expanded {
+  display: none;
 }
-.refs-summary::-webkit-details-marker {
+.entity-refs-bar.refs-open .refs-view-collapsed {
   display: none;
 }
 .refs-more-btn,
 .refs-more-label,
 .refs-also-toggle {
+  border: none;
+  background: transparent;
+  padding: 0;
+  min-height: 0;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
   color: var(--muted);
   opacity: 0.72;
   letter-spacing: 0.02em;
+  line-height: 1.25;
+  cursor: pointer;
+}
+.refs-also-static {
+  color: var(--muted);
+  opacity: 0.72;
   line-height: 1.25;
 }
 .refs-more-btn:hover,
@@ -1937,24 +1945,7 @@ footer.git-info {
 .refs-also-toggle:hover {
   opacity: 1;
   color: var(--link);
-}
-.refs-when-open {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-}
-.refs-details[open] > .refs-summary .refs-when-closed {
-  display: none;
-}
-.refs-details:not([open]) > .refs-summary .refs-when-open {
-  display: none;
-}
-.refs-more-list {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 0.04rem;
-  margin-top: 0.08rem;
+  background: transparent;
 }
 .ref-group {
   display: inline-flex;
