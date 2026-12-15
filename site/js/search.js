@@ -60,7 +60,7 @@ function escSearchHtml(s) {
 
 function formatSearchMagicHash(raw) {
   const safe = String(raw || '').trim().replace(/#/g, '%23').replace(/\s+/g, '%20');
-  return safe ? `#magic=${safe}` : '';
+  return safe ? `#magic-from=${safe}` : '';
 }
 
 async function hydrateSearchItemRecords(qids) {
@@ -273,6 +273,33 @@ function renderUnifiedSearchState(state) {
   resultsEl.style.pointerEvents = '';
   resultsEl.innerHTML = html;
   hydrateSearchThumbs(merged.map(r => r.id), state.claimsData, state.seq);
+
+  // Auto-open when search settles on a single unique match (keeping the search result inside #searchDetails
+  // so clicking back into the search box reveals the provider/match details at any time!)
+  if (!anyLoading && merged.length === 1 && state.offset === 0 && state.allowAutoOpen && !state.autoOpened && typeof fetchEntity === 'function') {
+    state.autoOpened = true;
+    const sole = merged[0];
+    const itemSlug = window.yew?.router?.buildEntitySlug?.(sole.label, sole.meta?.year || '') || '';
+    const baseHref = window.yew?.router?.formatEntityPath ? window.yew.router.formatEntityPath(sole.id, { slug: itemSlug }) : `/${sole.id}`;
+    const targetUrl = sole.magicHit ? `${baseHref}${magicHash}` : baseHref;
+    const det = document.getElementById('searchDetails');
+    if (det) {
+      det.open = false;
+      det.removeAttribute('open');
+    }
+    document.getElementById('searchInput')?.blur();
+    window._activeRouteRef = null;
+    try {
+      history.replaceState({}, '', targetUrl);
+    } catch {}
+    if (sole.magicHit && typeof renderMagicNoticeBanner === 'function') {
+      renderMagicNoticeBanner(state.magicNorm || state.term, sole.magicHit, {
+        endpoints: state.providers.magic.endpoint ? [state.providers.magic.endpoint] : [],
+        durationMs: state.providers.magic.ms,
+      });
+    }
+    fetchEntity(sole.id, false);
+  }
 
   // Pagination (for mwapi results)
   if (state.providers.mwapi.active && state.providers.mwapi.status === 'done') {
@@ -515,6 +542,8 @@ function performSearch(term, cont, { forceTextSearch = false, pushHistory = true
     term,
     offset,
     limit,
+    allowAutoOpen: pushHistory && offset === 0,
+    autoOpened: false,
     magicNorm: term,
     recordsByQid: new Map(),
     claimsData: {},

@@ -92,7 +92,7 @@ function getRouteNoticeSlot() {
 
 function formatMagicHash(raw) {
   const safe = String(raw || '').trim().replace(/#/g, '%23').replace(/\s+/g, '%20');
-  return safe ? `#magic=${safe}` : '';
+  return safe ? `#magic-from=${safe}` : '';
 }
 
 function renderMagicNoticeBanner(normInput, hit, meta) {
