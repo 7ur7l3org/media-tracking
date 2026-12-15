@@ -236,6 +236,14 @@ async function navigateFromUrl() {
 
   if (route.kind === 'entity') {
     if (details) details.removeAttribute('open');
+    // If the URL carries a #magic-from=... provenance hash (e.g. after reload or shared link), show the subtle whisper
+    const hash = window.location.hash || '';
+    const magicFromMatch = hash.match(/^#magic-from=(.+)$/);
+    if (magicFromMatch) {
+      let src = magicFromMatch[1];
+      try { src = decodeURIComponent(src); } catch {}
+      renderMagicNoticeBanner(src, null, null);
+    }
     if (route.ordinals && route.ordinals.length > 0 && window.yew?.router?.resolvePartonomyPath) {
       window._activeRouteRef = { rootQid: route.rootQid, slug: route.slug, ordinals: route.ordinals };
       const info = document.getElementById('infoDisplay');
