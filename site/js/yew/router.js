@@ -82,9 +82,12 @@ export function parseRoute(pathname = '/', search = '') {
     }
   }
 
-  // 2. Search query /?q=...
+  // 2. Search query /?q=... or /?magic=...
   if ((cleanPath === '/' || cleanPath === '/index.html') && params.has('q')) {
     return { kind: 'search', query: params.get('q') || '' };
+  }
+  if ((cleanPath === '/' || cleanPath === '/index.html') && params.has('magic')) {
+    return { kind: 'magic', raw: (params.get('magic') || '').trim() };
   }
 
   if (cleanPath === '/' || cleanPath === '/index.html') {
@@ -112,7 +115,15 @@ export function parseRoute(pathname = '/', search = '') {
     return { kind: 'entity', rootQid, slug, ordinals, legacy: false };
   }
 
-  // 4. Prefixed external URL (prepared for Phase 4b magic resolver)
+  // 4. Explicit /magic/<anything> route
+  if (first.toLowerCase() === 'magic') {
+    const rest = cleanPath.replace(/^\/magic\/?/i, '') + (search || '');
+    let decoded = rest;
+    try { decoded = decodeURIComponent(rest); } catch {}
+    return { kind: 'magic', raw: decoded.trim() };
+  }
+
+  // 5. Prefixed external URL (e.g. /https://www.imdb.com/title/tt0168366 or /https:/...)
   if (/^https?:$/i.test(first) || /^https?:\/\//i.test(decodedFirst)) {
     const raw = cleanPath.slice(1) + (search || '');
     return { kind: 'external', raw, legacy: false };

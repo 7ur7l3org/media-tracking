@@ -48,6 +48,101 @@ const creativeTypePriority = {
 const searchLimit = 20;
 let currentSearchTerm = "";
 let searchSeq = 0;
+let magicAbortCtrl = null;
+
+function escSearchHtml(s) {
+  return String(s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+async function runMagicSearchSlot(term, seq, { skipTextSearch = false } = {}) {
+  const slot = document.getElementById('magicSearchResults');
+  if (!slot || !window.yew?.magic) return;
+  if (magicAbortCtrl) {
+    try { magicAbortCtrl.abort(); } catch {}
+  }
+  const ctrl = new AbortController();
+  magicAbortCtrl = ctrl;
+
+  slot.innerHTML = `<div class="magic-search-box">
+    <div class="search-provider-head"><span>✨ Magic Resolver</span><span class="small-id">resolving URL / external ID…</span></div>
+  </div>`;
+
+  try {
+    const res = await window.yew.magic.resolve(term, { signal: ctrl.signal });
+    if (seq !== searchSeq || ctrl.signal.aborted) return;
+
+    const hits = Array.isArray(res?.hits) ? res.hits : [];
+    const byQid = new Map();
+    for (const h of hits) {
+      if (!h.qid || byQid.has(h.qid)) continue;
+      byQid.set(h.qid, h);
+    }
+    const norm = res?.query || term;
+    const trace = [
+      res?.strategy && res.strategy !== 'none' ? res.strategy : '',
+      ...(res?._meta?.endpoints || []).slice(0, 1),
+      typeof res?._meta?.durationMs === 'number' ? `${res._meta.durationMs}ms` : '',
+    ].filter(Boolean).join(' · ');
+
+    if (byQid.size === 0) {
+      const magicPageHref = `/magic/${encodeURIComponent(norm)}`;
+      slot.innerHTML = `<div class="magic-search-box magic-search-empty">
+        <div class="search-provider-head">
+          <span>✨ Magic Resolver</span>
+          <span class="small-id">no exact URL/ID match${trace ? ` · ${escSearchHtml(trace)}` : ''}</span>
+        </div>
+        ${skipTextSearch ? `<div class="magic-search-actions">
+          <button type="button" id="magicFallbackTextBtn">Search as text</button>
+          <a class="ref-pill" href="${escSearchHtml(magicPageHref)}">Open unresolved URL view</a>
+        </div>` : ''}
+      </div>`;
+      document.getElementById('magicFallbackTextBtn')?.addEventListener('click', () => {
+        performSearch(term, 0, { forceTextSearch: true });
+      });
+      return;
+    }
+
+    const formatPath = window.yew?.router?.formatEntityPath || ((q) => `/${q}`);
+    const buildSlug = window.yew?.router?.buildEntitySlug || (() => '');
+    const itemsHtml = Array.from(byQid.values()).slice(0, 8).map((h) => {
+      const slug = buildSlug(h.itemLabel);
+      const href = `${formatPath(h.qid, { slug })}#magic=${encodeURIComponent(norm)}`;
+      const badge = getQuickTrackingBadge(h.qid);
+      const qSup = `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/${h.qid}" target="_blank" rel="noopener">${h.qid}</a></sup>`;
+      const propNote = h.propertyLabel
+        ? `${escSearchHtml(h.propertyLabel)}${h.id && h.id !== h.qid ? `: <code>${escSearchHtml(h.id)}</code>` : ''}`
+        : escSearchHtml(h.propertyId || '');
+      return `<li class="magic-search-item">
+        <div class="magic-search-main">
+          <a href="${escSearchHtml(href)}"><strong>${escSearchHtml(h.itemLabel || h.qid)}</strong></a>${qSup}
+          ${badge ? ` ${badge}` : ''}
+        </div>
+        <div class="magic-search-sub">${propNote}${h.description ? ` · ${escSearchHtml(h.description)}` : ''}</div>
+      </li>`;
+    }).join('');
+    const moreHtml = byQid.size > 8
+      ? `<div class="magic-search-more"><a href="/magic/${encodeURIComponent(norm)}">View all ${byQid.size} magic matches →</a></div>`
+      : '';
+
+    slot.innerHTML = `<div class="magic-search-box">
+      <div class="search-provider-head">
+        <span>✨ Magic Resolver (${byQid.size})</span>
+        <span class="small-id">${escSearchHtml(trace)}</span>
+      </div>
+      <ul class="magic-search-list">${itemsHtml}</ul>
+      ${moreHtml}
+    </div>`;
+  } catch (err) {
+    if (ctrl.signal.aborted || seq !== searchSeq) return;
+    slot.innerHTML = `<div class="magic-search-box magic-search-empty">
+      <div class="search-provider-head"><span>✨ Magic Resolver</span><span class="small-id">lookup failed</span></div>
+    </div>`;
+  }
+}
 
 function paintSearchThumb(qid, url, seq, upgrade = false) {
   if (seq !== searchSeq || !url) return;
@@ -215,7 +310,7 @@ function getQuickTrackingBadge(qid) {
   return "";
 }
 
-function performSearch(term, cont) {
+function performSearch(term, cont, { forceTextSearch = false } = {}) {
   if (!term) return;
   // Expand the search section (push a lightweight history entry once so mobile Back collapses it)
   const det = document.getElementById("searchDetails");
@@ -230,6 +325,28 @@ function performSearch(term, cont) {
   const mySeq = ++searchSeq;
   const offset = Math.max(0, Number(cont) || 0);
   const limit = searchLimit;
+
+  // Cancel any previous in-flight Magic lookup
+  if (magicAbortCtrl) {
+    try { magicAbortCtrl.abort(); } catch {}
+    magicAbortCtrl = null;
+  }
+  const magicSlot = document.getElementById('magicSearchResults');
+  const magicClass = (offset === 0 && window.yew?.classifyMagicQuery)
+    ? window.yew.classifyMagicQuery(term)
+    : { shouldRun: false, skipTextSearch: false };
+
+  if (magicClass.shouldRun && window.yew?.magic) {
+    runMagicSearchSlot(term, mySeq, { skipTextSearch: magicClass.skipTextSearch && !forceTextSearch });
+    if (magicClass.skipTextSearch && !forceTextSearch) {
+      document.getElementById('paginationControls').innerHTML = '';
+      document.getElementById('pageInfo').innerHTML = '';
+      document.getElementById('searchResults').innerHTML = '';
+      return;
+    }
+  } else if (magicSlot && offset === 0) {
+    magicSlot.innerHTML = '';
+  }
 
   // Call Wikidata's MediaWiki Search API directly (faster, real sroffset + totalhits, no Blazegraph dependency)
   const url = "https://www.wikidata.org/w/api.php?action=query&list=search&srnamespace=0" +
@@ -379,7 +496,7 @@ function performSearch(term, cont) {
       const start = offset + 1;
       const end = offset + searchResults.length;
       const ofTotal = totalHits != null ? ` of ${totalHits}` : "";
-      document.getElementById('pageInfo').innerHTML = `<span>Results ${start}–${end}${ofTotal}</span>`;
+      document.getElementById('pageInfo').innerHTML = `<span>Wikidata Search (mwapi) · Results ${start}–${end}${ofTotal}</span>`;
     })
     .catch(error => {
       resultsEl.style.opacity = '';

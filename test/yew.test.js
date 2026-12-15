@@ -239,3 +239,49 @@ Deno.test('router resolves partonomy paths, computes alt refs, and handles ambig
     `expected ~anime prefix resolution, got ${JSON.stringify(resAnime)}`
   );
 });
+
+
+import {
+  normalizeMagicInput,
+  classifyMagicQuery,
+  extractCandidateIds,
+  buildScore,
+  tokenize,
+} from '../site/js/yew/magic.js';
+
+Deno.test('magic resolver normalizes inputs, classifies URLs/IDs safely, and scores hits', () => {
+  // Collapsed double-slash fix
+  assert(
+    normalizeMagicInput('https:/www.imdb.com/title/tt0168366') === 'https://www.imdb.com/title/tt0168366',
+    'should restore collapsed https://'
+  );
+
+  // Query classification
+  const cUrl = classifyMagicQuery('https://www.imdb.com/title/tt0168366');
+  assert(cUrl.shouldRun && cUrl.skipTextSearch && cUrl.reason === 'url', `bad url class: ${JSON.stringify(cUrl)}`);
+
+  const cBareUrl = classifyMagicQuery('imdb.com/title/tt0168366');
+  assert(cBareUrl.shouldRun && cBareUrl.skipTextSearch, `bad bare url class: ${JSON.stringify(cBareUrl)}`);
+
+  const cId = classifyMagicQuery('tt0168366');
+  assert(cId.shouldRun && !cId.skipTextSearch && cId.reason === 'id', `bad id class: ${JSON.stringify(cId)}`);
+
+  const cYear = classifyMagicQuery('1984');
+  assert(!cYear.shouldRun, 'plain 4-digit year should not auto-trigger magic');
+
+  const cTitle = classifyMagicQuery('good will hunting');
+  assert(!cTitle.shouldRun, 'normal title should not auto-trigger magic');
+
+  // Candidate extraction & scoring
+  const cands = extractCandidateIds('https://myanimelist.net/anime.php?id=48736');
+  assert(cands.includes('48736'), `expected 48736 in ${JSON.stringify(cands)}`);
+
+  const inTok = tokenize('https://myanimelist.net/anime.php?id=48736');
+  const sMal = buildScore({ itemLabel: 'My Dress-Up Darling, season 1', propertyLabel: 'MyAnimeList anime ID' }, inTok);
+  const sOther = buildScore({ itemLabel: 'Some Random Village', propertyLabel: 'GeoNames ID' }, inTok);
+  assert(sMal.total > sOther.total, `expected MAL score (${sMal.total}) > other (${sOther.total})`);
+
+  // /magic/... route parsing
+  const rMagic = parseRoute('/magic/tt0168366', '');
+  assert(rMagic.kind === 'magic' && rMagic.raw === 'tt0168366', `bad /magic route: ${JSON.stringify(rMagic)}`);
+});

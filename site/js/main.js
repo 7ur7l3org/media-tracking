@@ -80,6 +80,137 @@ function clearRouteNoticeBanner() {
   if (slot) slot.innerHTML = '';
 }
 
+function getRouteNoticeSlot() {
+  return document.getElementById('routeNoticeSlot') || (() => {
+    const el = document.createElement('div');
+    el.id = 'routeNoticeSlot';
+    const info = document.getElementById('infoDisplay');
+    info?.parentNode?.insertBefore(el, info);
+    return el;
+  })();
+}
+
+function renderMagicNoticeBanner(normInput, hit, meta) {
+  const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const viaBits = [];
+  if (hit?.propertyLabel) viaBits.push(`<strong>${esc(hit.propertyLabel)}</strong>${hit.id && hit.id !== hit.qid ? ` (<code>${esc(hit.id)}</code>)` : ''}`);
+  const trace = [hit?.strategy, ...(meta?.endpoints || []).slice(0, 1), typeof meta?.durationMs === 'number' ? `${meta.durationMs}ms` : ''].filter(Boolean).join(' · ');
+  const slot = getRouteNoticeSlot();
+  slot.innerHTML = `<div class="route-notice-banner magic-notice-banner">
+    <span>✨ <strong>Magic resolved</strong> <code>${esc(normInput)}</code>${viaBits.length ? ` via ${viaBits.join(' ')}` : ''}${trace ? ` <span class="small-id">(${esc(trace)})</span>` : ''}</span>
+    <button type="button" class="magic-notice-dismiss" aria-label="Dismiss" onclick="this.closest('.route-notice-banner').remove()">×</button>
+  </div>`;
+}
+
+async function resolveMagicRoute(rawInput) {
+  const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const info = document.getElementById('infoDisplay');
+  const heroSlot = document.getElementById('heroSlot');
+  if (heroSlot) heroSlot.innerHTML = '';
+  document.body.classList.remove('has-entity');
+  document.documentElement.removeAttribute('data-has-entity');
+
+  // Wait briefly if bridge.js hasn't attached window.yew.magic yet
+  if (!window.yew?.magic) {
+    for (let i = 0; i < 15 && !window.yew?.magic; i++) {
+      await new Promise(r => setTimeout(r, 40));
+    }
+  }
+  const magic = window.yew?.magic;
+  const norm = magic?.normalizeMagicInput ? magic.normalizeMagicInput(rawInput) : String(rawInput || '').trim();
+  if (!norm || !magic) {
+    if (info) info.innerHTML = `<div class="magic-route-card"><p>Unable to resolve <code>${esc(rawInput)}</code>.</p></div>`;
+    return;
+  }
+
+  if (info) {
+    info.innerHTML = `<div class="magic-route-card"><p class="small-id">✨ Magic resolving <code>${esc(norm)}</code>…</p></div>`;
+  }
+
+  try {
+    const res = await magic.resolve(norm);
+    const hits = Array.isArray(res?.hits) ? res.hits : [];
+    const uniqueQids = [...new Set(hits.map(h => h.qid).filter(Boolean))];
+    const formatPath = window.yew?.router?.formatEntityPath || ((q) => `/${q}`);
+    const buildSlug = window.yew?.router?.buildEntitySlug || (() => '');
+
+    if (uniqueQids.length === 1) {
+      const hit = hits[0];
+      const slug = buildSlug(hit.itemLabel);
+      const canonicalPath = formatPath(hit.qid, { slug });
+      const magicHash = `#magic=${encodeURIComponent(norm)}`;
+      window._activeRouteRef = null;
+      history.replaceState({}, '', canonicalPath + magicHash);
+      renderMagicNoticeBanner(norm, hit, res._meta);
+      fetchEntity(hit.qid, false);
+      return;
+    }
+
+    if (uniqueQids.length > 1) {
+      // Deduplicate by QID keeping highest-scored hit per entity
+      const byQid = new Map();
+      for (const h of hits) {
+        if (!h.qid || byQid.has(h.qid)) continue;
+        byQid.set(h.qid, h);
+      }
+      const trace = [res.strategy, ...(res._meta?.endpoints || []).slice(0, 1), typeof res._meta?.durationMs === 'number' ? `${res._meta.durationMs}ms` : ''].filter(Boolean).join(' · ');
+      const itemsHtml = Array.from(byQid.values()).slice(0, 30).map(h => {
+        const slug = buildSlug(h.itemLabel);
+        const href = `${formatPath(h.qid, { slug })}#magic=${encodeURIComponent(norm)}`;
+        return `<li class="magic-hit-row">
+          <a href="${esc(href)}" class="magic-hit-link">
+            <span class="magic-hit-title">${esc(h.itemLabel || h.qid)}</span>
+            <span class="small-id">${esc(h.qid)}</span>
+          </a>
+          <span class="magic-hit-prop">${esc(h.propertyLabel || h.propertyId)}${h.id && h.id !== h.qid ? `: <code>${esc(h.id)}</code>` : ''}</span>
+        </li>`;
+      }).join('');
+      if (info) {
+        info.innerHTML = `<div class="magic-route-card">
+          <h3>✨ Magic resolver found ${byQid.size} matches for <code>${esc(norm)}</code></h3>
+          <p class="small-id">Source: ${esc(trace || 'magic')}</p>
+          <ul class="magic-hit-list">${itemsHtml}</ul>
+        </div>`;
+      }
+      return;
+    }
+
+    // 0 hits: show unresolved card + any local tracking history stored under this exact URL/key
+    let localHtml = '';
+    try {
+      const backend = typeof loadBackendData === 'function' ? await loadBackendData() : null;
+      const rec = backend?.media?.[norm];
+      if (rec && ((rec.consumptions?.length || 0) > 0 || (rec.queueVotes?.length || 0) > 0)) {
+        const cCount = rec.consumptions?.length || 0;
+        const vCount = rec.queueVotes?.length || 0;
+        localHtml = `<div class="magic-local-record">
+          <strong>Found in your tracking repos:</strong> ${cCount} consumption(s), ${vCount} queue vote(s) under this external URL.
+        </div>`;
+      }
+    } catch {}
+    const isHttp = /^https?:\/\//i.test(norm);
+    const searchHint = norm.replace(/^https?:\/\/[^/]+\/?/i, '').replace(/[/?#=&_-]+/g, ' ').trim();
+    const trace = [...(res?._meta?.endpoints || []).slice(0, 1), typeof res?._meta?.durationMs === 'number' ? `${res._meta.durationMs}ms` : ''].filter(Boolean).join(' · ');
+    if (info) {
+      info.innerHTML = `<div class="magic-route-card">
+        <h3>✨ No Wikidata match for <code>${esc(norm)}</code></h3>
+        <p class="small-id">Checked P8966 URL patterns &amp; external IDs${trace ? ` (${esc(trace)})` : ''}.</p>
+        ${localHtml}
+        <div class="magic-route-actions">
+          ${searchHint ? `<a class="ref-pill" href="/?q=${encodeURIComponent(searchHint)}">Search "${esc(searchHint.slice(0, 40))}" in ueue</a>` : ''}
+          ${isHttp ? `<a class="ref-pill" href="${esc(norm)}" target="_blank" rel="noopener">Open original URL ↗</a>` : ''}
+          <a class="ref-pill" href="https://www.wikidata.org/wiki/Special:NewItem" target="_blank" rel="noopener">Create on Wikidata ↗</a>
+        </div>
+      </div>`;
+    }
+  } catch (err) {
+    console.error('Magic route resolution failed:', err);
+    if (info) {
+      info.innerHTML = `<div class="magic-route-card"><p>Magic resolution failed for <code>${esc(norm)}</code>: ${esc(err?.message || String(err))}</p></div>`;
+    }
+  }
+}
+
 async function navigateFromUrl() {
   // Wait briefly if bridge.js (type="module") hasn't attached window.yew.router yet
   if (!window.yew?.router) {
@@ -144,6 +275,13 @@ async function navigateFromUrl() {
       window._activeRouteRef = null;
       fetchEntity(route.rootQid, false);
     }
+    return;
+  }
+
+  if (route.kind === 'external' || route.kind === 'magic' || (route.kind === 'unknown' && route.raw)) {
+    window._activeRouteRef = null;
+    if (details) details.removeAttribute('open');
+    resolveMagicRoute(route.raw);
     return;
   }
 
