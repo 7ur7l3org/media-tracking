@@ -2203,10 +2203,6 @@ footer.git-info {
   color: var(--muted);
   background: transparent;
 }
-.provider-pill.magic {
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
-  color: var(--text);
-}
 .provider-pill.loading {
   opacity: 0.7;
 }
@@ -2231,8 +2227,4 @@ footer.git-info {
   border-radius: 999px;
   border: 1px solid var(--border);
   color: var(--muted);
-}
-.search-src-pill.magic {
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
-  color: var(--accent);
 }
