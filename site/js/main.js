@@ -90,6 +90,11 @@ function getRouteNoticeSlot() {
   })();
 }
 
+function formatMagicHash(raw) {
+  const safe = String(raw || '').trim().replace(/#/g, '%23').replace(/\s+/g, '%20');
+  return safe ? `#magic=${safe}` : '';
+}
+
 function renderMagicNoticeBanner(normInput, hit, meta) {
   const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const viaBits = [];
@@ -138,7 +143,7 @@ async function resolveMagicRoute(rawInput) {
       const hit = hits[0];
       const slug = buildSlug(hit.itemLabel);
       const canonicalPath = formatPath(hit.qid, { slug });
-      const magicHash = `#magic=${encodeURIComponent(norm)}`;
+      const magicHash = formatMagicHash(norm);
       window._activeRouteRef = null;
       history.replaceState({}, '', canonicalPath + magicHash);
       renderMagicNoticeBanner(norm, hit, res._meta);
@@ -156,7 +161,7 @@ async function resolveMagicRoute(rawInput) {
       const trace = [res.strategy, ...(res._meta?.endpoints || []).slice(0, 1), typeof res._meta?.durationMs === 'number' ? `${res._meta.durationMs}ms` : ''].filter(Boolean).join(' · ');
       const itemsHtml = Array.from(byQid.values()).slice(0, 30).map(h => {
         const slug = buildSlug(h.itemLabel);
-        const href = `${formatPath(h.qid, { slug })}#magic=${encodeURIComponent(norm)}`;
+        const href = `${formatPath(h.qid, { slug })}${formatMagicHash(norm)}`;
         return `<li class="magic-hit-row">
           <a href="${esc(href)}" class="magic-hit-link">
             <span class="magic-hit-title">${esc(h.itemLabel || h.qid)}</span>

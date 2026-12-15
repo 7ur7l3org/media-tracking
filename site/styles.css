@@ -2182,3 +2182,57 @@ footer.git-info {
   border: 1px solid var(--accent);
   font-size: 0.86rem;
 }
+
+/* ── Unified Multi-Provider Search Strip & Source Chips ── */
+.search-provider-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 0.5rem;
+}
+.provider-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.72rem;
+  line-height: 1.25;
+  padding: 0.16rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  background: transparent;
+}
+.provider-pill.magic {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  color: var(--text);
+}
+.provider-pill.loading {
+  opacity: 0.7;
+}
+.search-qid {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.72rem;
+  color: var(--muted);
+  opacity: 0.75;
+}
+.search-src-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-top: 0.22rem;
+}
+.search-src-pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.7rem;
+  line-height: 1.2;
+  padding: 0.1rem 0.42rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+.search-src-pill.magic {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  color: var(--accent);
+}

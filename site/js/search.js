@@ -58,89 +58,245 @@ function escSearchHtml(s) {
     .replace(/"/g, '&quot;');
 }
 
-async function runMagicSearchSlot(term, seq, { skipTextSearch = false } = {}) {
-  const slot = document.getElementById('magicSearchResults');
-  if (!slot || !window.yew?.magic) return;
-  if (magicAbortCtrl) {
-    try { magicAbortCtrl.abort(); } catch {}
-  }
-  const ctrl = new AbortController();
-  magicAbortCtrl = ctrl;
+function formatSearchMagicHash(raw) {
+  const safe = String(raw || '').trim().replace(/#/g, '%23').replace(/\s+/g, '%20');
+  return safe ? `#magic=${safe}` : '';
+}
 
-  slot.innerHTML = `<div class="magic-search-box">
-    <div class="search-provider-head"><span>✨ Magic Resolver</span><span class="small-id">resolving URL / external ID…</span></div>
-  </div>`;
-
-  try {
-    const res = await window.yew.magic.resolve(term, { signal: ctrl.signal });
-    if (seq !== searchSeq || ctrl.signal.aborted) return;
-
-    const hits = Array.isArray(res?.hits) ? res.hits : [];
-    const byQid = new Map();
-    for (const h of hits) {
-      if (!h.qid || byQid.has(h.qid)) continue;
-      byQid.set(h.qid, h);
-    }
-    const norm = res?.query || term;
-    const trace = [
-      res?.strategy && res.strategy !== 'none' ? res.strategy : '',
-      ...(res?._meta?.endpoints || []).slice(0, 1),
-      typeof res?._meta?.durationMs === 'number' ? `${res._meta.durationMs}ms` : '',
-    ].filter(Boolean).join(' · ');
-
-    if (byQid.size === 0) {
-      const magicPageHref = `/magic/${encodeURIComponent(norm)}`;
-      slot.innerHTML = `<div class="magic-search-box magic-search-empty">
-        <div class="search-provider-head">
-          <span>✨ Magic Resolver</span>
-          <span class="small-id">no exact URL/ID match${trace ? ` · ${escSearchHtml(trace)}` : ''}</span>
-        </div>
-        ${skipTextSearch ? `<div class="magic-search-actions">
-          <button type="button" id="magicFallbackTextBtn">Search as text</button>
-          <a class="ref-pill" href="${escSearchHtml(magicPageHref)}">Open unresolved URL view</a>
-        </div>` : ''}
-      </div>`;
-      document.getElementById('magicFallbackTextBtn')?.addEventListener('click', () => {
-        performSearch(term, 0, { forceTextSearch: true });
+async function hydrateSearchItemRecords(qids) {
+  const clean = [...new Set((qids || []).filter(q => /^Q\d+$/.test(q)))];
+  if (!clean.length) return { records: [], claimsData: {}, p31Labels: {} };
+  const [entities, claimsData] = await Promise.all([
+    fetchWikidataEntities(clean),
+    fetchEntitiesClaims(clean),
+  ]);
+  const allP31IDs = new Set();
+  const records = clean.map(qid => {
+    const ent = entities[qid] || {};
+    let priority = Infinity;
+    const p31 = [];
+    if (claimsData[qid]?.claims?.P31) {
+      claimsData[qid].claims.P31.forEach(claim => {
+        const typeId = claim?.mainsnak?.datavalue?.value?.id;
+        if (typeId) {
+          p31.push(typeId);
+          allP31IDs.add(typeId);
+          if (creativeTypePriority[typeId] && creativeTypePriority[typeId] < priority) {
+            priority = creativeTypePriority[typeId];
+          }
+        }
       });
+    }
+    const isCreative = p31.some(typeId => creativeTypePriority.hasOwnProperty(typeId));
+    const meta = extractSearchMeta(claimsData[qid]?.claims);
+    return {
+      id: qid,
+      label: ent.label || qid,
+      description: ent.description || "",
+      priority,
+      p31,
+      isCreative,
+      meta,
+    };
+  });
+  const p31Labels = allP31IDs.size > 0 ? await fetchWikidataItemLabels(Array.from(allP31IDs)) : {};
+  return { records, claimsData, p31Labels };
+}
+
+function renderUnifiedSearchState(state) {
+  if (state.seq !== searchSeq) return;
+  const providerBar = document.getElementById('searchProviderBar');
+  const resultsEl = document.getElementById('searchResults');
+  const pageInfoEl = document.getElementById('pageInfo');
+  const pagEl = document.getElementById('paginationControls');
+
+  // 1. Render compact provider status strip
+  if (providerBar) {
+    const pills = [];
+    if (state.providers.magic.active) {
+      const m = state.providers.magic;
+      if (m.status === 'loading') {
+        pills.push(`<span class="provider-pill magic loading">✨ Magic: resolving…</span>`);
+      } else if (m.status === 'done') {
+        const trace = [m.strategy && m.strategy !== 'none' ? m.strategy : '', m.endpoint, typeof m.ms === 'number' ? `${m.ms}ms` : ''].filter(Boolean).join(' · ');
+        pills.push(`<span class="provider-pill magic">✨ Magic (${m.count}${trace ? ` · ${escSearchHtml(trace)}` : ''})</span>`);
+      } else if (m.status === 'error') {
+        pills.push(`<span class="provider-pill magic error">✨ Magic: failed</span>`);
+      }
+    }
+    if (state.providers.mwapi.active) {
+      const w = state.providers.mwapi;
+      if (w.status === 'loading') {
+        pills.push(`<span class="provider-pill mwapi loading">Wikidata mwapi: searching…</span>`);
+      } else if (w.status === 'done') {
+        const tot = w.totalHits != null ? ` of ${w.totalHits}` : '';
+        pills.push(`<span class="provider-pill mwapi">Wikidata mwapi (${w.count}${tot})</span>`);
+      } else if (w.status === 'error') {
+        pills.push(`<span class="provider-pill mwapi error">Wikidata mwapi: failed</span>`);
+      }
+    }
+    providerBar.innerHTML = pills.length ? `<div class="search-provider-bar">${pills.join('')}</div>` : '';
+  }
+
+  // 2. Merge & deduplicate by QID
+  const merged = [];
+  const allQids = new Set([
+    ...state.magicOrder,
+    ...state.mwapiOrder,
+  ]);
+  for (const qid of allQids) {
+    const rec = state.recordsByQid.get(qid);
+    const magicHit = state.magicByQid.get(qid) || null;
+    const inMwapi = state.mwapiSet.has(qid);
+    if (!rec && !magicHit) continue;
+    merged.push({
+      id: qid,
+      label: rec?.label || magicHit?.itemLabel || qid,
+      description: rec?.description || magicHit?.description || '',
+      priority: rec ? rec.priority : Infinity,
+      p31: rec ? rec.p31 : [],
+      isCreative: rec ? rec.isCreative : false,
+      meta: rec ? rec.meta : {},
+      magicHit,
+      inMwapi,
+      both: Boolean(magicHit && inMwapi),
+      magicScore: magicHit?.score?.total ?? 0,
+    });
+  }
+
+  // Boost dual-matches (both Magic + mwapi), then Magic-only, then mwapi-only
+  merged.sort((a, b) => {
+    const tierA = a.both ? 0 : (a.magicHit ? 1 : 2);
+    const tierB = b.both ? 0 : (b.magicHit ? 1 : 2);
+    if (tierA !== tierB) return tierA - tierB;
+    if (tierA < 2 && b.magicScore !== a.magicScore) return b.magicScore - a.magicScore;
+    if (a.priority !== b.priority) return a.priority - b.priority;
+    return 0;
+  });
+
+  const anyLoading =
+    (state.providers.magic.active && state.providers.magic.status === 'loading') ||
+    (state.providers.mwapi.active && state.providers.mwapi.status === 'loading');
+
+  if (merged.length === 0) {
+    if (anyLoading) {
+      if (!resultsEl.querySelector('ul')) {
+        resultsEl.innerHTML = '<p>Loading search results...</p>';
+      }
       return;
     }
-
-    const formatPath = window.yew?.router?.formatEntityPath || ((q) => `/${q}`);
-    const buildSlug = window.yew?.router?.buildEntitySlug || (() => '');
-    const itemsHtml = Array.from(byQid.values()).slice(0, 8).map((h) => {
-      const slug = buildSlug(h.itemLabel);
-      const href = `${formatPath(h.qid, { slug })}#magic=${encodeURIComponent(norm)}`;
-      const badge = getQuickTrackingBadge(h.qid);
-      const qSup = `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/${h.qid}" target="_blank" rel="noopener">${h.qid}</a></sup>`;
-      const propNote = h.propertyLabel
-        ? `${escSearchHtml(h.propertyLabel)}${h.id && h.id !== h.qid ? `: <code>${escSearchHtml(h.id)}</code>` : ''}`
-        : escSearchHtml(h.propertyId || '');
-      return `<li class="magic-search-item">
-        <div class="magic-search-main">
-          <a href="${escSearchHtml(href)}"><strong>${escSearchHtml(h.itemLabel || h.qid)}</strong></a>${qSup}
-          ${badge ? ` ${badge}` : ''}
-        </div>
-        <div class="magic-search-sub">${propNote}${h.description ? ` · ${escSearchHtml(h.description)}` : ''}</div>
-      </li>`;
-    }).join('');
-    const moreHtml = byQid.size > 8
-      ? `<div class="magic-search-more"><a href="/magic/${encodeURIComponent(norm)}">View all ${byQid.size} magic matches →</a></div>`
+    resultsEl.style.opacity = '';
+    resultsEl.style.pointerEvents = '';
+    const skipHint = state.providers.magic.active && !state.providers.mwapi.active
+      ? `<div class="magic-search-actions">
+           <button type="button" id="magicFallbackTextBtn">Search as text</button>
+           <a class="ref-pill" href="/magic/${encodeURIComponent(state.magicNorm || state.term)}">Open unresolved URL view</a>
+         </div>`
       : '';
+    resultsEl.innerHTML = `<p>No results found.</p>${skipHint}`;
+    document.getElementById('magicFallbackTextBtn')?.addEventListener('click', () => {
+      performSearch(state.term, 0, { forceTextSearch: true });
+    });
+    if (pagEl) {
+      const prevBtn = state.offset > 0
+        ? `<button type="button" id="searchPrevBtn">Previous</button>`
+        : `<button type="button" disabled>Previous</button>`;
+      pagEl.innerHTML = state.providers.mwapi.active ? `${prevBtn} <button type="button" disabled>Next</button>` : '';
+      document.getElementById('searchPrevBtn')?.addEventListener('click', () => performSearch(state.term, Math.max(0, state.offset - state.limit)));
+    }
+    if (pageInfoEl) pageInfoEl.innerHTML = '';
+    return;
+  }
 
-    slot.innerHTML = `<div class="magic-search-box">
-      <div class="search-provider-head">
-        <span>✨ Magic Resolver (${byQid.size})</span>
-        <span class="small-id">${escSearchHtml(trace)}</span>
-      </div>
-      <ul class="magic-search-list">${itemsHtml}</ul>
-      ${moreHtml}
-    </div>`;
-  } catch (err) {
-    if (ctrl.signal.aborted || seq !== searchSeq) return;
-    slot.innerHTML = `<div class="magic-search-box magic-search-empty">
-      <div class="search-provider-head"><span>✨ Magic Resolver</span><span class="small-id">lookup failed</span></div>
-    </div>`;
+  const showProviderBadges = state.providers.magic.active;
+  const magicHash = formatSearchMagicHash(state.magicNorm || state.term);
+  let html = "<ul>";
+  merged.forEach(item => {
+    const primaryPid = item.p31.find(pid => creativeTypePriority.hasOwnProperty(pid)) || item.p31[0];
+    const primaryTypeLabel = primaryPid ? (state.p31Labels[primaryPid] || "") : "";
+    const metaParts = [];
+    if (item.meta?.year) metaParts.push(item.meta.year);
+    if (item.meta?.seasons) metaParts.push(item.meta.seasons);
+    else if (item.meta?.episodes) metaParts.push(item.meta.episodes);
+    if (item.meta?.runtime) metaParts.push(item.meta.runtime);
+    if (primaryTypeLabel) metaParts.push(`<span class="search-type-tag">${escSearchHtml(primaryTypeLabel)}</span>`);
+    // Always show subtle muted QID for disambiguation (even when inline superscripts are off)
+    metaParts.push(`<span class="search-qid">${item.id}</span>`);
+
+    const trackingBadge = getQuickTrackingBadge(item.id);
+    const metaHtml = `<span class="search-meta">${metaParts.join(" · ")}${trackingBadge ? ` ${trackingBadge}` : ""}</span>`;
+
+    // Source attribution badges when Magic participated
+    let srcBadgesHtml = "";
+    if (showProviderBadges) {
+      const chips = [];
+      if (item.magicHit) {
+        const h = item.magicHit;
+        const propText = h.propertyLabel
+          ? `${escSearchHtml(h.propertyLabel)}${h.id && h.id !== h.qid ? `: ${escSearchHtml(h.id)}` : ''}`
+          : escSearchHtml(h.propertyId || 'Magic');
+        chips.push(`<span class="search-src-pill magic">✨ ${propText}</span>`);
+      }
+      if (item.inMwapi) {
+        chips.push(`<span class="search-src-pill mwapi">mwapi</span>`);
+      }
+      if (chips.length) {
+        srcBadgesHtml = `<div class="search-src-row">${chips.join('')}</div>`;
+      }
+    }
+
+    const qSup = `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/${item.id}" target="_blank" rel="noopener">${item.id}</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=${item.id}" target="_blank" rel="noopener">sqid</a></span></sup>`;
+    const itemSlug = window.yew?.router?.buildEntitySlug?.(item.label, item.meta?.year || '') || '';
+    const baseHref = window.yew?.router?.formatEntityPath ? window.yew.router.formatEntityPath(item.id, { slug: itemSlug }) : `/${item.id}`;
+    const itemHref = item.magicHit ? `${baseHref}${magicHash}` : baseHref;
+    const labelHtml = item.isCreative ? `<strong>${escSearchHtml(item.label)}</strong>` : escSearchHtml(item.label);
+    const descHtml = item.description ? `<div class="search-desc">${escSearchHtml(item.description)}</div>` : "";
+    html += `<li class="search-result-item">
+                <a class="search-thumb" href="${escSearchHtml(itemHref)}" data-thumb-qid="${item.id}" tabindex="-1" aria-hidden="true"></a>
+                <div class="search-body">
+                  <div class="search-row-head">
+                    <span class="search-title-wrap"><a href="${escSearchHtml(itemHref)}">${labelHtml}</a>${qSup}</span>
+                    ${metaHtml}
+                  </div>
+                  ${descHtml}
+                  ${srcBadgesHtml}
+                </div>
+             </li>`;
+  });
+  html += "</ul>";
+
+  if (state.providers.magic.active && state.magicOrder.length > 12) {
+    html += `<div class="magic-search-more"><a href="/magic/${encodeURIComponent(state.magicNorm || state.term)}">View all ${state.magicOrder.length} magic matches →</a></div>`;
+  }
+
+  resultsEl.style.opacity = '';
+  resultsEl.style.pointerEvents = '';
+  resultsEl.innerHTML = html;
+  hydrateSearchThumbs(merged.map(r => r.id), state.claimsData, state.seq);
+
+  // Pagination (for mwapi results)
+  if (state.providers.mwapi.active && state.providers.mwapi.status === 'done') {
+    const mwCount = state.mwapiOrder.length;
+    const totalHits = state.providers.mwapi.totalHits;
+    const prevDisabled = state.offset <= 0 ? "disabled" : "";
+    const nextDisabled = (mwCount < state.limit || (totalHits != null && state.offset + mwCount >= totalHits)) ? "disabled" : "";
+    pagEl.innerHTML =
+      `<button type="button" id="searchPrevBtn" ${prevDisabled}>Previous</button> ` +
+      `<button type="button" id="searchNextBtn" ${nextDisabled}>Next</button>`;
+    document.getElementById('searchPrevBtn')?.addEventListener('click', () => performSearch(state.term, Math.max(0, state.offset - state.limit)));
+    document.getElementById('searchNextBtn')?.addEventListener('click', () => performSearch(state.term, state.offset + state.limit));
+
+    if (mwCount > 0) {
+      const start = state.offset + 1;
+      const end = state.offset + mwCount;
+      const ofTotal = totalHits != null ? ` of ${totalHits}` : "";
+      pageInfoEl.innerHTML = `<span>Results ${start}–${end}${ofTotal}</span>`;
+    } else {
+      pageInfoEl.innerHTML = '';
+    }
+  } else if (!state.providers.mwapi.active) {
+    pagEl.innerHTML = '';
+    pageInfoEl.innerHTML = '';
   }
 }
 
@@ -331,29 +487,32 @@ function performSearch(term, cont, { forceTextSearch = false } = {}) {
     try { magicAbortCtrl.abort(); } catch {}
     magicAbortCtrl = null;
   }
-  const magicSlot = document.getElementById('magicSearchResults');
+
   const magicClass = (offset === 0 && window.yew?.classifyMagicQuery)
     ? window.yew.classifyMagicQuery(term)
     : { shouldRun: false, skipTextSearch: false };
+  const runMagic = Boolean(magicClass.shouldRun && window.yew?.magic);
+  const runMwapi = !(runMagic && magicClass.skipTextSearch && !forceTextSearch);
 
-  if (magicClass.shouldRun && window.yew?.magic) {
-    runMagicSearchSlot(term, mySeq, { skipTextSearch: magicClass.skipTextSearch && !forceTextSearch });
-    if (magicClass.skipTextSearch && !forceTextSearch) {
-      document.getElementById('paginationControls').innerHTML = '';
-      document.getElementById('pageInfo').innerHTML = '';
-      document.getElementById('searchResults').innerHTML = '';
-      return;
-    }
-  } else if (magicSlot && offset === 0) {
-    magicSlot.innerHTML = '';
-  }
+  const state = {
+    seq: mySeq,
+    term,
+    offset,
+    limit,
+    magicNorm: term,
+    recordsByQid: new Map(),
+    claimsData: {},
+    p31Labels: {},
+    magicByQid: new Map(),
+    magicOrder: [],
+    mwapiSet: new Set(),
+    mwapiOrder: [],
+    providers: {
+      magic: { active: runMagic, status: runMagic ? 'loading' : 'idle', count: 0, ms: null, strategy: '', endpoint: '' },
+      mwapi: { active: runMwapi, status: runMwapi ? 'loading' : 'idle', count: 0, totalHits: null },
+    },
+  };
 
-  // Call Wikidata's MediaWiki Search API directly (faster, real sroffset + totalhits, no Blazegraph dependency)
-  const url = "https://www.wikidata.org/w/api.php?action=query&list=search&srnamespace=0" +
-    "&srsearch=" + encodeURIComponent(term) +
-    "&srlimit=" + limit +
-    "&sroffset=" + offset +
-    "&format=json&origin=*";
   const resultsEl = document.getElementById('searchResults');
   if (resultsEl.querySelector('ul')) {
     resultsEl.style.opacity = '0.45';
@@ -365,145 +524,85 @@ function performSearch(term, cont, { forceTextSearch = false } = {}) {
   } else {
     resultsEl.innerHTML = "<p>Loading search results...</p>";
   }
+  renderUnifiedSearchState(state);
 
-  let totalHits = null;
-  let lastClaimsData = null;
+  // Provider 1: Magic Resolver (URLs & external IDs)
+  if (runMagic) {
+    const ctrl = new AbortController();
+    magicAbortCtrl = ctrl;
+    window.yew.magic.resolve(term, { signal: ctrl.signal })
+      .then(async (res) => {
+        if (mySeq !== searchSeq || ctrl.signal.aborted) return;
+        const hits = Array.isArray(res?.hits) ? res.hits : [];
+        state.magicNorm = res?.query || term;
+        for (const h of hits) {
+          if (!h.qid || state.magicByQid.has(h.qid)) continue;
+          state.magicByQid.set(h.qid, h);
+          state.magicOrder.push(h.qid);
+        }
+        state.providers.magic = {
+          active: true,
+          status: 'done',
+          count: state.magicOrder.length,
+          ms: res?._meta?.durationMs ?? null,
+          strategy: res?.strategy || '',
+          endpoint: (res?._meta?.endpoints || [])[0] || '',
+        };
+        // Hydrate rich editorial metadata (year, runtime, seasons/eps, P31, covers) for top Magic QIDs
+        const topMagicQids = state.magicOrder.slice(0, 12).filter(q => !state.recordsByQid.has(q));
+        if (topMagicQids.length > 0) {
+          try {
+            const { records, claimsData, p31Labels } = await hydrateSearchItemRecords(topMagicQids);
+            if (mySeq !== searchSeq || ctrl.signal.aborted) return;
+            records.forEach(r => state.recordsByQid.set(r.id, r));
+            Object.assign(state.claimsData, claimsData);
+            Object.assign(state.p31Labels, p31Labels);
+          } catch {}
+        }
+        renderUnifiedSearchState(state);
+      })
+      .catch(() => {
+        if (mySeq !== searchSeq || ctrl.signal.aborted) return;
+        state.providers.magic.status = 'error';
+        renderUnifiedSearchState(state);
+      });
+  }
 
-  persistentCachedJSONFetch(url)
-    .then(data => {
-      totalHits = data?.query?.searchinfo?.totalhits ?? null;
-      const items = data?.query?.search || [];
-      if (items.length === 0) {
-        resultsEl.style.opacity = '';
-        resultsEl.style.pointerEvents = '';
-        resultsEl.innerHTML = "<p>No results found.</p>";
-        const prevBtn = offset > 0
-          ? `<button type="button" id="searchPrevBtn">Previous</button>`
-          : `<button type="button" disabled>Previous</button>`;
-        document.getElementById('paginationControls').innerHTML = `${prevBtn} <button type="button" disabled>Next</button>`;
-        document.getElementById('searchPrevBtn')?.addEventListener('click', () => performSearch(term, Math.max(0, offset - limit)));
-        document.getElementById('pageInfo').innerHTML = totalHits != null ? `<span>0 results (${totalHits} total)</span>` : '';
-        return null;
-      }
-      // Extract QIDs from search results
-      const qids = items.map(it => it.title).filter(t => /^Q\d+$/.test(t));
-      
-      // Now fetch labels/descriptions and claims (for P31) using the Wikidata API.
-      return Promise.all([
-        fetchWikidataEntities(qids),
-        fetchEntitiesClaims(qids)
-      ]).then(([entities, claimsData]) => {
-        lastClaimsData = claimsData;
-        // Build search results with computed priority and P31 claims.
-        const searchResults = qids.map(qid => {
-          const ent = entities[qid] || {};
-          let priority = Infinity;
-          const p31 = [];
-          if (claimsData[qid] && claimsData[qid].claims && claimsData[qid].claims.P31) {
-            claimsData[qid].claims.P31.forEach(claim => {
-              if (
-                claim.mainsnak &&
-                claim.mainsnak.datavalue &&
-                claim.mainsnak.datavalue.value &&
-                claim.mainsnak.datavalue.value.id
-              ) {
-                const typeId = claim.mainsnak.datavalue.value.id;
-                p31.push(typeId);
-                if (creativeTypePriority[typeId] && creativeTypePriority[typeId] < priority) {
-                  priority = creativeTypePriority[typeId];
-                }
-              }
-            });
-          }
-          const isCreative = p31.some(typeId => creativeTypePriority.hasOwnProperty(typeId));
-          const meta = extractSearchMeta(claimsData[qid]?.claims);
-          return {
-            id: qid,
-            label: ent.label || qid,
-            description: ent.description || "",
-            priority: priority,
-            p31: p31,
-            isCreative: isCreative,
-            meta: meta
-          };
-        });
-        // Sort results by priority (lower value comes first)
-        searchResults.sort((a, b) => a.priority - b.priority);
-        return searchResults;
-      });
-    })
-    .then(searchResults => {
-      if (!searchResults) return { searchResults: [], p31Labels: {} };
-      // Gather all P31 IDs from search results.
-      const allP31IDs = new Set();
-      searchResults.forEach(item => {
-        item.p31.forEach(pid => allP31IDs.add(pid));
-      });
-      return (allP31IDs.size > 0 ? fetchWikidataItemLabels(Array.from(allP31IDs)) : Promise.resolve({}))
-        .then(p31Labels => {
-          return { searchResults, p31Labels };
-        });
-    })
-    .then(({ searchResults, p31Labels }) => {
-      if (!searchResults || searchResults.length === 0) return;
-      let html = "<ul>";
-      searchResults.forEach(item => {
-        // Pick primary P31 type (prefer creative type if present)
-        const primaryPid = item.p31.find(pid => creativeTypePriority.hasOwnProperty(pid)) || item.p31[0];
-        const primaryTypeLabel = primaryPid ? (p31Labels[primaryPid] || "") : "";
-        const metaParts = [];
-        if (item.meta?.year) metaParts.push(item.meta.year);
-        if (item.meta?.seasons) metaParts.push(item.meta.seasons);
-        else if (item.meta?.episodes) metaParts.push(item.meta.episodes);
-        if (item.meta?.runtime) metaParts.push(item.meta.runtime);
-        if (primaryTypeLabel) metaParts.push(`<span class="search-type-tag">${primaryTypeLabel}</span>`);
-        const trackingBadge = getQuickTrackingBadge(item.id);
-        const metaHtml = (metaParts.length || trackingBadge)
-          ? `<span class="search-meta">${metaParts.join(" · ")}${trackingBadge ? ` ${trackingBadge}` : ""}</span>`
-          : "";
+  // Provider 2: Wikidata MediaWiki Search API (mwapi)
+  if (runMwapi) {
+    const url = "https://www.wikidata.org/w/api.php?action=query&list=search&srnamespace=0" +
+      "&srsearch=" + encodeURIComponent(term) +
+      "&srlimit=" + limit +
+      "&sroffset=" + offset +
+      "&format=json&origin=*";
 
-        const qSup = `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/${item.id}" target="_blank" rel="noopener">${item.id}</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=${item.id}" target="_blank" rel="noopener">sqid</a></span></sup>`;
-        const itemSlug = window.yew?.router?.buildEntitySlug?.(item.label, item.meta?.year || '') || '';
-        const itemHref = window.yew?.router?.formatEntityPath ? window.yew.router.formatEntityPath(item.id, { slug: itemSlug }) : `/${item.id}`;
-        const labelHtml = item.isCreative ? `<strong>${item.label}</strong>` : item.label;
-        const descHtml = item.description ? `<div class="search-desc">${item.description}</div>` : "";
-        html += `<li class="search-result-item">
-                    <a class="search-thumb" href="${itemHref}" data-thumb-qid="${item.id}" tabindex="-1" aria-hidden="true"></a>
-                    <div class="search-body">
-                      <div class="search-row-head">
-                        <span class="search-title-wrap"><a href="${itemHref}">${labelHtml}</a>${qSup}</span>
-                        ${metaHtml}
-                      </div>
-                      ${descHtml}
-                    </div>
-                 </li>`;
+    persistentCachedJSONFetch(url)
+      .then(async (data) => {
+        if (mySeq !== searchSeq) return;
+        const totalHits = data?.query?.searchinfo?.totalhits ?? null;
+        const items = data?.query?.search || [];
+        const qids = items.map(it => it.title).filter(t => /^Q\d+$/.test(t));
+        state.mwapiOrder = qids;
+        state.mwapiSet = new Set(qids);
+        state.providers.mwapi = { active: true, status: 'done', count: qids.length, totalHits };
+
+        const missing = qids.filter(q => !state.recordsByQid.has(q));
+        if (missing.length > 0) {
+          const { records, claimsData, p31Labels } = await hydrateSearchItemRecords(missing);
+          if (mySeq !== searchSeq) return;
+          records.forEach(r => state.recordsByQid.set(r.id, r));
+          Object.assign(state.claimsData, claimsData);
+          Object.assign(state.p31Labels, p31Labels);
+        }
+        renderUnifiedSearchState(state);
+      })
+      .catch(error => {
+        if (mySeq !== searchSeq) return;
+        state.providers.mwapi.status = 'error';
+        console.error("Search error:", error);
+        renderUnifiedSearchState(state);
       });
-      html += "</ul>";
-      if (mySeq !== searchSeq) return;
-      resultsEl.style.opacity = '';
-      resultsEl.style.pointerEvents = '';
-      resultsEl.innerHTML = html;
-      hydrateSearchThumbs(searchResults.map(r => r.id), lastClaimsData, mySeq);
-      
-      const prevDisabled = offset <= 0 ? "disabled" : "";
-      const nextDisabled = (searchResults.length < limit || (totalHits != null && offset + searchResults.length >= totalHits)) ? "disabled" : "";
-      document.getElementById('paginationControls').innerHTML =
-        `<button type="button" id="searchPrevBtn" ${prevDisabled}>Previous</button> ` +
-        `<button type="button" id="searchNextBtn" ${nextDisabled}>Next</button>`;
-      document.getElementById('searchPrevBtn')?.addEventListener('click', () => performSearch(term, Math.max(0, offset - limit)));
-      document.getElementById('searchNextBtn')?.addEventListener('click', () => performSearch(term, offset + limit));
-      
-      const start = offset + 1;
-      const end = offset + searchResults.length;
-      const ofTotal = totalHits != null ? ` of ${totalHits}` : "";
-      document.getElementById('pageInfo').innerHTML = `<span>Wikidata Search (mwapi) · Results ${start}–${end}${ofTotal}</span>`;
-    })
-    .catch(error => {
-      resultsEl.style.opacity = '';
-      resultsEl.style.pointerEvents = '';
-      resultsEl.innerHTML = "<p>Error searching data.</p>";
-      console.error("Search error:", error);
-    });
+  }
 }
 
 document.getElementById('searchButton').addEventListener('click', function(e) {
