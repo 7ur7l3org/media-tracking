@@ -27,24 +27,37 @@ export function looksLikeUrl(s) {
  */
 export function classifyMagicQuery(raw) {
   const s = normalizeMagicInput(raw);
-  if (!s) return { shouldRun: false, skipTextSearch: false, reason: '' };
+  if (!s) return { shouldRun: false, skipTextSearch: false, reason: '', magicQuery: '', textQuery: '' };
 
   if (looksLikeUrl(s)) {
-    return { shouldRun: true, skipTextSearch: true, reason: 'url' };
+    return { shouldRun: true, skipTextSearch: true, reason: 'url', magicQuery: s, textQuery: '' };
+  }
+  // Android/mobile share strings like "Good Will Hunting https://share.google/..." or "Drive My Car https://imdb.com/title/tt14039582"
+  const embeddedUrlMatch = s.match(/https?:\/\/[^\s]+/i);
+  if (embeddedUrlMatch) {
+    const urlPart = embeddedUrlMatch[0].replace(/[.,;!?)\]]+$/, '');
+    const textPart = s.replace(embeddedUrlMatch[0], ' ').replace(/\s+/g, ' ').trim();
+    return {
+      shouldRun: true,
+      skipTextSearch: !textPart,
+      reason: 'embedded-url',
+      magicQuery: urlPart,
+      textQuery: textPart,
+    };
   }
   if (/^(?:wd:)?Q\d+$/i.test(s)) {
-    return { shouldRun: true, skipTextSearch: false, reason: 'qid' };
+    return { shouldRun: true, skipTextSearch: false, reason: 'qid', magicQuery: s, textQuery: s };
   }
   // Prefixed IDs like doi:10.1038/nphys1170, isbn:978-...
   if (/^[a-z]{2,12}:[^\s]+$/i.test(s) && /[\d/]/.test(s)) {
-    return { shouldRun: true, skipTextSearch: true, reason: 'prefixed-id' };
+    return { shouldRun: true, skipTextSearch: true, reason: 'prefixed-id', magicQuery: s, textQuery: '' };
   }
   // Single token with at least one digit (e.g. tt0168366, 48736, B08N5WRWNW, 978-0140449136)
   // Exclude plain 4-digit years like "1984" or "2001" so normal year/title searches aren't noisy
   if (!/\s/.test(s) && s.length >= 3 && /\d/.test(s) && !/^(18|19|20)\d{2}$/.test(s)) {
-    return { shouldRun: true, skipTextSearch: false, reason: 'id' };
+    return { shouldRun: true, skipTextSearch: false, reason: 'id', magicQuery: s, textQuery: s };
   }
-  return { shouldRun: false, skipTextSearch: false, reason: '' };
+  return { shouldRun: false, skipTextSearch: false, reason: '', magicQuery: '', textQuery: s };
 }
 
 function escapeSparqlLiteral(str) {

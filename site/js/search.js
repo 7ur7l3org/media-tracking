@@ -533,7 +533,9 @@ function performSearch(term, cont, { forceTextSearch = false, pushHistory = true
 
   const magicClass = (offset === 0 && window.yew?.classifyMagicQuery)
     ? window.yew.classifyMagicQuery(term)
-    : { shouldRun: false, skipTextSearch: false };
+    : { shouldRun: false, skipTextSearch: false, magicQuery: '', textQuery: term };
+  const magicQuery = magicClass.magicQuery || term;
+  const mwapiQuery = magicClass.textQuery || term;
   const runMagic = Boolean(magicClass.shouldRun && window.yew?.magic);
   const runMwapi = !(runMagic && magicClass.skipTextSearch && !forceTextSearch);
 
@@ -575,7 +577,7 @@ function performSearch(term, cont, { forceTextSearch = false, pushHistory = true
   if (runMagic) {
     const ctrl = new AbortController();
     magicAbortCtrl = ctrl;
-    window.yew.magic.resolve(term, { signal: ctrl.signal })
+    window.yew.magic.resolve(magicQuery, { signal: ctrl.signal })
       .then(async (res) => {
         if (mySeq !== searchSeq || ctrl.signal.aborted) return;
         const hits = Array.isArray(res?.hits) ? res.hits : [];
@@ -616,7 +618,7 @@ function performSearch(term, cont, { forceTextSearch = false, pushHistory = true
   // Provider 2: Wikidata MediaWiki Search API (mwapi)
   if (runMwapi) {
     const url = "https://www.wikidata.org/w/api.php?action=query&list=search&srnamespace=0" +
-      "&srsearch=" + encodeURIComponent(term) +
+      "&srsearch=" + encodeURIComponent(mwapiQuery) +
       "&srlimit=" + limit +
       "&sroffset=" + offset +
       "&format=json&origin=*";

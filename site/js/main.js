@@ -103,7 +103,6 @@ function renderMagicNoticeBanner(normInput, hit, meta) {
   const slot = getRouteNoticeSlot();
   slot.innerHTML = `<div class="route-notice-banner magic-notice-banner">
     <span>✨ resolved from <code>${esc(normInput)}</code>${viaBits.length ? ` via ${viaBits.join(' ')}` : ''}${trace ? ` · ${esc(trace)}` : ''}</span>
-    <button type="button" class="magic-notice-dismiss" aria-label="Dismiss" onclick="this.closest('.route-notice-banner').remove()">×</button>
   </div>`;
 }
 
