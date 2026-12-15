@@ -466,13 +466,29 @@ function getQuickTrackingBadge(qid) {
   return "";
 }
 
-function performSearch(term, cont, { forceTextSearch = false } = {}) {
+function performSearch(term, cont, { forceTextSearch = false, pushHistory = true } = {}) {
   if (!term) return;
-  // Expand the search section (push a lightweight history entry once so mobile Back collapses it)
   const det = document.getElementById("searchDetails");
   const wasOpen = Boolean(det?.open);
   if (det) det.setAttribute("open", "");
-  if (!wasOpen && !history.state?.ueueSearchOpen) {
+
+  // On home/search routes, reflect the query in /?q=... so searches are bookmarkable & real browser history.
+  // On entity pages, push a lightweight state once so mobile Back collapses the search dropdown without leaving the entity.
+  const routeKind = window.yew?.router?.parseRoute?.(window.location.pathname, window.location.search)?.kind;
+  if (routeKind === 'home' || routeKind === 'search') {
+    if (pushHistory) {
+      const encodedQ = encodeURIComponent(term).replace(/%3A/gi, ':').replace(/%2F/gi, '/');
+      const nextUrl = `/?q=${encodedQ}`;
+      const curQ = new URLSearchParams(window.location.search).get('q');
+      try {
+        if (curQ !== term) {
+          history.pushState({ ueueSearchQuery: term }, "", nextUrl);
+        } else if (window.location.pathname + window.location.search !== nextUrl) {
+          history.replaceState({ ueueSearchQuery: term }, "", nextUrl);
+        }
+      } catch {}
+    }
+  } else if (!wasOpen && !history.state?.ueueSearchOpen) {
     try {
       history.pushState({ ...(history.state || {}), ueueSearchOpen: true }, "", location.href);
     } catch {}

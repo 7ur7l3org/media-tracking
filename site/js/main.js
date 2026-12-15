@@ -230,7 +230,7 @@ async function navigateFromUrl() {
     if (details) details.setAttribute('open', '');
     const inp = document.getElementById('searchInput');
     if (inp) inp.value = route.query;
-    performSearch(route.query, 0);
+    performSearch(route.query, 0, { pushHistory: false });
     return;
   }
 
