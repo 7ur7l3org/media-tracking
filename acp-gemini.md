@@ -76,8 +76,13 @@ In-place evolution of `media-tracking` (`mattress` branch). Reference prototypes
 - [ ] **HIGH PRIO — SEO & Google Search indexing:** Get `ueue.7ur.it` entity pages indexed cleanly in Google Search (Cloudflare Worker SSR / OpenGraph / JSON-LD / `<link rel="canonical">` / sitemaps / Search Console).
 - [ ] **Upstream Wikidata contribution & 3rd-party site plugs** (pre-filled create/edit links, QuickStatements, gap surfacing against TVDB/IMDb/MAL; check updated Wikidata community guidance/standards on season & episode item granularity and notability sentiment).
 - [ ] *Deferred — Non-Wikidata keys & full external-entity pages* (arbitrary external URI tracking/editing pages; lower priority than 3rd-party plugs supporting Wikidata upstreaming).
-- [ ] Evaluate utility of `[reasonator]` / `[scholia]` links alongside `[sqid][wikidata]`
 - [ ] Reuse pure `site/js/yew/` modules in Cloudflare Worker for public SSR / SEO / Discord OpenGraph previews
+
+### Phase 5 — Home Page, Discovery Feeds, Backlinks & Ontology (later prio)
+- [ ] **Rich Home Page & Feeds:** Netflix-style browsable rows + Wikipedia/Wikidata-news-style "latest relevant on Wikidata" + popularity/trending signals (Google Trends-style "what people are into right now") + Random / "I'm Feeling Lucky" button (unscoped + creative-work/media superset).
+- [ ] **Followable Categories, Genres & Creators → Personal Feed:** Follow types, genres, directors, screenwriters, studios, etc. to populate a personal discovery feed on `/`.
+- [ ] **Entity Backlinks ("Other works by …") & Always-Visible Wikidata Ecosystem Links:** Surface `sqid`, `Reasonator`, `Scholia`, and Wikibase GraphQL / API links cleanly on entity pages; add backlinks on directors/screenwriters/creators/genres (either inline on entity pages or in an "others by" view) to browse other works by the people behind what you're watching (and follow them into your feed).
+- [ ] **Ontology & Knowledge Graph Landscape Research:** Deepen understanding of genres/types/creative-work ontology on Wikidata, and survey recent ontology & knowledge-graph tech developments in academia and OSS.
 
 ### Future / Companion Ideas
 - [ ] **Split `equeue` into its own shared content repo** (later, not now — migrate `equeue` votes out of `ueue-tracking-content-7ur` into a dedicated shared repo so Eli/collaborators can mount & vote directly)
