@@ -225,7 +225,8 @@ async function buildSeriesTableHtml(entity, qid, hierarchy) {
   if (!hasAnyTrees && !hasAnySeq) {
     const metaBar = renderHierarchyMetaBar(hierarchy._meta, qid);
     return `<div id="seriesContainer" class="series-sections">
-      <p class="small-id partonomy-empty-note">Partonomy · standalone on Wikidata (no parts, parent series, or sequence)</p>
+      <div class="series-toolbar"><span class="section-label">Series / Sequencing / Parts</span></div>
+      <p class="small-id partonomy-empty-note">Standalone on Wikidata (no parts, parent series, or sequence)</p>
       ${metaBar}
     </div>`;
   }

@@ -334,7 +334,10 @@ export function renderPartonomyHtml({ qid, hierarchy } = {}) {
   }
 
   if (parts.length === 0) {
-    return `<p class="small-id partonomy-empty-note">Partonomy · standalone on Wikidata (no parts, parent series, or sequence)</p>`;
+    return `<div id="seriesContainer" class="series-sections">
+      <div class="series-toolbar"><span class="section-label">Series / Sequencing / Parts</span></div>
+      <p class="small-id partonomy-empty-note">Standalone on Wikidata (no parts, parent series, or sequence)</p>
+    </div>`;
   }
   return parts.join('');
 }
