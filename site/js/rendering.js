@@ -616,16 +616,32 @@ async function renderEntity(entity, qid, updateHistory = true) {
   // Independent Slot 0: Cover art (optional TVDB v4 -> enwiki pageimages -> other wiki -> Commons P18/P154)
   if (window.yew?.coverArt) {
     const artT0 = Date.now();
+    const preloadImg = (url) => {
+      if (!url) return Promise.resolve();
+      return new Promise((resolve) => {
+        const img = new Image();
+        const done = () => resolve();
+        const timer = setTimeout(done, 4000);
+        img.onload = () => {
+          clearTimeout(timer);
+          if (typeof img.decode === 'function') img.decode().then(done, done);
+          else done();
+        };
+        img.onerror = () => { clearTimeout(timer); done(); };
+        img.src = url;
+      });
+    };
     window.yew.coverArt.resolveCover(entity)
-      .then(cover => {
+      .then(async cover => {
         if (token !== activeRenderToken) return;
         const hero = document.getElementById('entityHero');
         const bg = document.getElementById('entityHeroBg');
         const slot = document.getElementById('coverArtSlot');
         if (!hero || !bg || !slot) return;
+        const existingImg = slot.querySelector('img.entity-hero-poster');
         if (!cover?.thumbUrl && !cover?.backgroundUrl) {
           // Never clobber an already-rendered SSR poster with "no art" when client art lookup is blocked/empty
-          if (!slot.querySelector('img.entity-hero-poster')) {
+          if (!existingImg) {
             slot.innerHTML = `<div class="poster-placeholder">no art</div>`;
           }
           window.yew?.debug?.recordSlot('coverArt', { status: 'empty', qid, durationMs: Date.now() - artT0 });
@@ -633,18 +649,36 @@ async function renderEntity(entity, qid, updateHistory = true) {
         }
         // If Edge SSR already rendered a poster, only replace it for a higher-priority private client source (tvdb-movie / tvdb-series).
         // Prevents blocked Wikipedia w/api.php on crawlers from downgrading an upload.wikimedia.org poster to Special:FilePath.
-        if (isHydratingSameSsr && slot.querySelector('img.entity-hero-poster') && !String(cover.source || '').startsWith('tvdb')) {
+        if (isHydratingSameSsr && existingImg && !String(cover.source || '').startsWith('tvdb')) {
           window.yew?.debug?.recordSlot('coverArt', { status: 'ssr-kept', qid, source: cover.source, durationMs: Date.now() - artT0 });
           return;
         }
         const bgUrl = cover.backgroundUrl || cover.thumbUrl;
+        // When upgrading an already-painted SSR poster, preload & decode the new artwork in memory first
+        // so the poster & backdrop swap cleanly in one frame with zero blank flash!
+        if (existingImg) {
+          await Promise.all([
+            preloadImg(cover.thumbUrl),
+            bgUrl && bgUrl !== cover.thumbUrl ? preloadImg(bgUrl) : Promise.resolve(),
+          ]);
+          if (token !== activeRenderToken) return;
+        }
         bg.style.backgroundImage = `url("${bgUrl.replace(/"/g, '\\"')}")`;
         hero.classList.add('has-cover');
         if (!cover.backgroundUrl) hero.classList.add('poster-only-bg');
         else hero.classList.remove('poster-only-bg');
-        slot.innerHTML = cover.thumbUrl
-          ? window.yew.render.renderCoverArtSlotHtml(cover, label, qid)
-          : `<div class="poster-placeholder">no poster</div>`;
+        if (existingImg && cover.thumbUrl) {
+          existingImg.src = cover.thumbUrl;
+          const existingLink = existingImg.closest('a');
+          if (existingLink) {
+            existingLink.href = cover.fullUrl || cover.thumbUrl;
+            existingLink.title = `Cover art (${cover.source || 'cover'})`;
+          }
+        } else {
+          slot.innerHTML = cover.thumbUrl
+            ? window.yew.render.renderCoverArtSlotHtml(cover, label, qid)
+            : `<div class="poster-placeholder">no poster</div>`;
+        }
         hero.querySelector('.hero-art-source')?.remove();
         const badgeHtml = window.yew?.render?.renderArtBadgeHtml?.(cover) || '';
         if (badgeHtml) {
