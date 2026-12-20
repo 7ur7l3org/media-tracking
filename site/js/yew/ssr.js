@@ -295,7 +295,13 @@ export function formatSnapshotTimestamp(ts, timeZone = 'UTC') {
   }
 }
 
-export async function fetchPublicEntityBundle(qid, {
+/**
+ * Starts a 3-stage entity fetch for progressive HTML streaming:
+ *  - Stage 1 (fast, ~250-350ms): entity metadata + cover + schema.org type (ready to flush <head> + Hero!)
+ *  - Stage 2 (parallel): property definitions + closure + referenced item labels (flushes #propertiesSlot!)
+ *  - Stage 3 (parallel from t=0): full SPARQL partonomy hierarchy (flushes #seriesSlot + caches full bundle!)
+ */
+export async function startStagedEntityBundle(qid, {
   transport = null,
   sparql = null,
   hierarchyService = null,
@@ -310,18 +316,17 @@ export async function fetchPublicEntityBundle(qid, {
     return res.json();
   };
 
-  // Run entity fetch + full hierarchy fetch in parallel
-  const [entRes, hierRes] = await Promise.allSettled([
-    fetchJson(
-      `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${encodeURIComponent(cleanQid)}&props=labels|descriptions|aliases|claims|sitelinks&languages=en|mul&format=json&origin=*`
-    ),
-    hierarchyService ? hierarchyService.exploreHierarchy(cleanQid) : Promise.resolve(null),
-  ]);
+  // Start entity fetch + full hierarchy fetch in parallel at t=0
+  const hierarchyPromise = (hierarchyService
+    ? hierarchyService.exploreHierarchy(cleanQid)
+    : Promise.resolve(null)
+  ).catch(() => null);
 
-  if (entRes.status !== 'fulfilled') {
-    throw entRes.reason || new Error('Failed to fetch Wikidata entity');
-  }
-  const entitiesMap = entRes.value?.entities || {};
+  const entData = await fetchJson(
+    `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${encodeURIComponent(cleanQid)}&props=labels|descriptions|aliases|claims|sitelinks&languages=en|mul&format=json&origin=*`
+  );
+
+  const entitiesMap = entData?.entities || {};
   const entity = entitiesMap[cleanQid] || Object.values(entitiesMap)[0];
   if (!entity || entity.missing !== undefined) {
     return { status: 'missing', qid: cleanQid };
@@ -351,79 +356,82 @@ export async function fetchPublicEntityBundle(qid, {
       }
     }
   }
-
   const p31Ids = extractClaimQids(entity, 'P31', 5);
-
-  // Fetch cover + property definitions (labels + P1630 formatter) + property-closure + referenced QID labels + P31->P279*->P1709 schema type in parallel
-  const [cover, propEntities, closureRes, refEntities, schemaInfo] = await Promise.all([
-    fetchPublicCover(entity, fetchJson).catch(() => null),
-    fetchBatchedEntities(allPids, 'labels|claims', fetchJson),
-    hierarchyService?.getPropertyClosure
-      ? hierarchyService.getPropertyClosure(allPids).catch(() => ({ data: {} }))
-      : Promise.resolve({ data: {} }),
-    fetchBatchedEntities(Array.from(refQids).slice(0, 200), 'labels', fetchJson),
-    resolveSchemaAndOgType(p31Ids, { sparql, fetchJson, schemaTypeCache }).catch(() => ({ schemaType: 'Thing', ogType: 'website' })),
-  ]);
-
-  const closureMapping = closureRes?.data || closureRes || {};
-  const propDefinitions = {};
-  for (const pid of allPids) {
-    const pe = propEntities?.[pid];
-    const pLabel = pe?.labels?.en?.value || pe?.labels?.mul?.value || pid;
-    const formatterRules = extractFormatterRules(pe?.claims?.P1630);
-    propDefinitions[pid] = {
-      label: pLabel,
-      formatter: formatterRules.find(r => r.rank === 'preferred')?.url || formatterRules[0]?.url || null,
-      formatterRules,
-    };
-  }
-
-  const itemLabels = {};
-  for (const q of refQids) {
-    const e = refEntities?.[q];
-    itemLabels[q] = e?.labels?.en?.value || e?.labels?.mul?.value || q;
-  }
-
-  // Build exact same propertyRows structure as rendering.js!
-  const propertyRows = [];
-  const sameAs = [`https://www.wikidata.org/entity/${cleanQid}`];
+  const baseSameAs = [`https://www.wikidata.org/entity/${cleanQid}`];
   const enwikiTitle = entity.sitelinks?.enwiki?.title;
   if (enwikiTitle) {
-    sameAs.push(`https://en.wikipedia.org/wiki/${encodeURIComponent(enwikiTitle.replace(/ /g, '_'))}`);
+    baseSameAs.push(`https://en.wikipedia.org/wiki/${encodeURIComponent(enwikiTitle.replace(/ /g, '_'))}`);
   }
 
-  for (const pid of allPids) {
-    const row = { prop: pid, values: [] };
-    const propDef = propDefinitions[pid];
-    for (const claim of (claimsObj[pid] || [])) {
-      const dv = claim?.mainsnak?.datavalue;
-      if (!dv) continue;
-      const rv = dv.value;
-      if (rv && rv['entity-type'] === 'item' && rv.id) {
-        row.values.push({ type: 'wikidata', qid: rv.id, display: rv.id, hyperlink: rv.id });
-      } else {
-        const display = formatClaimScalar(dv);
-        if (!display) continue;
-        let hyperlink = resolveFormatterUrl(propDef?.formatterRules, display);
-        if (hyperlink) {
-          if (/^https?:\/\//i.test(hyperlink) && sameAs.length < 25) {
-            sameAs.push(hyperlink);
+  // Kick off Stage 2 (properties + labels + closure) in parallel with Stage 1 (cover + schemaType)
+  const propertiesPromise = (async () => {
+    const [propEntities, closureRes, refEntities] = await Promise.all([
+      fetchBatchedEntities(allPids, 'labels|claims', fetchJson),
+      hierarchyService?.getPropertyClosure
+        ? hierarchyService.getPropertyClosure(allPids).catch(() => ({ data: {} }))
+        : Promise.resolve({ data: {} }),
+      fetchBatchedEntities(Array.from(refQids).slice(0, 200), 'labels', fetchJson),
+    ]);
+
+    const closureMapping = closureRes?.data || closureRes || {};
+    const propDefinitions = {};
+    for (const pid of allPids) {
+      const pe = propEntities?.[pid];
+      const pLabel = pe?.labels?.en?.value || pe?.labels?.mul?.value || pid;
+      const formatterRules = extractFormatterRules(pe?.claims?.P1630);
+      propDefinitions[pid] = {
+        label: pLabel,
+        formatter: formatterRules.find(r => r.rank === 'preferred')?.url || formatterRules[0]?.url || null,
+        formatterRules,
+      };
+    }
+
+    const itemLabels = {};
+    for (const q of refQids) {
+      const e = refEntities?.[q];
+      itemLabels[q] = e?.labels?.en?.value || e?.labels?.mul?.value || q;
+    }
+
+    const propertyRows = [];
+    const sameAs = [...baseSameAs];
+    for (const pid of allPids) {
+      const row = { prop: pid, values: [] };
+      const propDef = propDefinitions[pid];
+      for (const claim of (claimsObj[pid] || [])) {
+        const dv = claim?.mainsnak?.datavalue;
+        if (!dv) continue;
+        const rv = dv.value;
+        if (rv && rv['entity-type'] === 'item' && rv.id) {
+          row.values.push({ type: 'wikidata', qid: rv.id, display: rv.id, hyperlink: rv.id });
+        } else {
+          const display = formatClaimScalar(dv);
+          if (!display) continue;
+          let hyperlink = resolveFormatterUrl(propDef?.formatterRules, display);
+          if (hyperlink) {
+            if (/^https?:\/\//i.test(hyperlink) && sameAs.length < 25) {
+              sameAs.push(hyperlink);
+            }
+          } else if (/^https?:\/\//i.test(display)) {
+            hyperlink = display;
           }
-        } else if (/^https?:\/\//i.test(display)) {
-          hyperlink = display;
+          row.values.push({ type: 'text', display, hyperlink });
         }
-        row.values.push({ type: 'text', display, hyperlink });
+      }
+      if (row.values.length > 0) {
+        propertyRows.push(row);
       }
     }
-    if (row.values.length > 0) {
-      propertyRows.push(row);
-    }
-  }
+    return { propertyRows, propDefinitions, closureMapping, itemLabels, sameAs };
+  })();
 
+  // Await ONLY fast Stage 1 (cover + edge-cached schemaType) so <head> + Hero flush immediately!
+  const [cover, schemaInfo] = await Promise.all([
+    fetchPublicCover(entity, fetchJson).catch(() => null),
+    resolveSchemaAndOgType(p31Ids, { sparql, fetchJson, schemaTypeCache }).catch(() => ({ schemaType: 'Thing', ogType: 'website' })),
+  ]);
   const { schemaType, ogType } = schemaInfo;
-  const hierarchy = hierRes.status === 'fulfilled' ? hierRes.value : null;
 
-  return {
+  const stage1Bundle = {
     status: 'ok',
     qid: cleanQid,
     label,
@@ -433,16 +441,37 @@ export async function fetchPublicEntityBundle(qid, {
     canonicalSlug,
     canonicalPath,
     cover,
-    propertyRows,
-    propDefinitions,
-    closureMapping,
-    itemLabels,
-    sameAs,
+    propertyRows: [],
+    propDefinitions: {},
+    closureMapping: {},
+    itemLabels: {},
+    sameAs: baseSameAs,
     schemaType,
     ogType,
-    hierarchy,
+    hierarchy: null,
     fetchedAt: Date.now(),
   };
+
+  const fullBundlePromise = Promise.all([propertiesPromise, hierarchyPromise]).then(([props, hierarchy]) => ({
+    ...stage1Bundle,
+    ...props,
+    hierarchy,
+    fetchedAt: Date.now(),
+  }));
+
+  return {
+    status: 'ok',
+    stage1Bundle,
+    propertiesPromise,
+    hierarchyPromise,
+    fullBundlePromise,
+  };
+}
+
+export async function fetchPublicEntityBundle(qid, opts = {}) {
+  const staged = await startStagedEntityBundle(qid, opts);
+  if (staged.status !== 'ok') return staged;
+  return staged.fullBundlePromise;
 }
 
 export function buildHeadTags(bundle, {
@@ -537,6 +566,81 @@ export function buildHeadTags(bundle, {
   };
 }
 
+export function renderSsrPropertiesSlotHtml(bundle, {
+  currentPath = '',
+  preserveParams = null,
+  expandMode = '',
+} = {}) {
+  const activePath = currentPath || bundle.canonicalPath;
+  const expandParams = new URLSearchParams(preserveParams || '');
+  expandParams.delete('refresh');
+  expandParams.set('expand', expandMode === 'all' ? 'none' : 'all');
+  const expandQs = expandParams.toString();
+  const expandToggleHref = `${activePath}${expandQs ? '?' + expandQs : ''}`;
+
+  const propsHtml = (bundle.propertyRows?.length > 0)
+    ? renderPropertySectionsHtml({
+        propertyRows: bundle.propertyRows,
+        propDefinitions: bundle.propDefinitions || {},
+        closureMapping: bundle.closureMapping || {},
+        itemLabels: bundle.itemLabels || {},
+        interactive: false,
+        expandMode,
+        expandToggleHref,
+      })
+    : '';
+  return propsHtml ? `<div id="propertiesSlot">${propsHtml}</div>` : '';
+}
+
+export function renderSsrSeriesSlotHtml(bundle, {
+  currentPath = '',
+  preserveParams = null,
+  expandMode = '',
+} = {}) {
+  const activePath = currentPath || bundle.canonicalPath;
+  const expandParams = new URLSearchParams(preserveParams || '');
+  expandParams.delete('refresh');
+  expandParams.set('expand', expandMode === 'all' ? 'none' : 'all');
+  const expandQs = expandParams.toString();
+  const expandToggleHref = `${activePath}${expandQs ? '?' + expandQs : ''}`;
+
+  const partonomyHtml = renderPartonomyHtml({
+    qid: bundle.qid,
+    hierarchy: bundle.hierarchy,
+    interactive: false,
+    expandMode,
+    expandToggleHref,
+  });
+  return partonomyHtml ? `<div id="seriesSlot">${partonomyHtml}</div>` : '';
+}
+
+export function renderSsrFooterHtml(bundle, {
+  currentPath = '',
+  cachedAgeMs = null,
+  preserveParams = null,
+  timeZone = 'UTC',
+  buildInfo = null,
+} = {}) {
+  const activePath = currentPath || bundle.canonicalPath;
+  const snapTs = bundle._edgeStoredAt || bundle.fetchedAt || (cachedAgeMs != null ? Date.now() - cachedAgeMs : Date.now());
+  const freshness = `fetched ${formatSnapshotTimestamp(snapTs, timeZone)}`;
+  const refreshParams = new URLSearchParams(preserveParams || '');
+  refreshParams.set('refresh', '1');
+  const refreshHref = `${activePath}?${refreshParams.toString()}`;
+
+  const buildBits = buildInfo
+    ? renderVersionColophonHtml({
+        time: buildInfo.time || '',
+        fingerprint: buildInfo.fingerprint || '',
+        commit: buildInfo.commit || '',
+      })
+    : '';
+  return `<div class="yew-colophon ssr-freshness-note">
+    ${buildBits ? `<div>${buildBits}</div>` : ''}
+    <div>ssr · ${escHtml(freshness)} · <a href="${escHtml(refreshHref)}" rel="nofollow">refresh</a></div>
+  </div>`;
+}
+
 export function renderSsrBody(bundle, {
   origin = 'https://ueue.7ur.it',
   currentPath = '',
@@ -570,53 +674,13 @@ export function renderSsrBody(bundle, {
     isSsr: true,
   }) + `<div id="entityRefsBar" class="entity-refs-bar">${renderRefsBarInnerHtml({ allRefs, origin, interactive: false })}</div>`;
 
-  const expandParams = new URLSearchParams(preserveParams || '');
-  expandParams.delete('refresh');
-  expandParams.set('expand', expandMode === 'all' ? 'none' : 'all');
-  const expandQs = expandParams.toString();
-  const expandToggleHref = `${activePath}${expandQs ? '?' + expandQs : ''}`;
-
-  const propsHtml = (bundle.propertyRows?.length > 0)
-    ? renderPropertySectionsHtml({
-        propertyRows: bundle.propertyRows,
-        propDefinitions: bundle.propDefinitions || {},
-        closureMapping: bundle.closureMapping || {},
-        itemLabels: bundle.itemLabels || {},
-        interactive: false,
-        expandMode,
-        expandToggleHref,
-      })
-    : '';
-
-  const partonomyHtml = renderPartonomyHtml({
-    qid: bundle.qid,
-    hierarchy: bundle.hierarchy,
-    interactive: false,
-    expandMode,
-    expandToggleHref,
-  });
-
-  const snapTs = bundle._edgeStoredAt || bundle.fetchedAt || (cachedAgeMs != null ? Date.now() - cachedAgeMs : Date.now());
-  const freshness = `fetched ${formatSnapshotTimestamp(snapTs, timeZone)}`;
-  const refreshParams = new URLSearchParams(preserveParams || '');
-  refreshParams.set('refresh', '1');
-  const refreshHref = `${activePath}?${refreshParams.toString()}`;
-
+  const propsSlotHtml = renderSsrPropertiesSlotHtml(bundle, { currentPath: activePath, preserveParams, expandMode });
+  const seriesSlotHtml = renderSsrSeriesSlotHtml(bundle, { currentPath: activePath, preserveParams, expandMode });
   const infoHtml = `<div class="ssr-content" data-ssr="1">
-    ${propsHtml ? `<div id="propertiesSlot">${propsHtml}</div>` : ''}
-    ${partonomyHtml ? `<div id="seriesSlot">${partonomyHtml}</div>` : ''}
+    ${propsSlotHtml}
+    ${seriesSlotHtml}
   </div>`;
-  const buildBits = buildInfo
-    ? renderVersionColophonHtml({
-        time: buildInfo.time || '',
-        fingerprint: buildInfo.fingerprint || '',
-        commit: buildInfo.commit || '',
-      })
-    : '';
-  const footerHtml = `<div class="yew-colophon ssr-freshness-note">
-    ${buildBits ? `<div>${buildBits}</div>` : ''}
-    <div>ssr · ${escHtml(freshness)} · <a href="${escHtml(refreshHref)}" rel="nofollow">refresh</a></div>
-  </div>`;
+  const footerHtml = renderSsrFooterHtml(bundle, { currentPath: activePath, cachedAgeMs, preserveParams, timeZone, buildInfo });
 
   return { heroHtml, infoHtml, footerHtml };
 }

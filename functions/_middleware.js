@@ -13,9 +13,13 @@ import {
   formatEntityPath,
 } from '../site/js/yew/router.js';
 import {
+  startStagedEntityBundle,
   fetchPublicEntityBundle,
   buildHeadTags,
   renderSsrBody,
+  renderSsrPropertiesSlotHtml,
+  renderSsrSeriesSlotHtml,
+  renderSsrFooterHtml,
   fetchAndRenderSsrSearch,
 } from '../site/js/yew/ssr.js';
 
@@ -48,61 +52,74 @@ function makeServices() {
   return { transport, sparql, hierarchyService, magicResolver };
 }
 
+function makeSchemaTypeCache(cache, context, { forceRefresh = false } = {}) {
+  if (!cache) return null;
+  return {
+    async get(key) {
+      if (forceRefresh) return null;
+      const req = new Request(`https://yew-edge-cache.internal/schema-type/v1/${encodeURIComponent(key)}`, { method: 'GET' });
+      const hit = await cache.match(req);
+      return hit ? hit.json() : null;
+    },
+    async set(key, val) {
+      const req = new Request(`https://yew-edge-cache.internal/schema-type/v1/${encodeURIComponent(key)}`, { method: 'GET' });
+      const resp = new Response(JSON.stringify(val), {
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'public, max-age=2592000', // 30 days
+        },
+      });
+      const p = cache.put(req, resp);
+      if (context?.waitUntil) context.waitUntil(p);
+      else await p;
+    },
+  };
+}
+
+async function storeBundleInEdgeCache(cache, qid, bundle) {
+  if (!cache || !bundle || bundle.status !== 'ok') return;
+  const cacheKey = new Request(`https://yew-edge-cache.internal/ssr-bundle/v3/${qid}`, { method: 'GET' });
+  const stored = { ...bundle, _edgeStoredAt: Date.now() };
+  const resp = new Response(JSON.stringify(stored), {
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': `public, max-age=${EDGE_TTL_SECONDS}`,
+    },
+  });
+  await cache.put(cacheKey, resp);
+}
+
+async function matchEdgeBundle(qid) {
+  const cache = typeof caches !== 'undefined' ? caches.default : null;
+  if (!cache) return null;
+  const cacheKey = new Request(`https://yew-edge-cache.internal/ssr-bundle/v3/${qid}`, { method: 'GET' });
+  const cached = await cache.match(cacheKey);
+  if (!cached) return null;
+  try {
+    const bundle = await cached.json();
+    const ageMs = bundle._edgeStoredAt ? Date.now() - bundle._edgeStoredAt : 0;
+    return { bundle, ageMs };
+  } catch {
+    return null;
+  }
+}
+
 async function getBundleWithEdgeSwr(qid, context, { forceRefresh = false } = {}) {
   const cache = typeof caches !== 'undefined' ? caches.default : null;
-  const cacheKey = new Request(`https://yew-edge-cache.internal/ssr-bundle/v3/${qid}`, { method: 'GET' });
-
-  const schemaTypeCache = cache
-    ? {
-        async get(key) {
-          if (forceRefresh) return null;
-          const req = new Request(`https://yew-edge-cache.internal/schema-type/v1/${encodeURIComponent(key)}`, { method: 'GET' });
-          const hit = await cache.match(req);
-          return hit ? hit.json() : null;
-        },
-        async set(key, val) {
-          const req = new Request(`https://yew-edge-cache.internal/schema-type/v1/${encodeURIComponent(key)}`, { method: 'GET' });
-          const resp = new Response(JSON.stringify(val), {
-            headers: {
-              'Content-Type': 'application/json; charset=utf-8',
-              'Cache-Control': 'public, max-age=2592000', // 30 days
-            },
-          });
-          const p = cache.put(req, resp);
-          if (context?.waitUntil) context.waitUntil(p);
-          else await p;
-        },
-      }
-    : null;
+  const schemaTypeCache = makeSchemaTypeCache(cache, context, { forceRefresh });
 
   const fetchAndStore = async () => {
     const { transport, sparql, hierarchyService } = makeServices();
     const bundle = await fetchPublicEntityBundle(qid, { transport, sparql, hierarchyService, schemaTypeCache });
-    if (cache && bundle && bundle.status === 'ok') {
-      const stored = { ...bundle, _edgeStoredAt: Date.now() };
-      const resp = new Response(JSON.stringify(stored), {
-        headers: {
-          'Content-Type': 'application/json; charset=utf-8',
-          'Cache-Control': `public, max-age=${EDGE_TTL_SECONDS}`,
-        },
-      });
-      await cache.put(cacheKey, resp);
-    }
+    await storeBundleInEdgeCache(cache, qid, bundle);
     return bundle;
   };
 
   if (cache && !forceRefresh) {
-    const cached = await cache.match(cacheKey);
-    if (cached) {
-      try {
-        const bundle = await cached.json();
-        const ageMs = bundle._edgeStoredAt ? Date.now() - bundle._edgeStoredAt : 0;
-        // Always refresh in background so even No-JS traffic keeps the edge cache fresh
-        context.waitUntil(fetchAndStore().catch(() => {}));
-        return { bundle, cacheStatus: 'HIT', ageMs };
-      } catch {
-        // fall through to live fetch
-      }
+    const hit = await matchEdgeBundle(qid);
+    if (hit) {
+      context.waitUntil(fetchAndStore().catch(() => {}));
+      return { bundle: hit.bundle, cacheStatus: 'HIT', ageMs: hit.ageMs };
     }
   }
 
@@ -259,45 +276,133 @@ export async function onRequest(context) {
       activePath = normPartPath;
     }
 
-    const { bundle, cacheStatus, ageMs } = await getBundleWithEdgeSwr(targetQid, context, { forceRefresh });
+    // Fast path: Edge Cache HIT (instant ~100ms full HTML + background SWR refresh)
+    const cache = typeof caches !== 'undefined' ? caches.default : null;
+    const cachedHit = (!forceRefresh && cache) ? await matchEdgeBundle(targetQid) : null;
 
-    // Nonexistent QID -> fall through cleanly to magic/search (200 OK + noindex, no dead ends)
-    if (!bundle || bundle.status === 'missing') {
+    if (cachedHit) {
+      const { bundle, ageMs } = cachedHit;
+      const schemaTypeCache = makeSchemaTypeCache(cache, context, { forceRefresh: false });
+      context.waitUntil((async () => {
+        const { transport, sparql, hierarchyService } = makeServices();
+        const fresh = await fetchPublicEntityBundle(targetQid, { transport, sparql, hierarchyService, schemaTypeCache });
+        await storeBundleInEdgeCache(cache, targetQid, fresh);
+      })().catch(() => {}));
+
+      // Nonexistent QID -> fall through cleanly to magic/search (200 OK + noindex, no dead ends)
+      if (!bundle || bundle.status === 'missing') {
+        const res = await fetchIndexShell(context, url);
+        return injectNoIndex(res);
+      }
+      if (bundle.status === 'redirect' && bundle.qid) {
+        return redirect301(`/${bundle.qid}`, url);
+      }
+      if (!route.ordinals || route.ordinals.length === 0) {
+        if (route.legacy || url.pathname !== bundle.canonicalPath) {
+          return redirect301(bundle.canonicalPath, url);
+        }
+        activePath = bundle.canonicalPath;
+      }
+
+      const head = buildHeadTags(bundle, {
+        origin: url.origin,
+        currentPath: activePath,
+        noIndex: noJsPreview || Boolean(expandMode),
+      });
+      const buildInfo = await getBuildInfo(context, url);
+      const body = renderSsrBody(bundle, {
+        origin: url.origin,
+        currentPath: activePath,
+        cachedAgeMs: ageMs,
+        preserveParams: url.search,
+        timeZone: request.cf?.timezone || 'UTC',
+        expandMode,
+        buildInfo,
+      });
+
+      const shell = await fetchIndexShell(context, url);
+      let rewriter = new HTMLRewriter()
+        .on('html', {
+          element(el) {
+            el.setAttribute('data-has-entity', '1');
+            el.setAttribute('data-inline-ids', 'off');
+            el.setAttribute('data-sqid', 'off');
+          },
+        })
+        .on('body', {
+          element(el) {
+            const cls = el.getAttribute('class') || '';
+            if (!cls.split(/\s+/).includes('has-entity')) {
+              el.setAttribute('class', (cls ? cls + ' ' : '') + 'has-entity');
+            }
+          },
+        })
+        .on('title', { element(el) { el.setInnerContent(head.title); } })
+        .on('head', { element(el) { el.append(`\n  ${head.headHtml}\n`, { html: true }); } })
+        .on('#heroSlot', { element(el) { el.setInnerContent(body.heroHtml, { html: true }); } })
+        .on('#infoDisplay', { element(el) { el.setInnerContent(body.infoHtml, { html: true }); } })
+        .on('footer.git-info', { element(el) { el.prepend(body.footerHtml, { html: true }); } });
+      if (noJsPreview) {
+        rewriter = rewriter
+          .on('#searchForm', { element(el) { el.append('<input type="hidden" name="nojs" value="1">', { html: true }); } })
+          .on('script', { element(el) { if (el.getAttribute('type') !== 'application/ld+json') el.remove(); } });
+      }
+      const rewritten = rewriter.transform(shell);
+      const headers = new Headers(rewritten.headers);
+      headers.set('X-Yew-Ssr-Cache', 'HIT');
+      headers.set('Cache-Control', 'no-store');
+      return new Response(rewritten.body, { status: 200, headers });
+    }
+
+    // Cold MISS or ?refresh=1 -> 3-stage progressive HTML streaming!
+    // Flush 1 (~250-350ms): <head> + <header> + Hero & poster
+    // Flush 2 (~600-800ms): #propertiesSlot
+    // Flush 3 (when ready): #seriesSlot + footer + </html> (and stores complete bundle in Edge Cache!)
+    const { transport, sparql, hierarchyService } = makeServices();
+    const schemaTypeCache = makeSchemaTypeCache(cache, context, { forceRefresh });
+    const staged = await startStagedEntityBundle(targetQid, {
+      transport,
+      sparql,
+      hierarchyService,
+      schemaTypeCache,
+    });
+
+    if (!staged || staged.status === 'missing') {
       const res = await fetchIndexShell(context, url);
       return injectNoIndex(res);
     }
-
-    // Merged/redirected Wikidata QID -> 301 to surviving QID
-    if (bundle.status === 'redirect' && bundle.qid) {
-      return redirect301(`/${bundle.qid}`, url);
+    if (staged.status === 'redirect' && staged.qid) {
+      return redirect301(`/${staged.qid}`, url);
     }
 
-    // Flat entity URL: 301 legacy /?id=, bare /Q..., or stale/wrong slug to canonical /<slug>.Q<id>
+    const s1 = staged.stage1Bundle;
     if (!route.ordinals || route.ordinals.length === 0) {
-      if (route.legacy || url.pathname !== bundle.canonicalPath) {
-        return redirect301(bundle.canonicalPath, url);
+      if (route.legacy || url.pathname !== s1.canonicalPath) {
+        return redirect301(s1.canonicalPath, url);
       }
-      activePath = bundle.canonicalPath;
+      activePath = s1.canonicalPath;
     }
 
-    const head = buildHeadTags(bundle, {
+    const head = buildHeadTags(s1, {
       origin: url.origin,
       currentPath: activePath,
       noIndex: noJsPreview || Boolean(expandMode),
     });
-    const buildInfo = await getBuildInfo(context, url);
-    const body = renderSsrBody(bundle, {
+    const [shell, buildInfo] = await Promise.all([
+      fetchIndexShell(context, url),
+      getBuildInfo(context, url),
+    ]);
+    const bodyS1 = renderSsrBody(s1, {
       origin: url.origin,
       currentPath: activePath,
-      cachedAgeMs: ageMs,
+      cachedAgeMs: null,
       preserveParams: url.search,
       timeZone: request.cf?.timezone || 'UTC',
       expandMode,
       buildInfo,
     });
 
-    const shell = await fetchIndexShell(context, url);
-    let rewriter = new HTMLRewriter()
+    let rewriterS1 = new HTMLRewriter()
       .on('html', {
         element(el) {
           el.setAttribute('data-has-entity', '1');
@@ -313,55 +418,93 @@ export async function onRequest(context) {
           }
         },
       })
-      .on('title', {
-        element(el) {
-          el.setInnerContent(head.title);
-        },
-      })
-      .on('head', {
-        element(el) {
-          el.append(`\n  ${head.headHtml}\n`, { html: true });
-        },
-      })
-      .on('#heroSlot', {
-        element(el) {
-          el.setInnerContent(body.heroHtml, { html: true });
-        },
-      })
-      .on('#infoDisplay', {
-        element(el) {
-          el.setInnerContent(body.infoHtml, { html: true });
-        },
-      })
-      .on('footer.git-info', {
-        element(el) {
-          el.prepend(body.footerHtml, { html: true });
-        },
-      });
+      .on('title', { element(el) { el.setInnerContent(head.title); } })
+      .on('head', { element(el) { el.append(`\n  ${head.headHtml}\n`, { html: true }); } })
+      .on('#heroSlot', { element(el) { el.setInnerContent(bodyS1.heroHtml, { html: true }); } });
     if (noJsPreview) {
-      rewriter = rewriter
-        .on('#searchForm', {
-          element(el) {
-            el.append('<input type="hidden" name="nojs" value="1">', { html: true });
-          },
-        })
-        .on('script', {
-          element(el) {
-            if (el.getAttribute('type') !== 'application/ld+json') {
-              el.remove();
-            }
-          },
-        });
+      rewriterS1 = rewriterS1
+        .on('#searchForm', { element(el) { el.append('<input type="hidden" name="nojs" value="1">', { html: true }); } })
+        .on('script', { element(el) { if (el.getAttribute('type') !== 'application/ld+json') el.remove(); } });
     }
-    const rewritten = rewriter.transform(shell);
 
-    const headers = new Headers(rewritten.headers);
-    headers.set('X-Yew-Ssr-Cache', cacheStatus);
-    headers.set('Cache-Control', 'no-store');
-    return new Response(rewritten.body, {
-      status: 200,
-      headers,
+    const shellHtml = await rewriterS1.transform(shell).text();
+    const infoMarker = '<section id="infoDisplay" class="result"></section>';
+    const splitIdx = shellHtml.indexOf(infoMarker);
+    const prefixHtml = splitIdx !== -1
+      ? shellHtml.slice(0, splitIdx) + '<section id="infoDisplay" class="result"><div class="ssr-content" data-ssr="1">\n'
+      : shellHtml;
+    const suffixHtml = splitIdx !== -1
+      ? '\n</div></section>' + shellHtml.slice(splitIdx + infoMarker.length)
+      : '';
+
+    const timeZone = request.cf?.timezone || 'UTC';
+    const preserveParams = url.search;
+    const encoder = new TextEncoder();
+
+    const stream = new ReadableStream({
+      async start(controller) {
+        try {
+          // Flush 1: Complete <head> + <header> + Entity Hero + poster immediately!
+          controller.enqueue(encoder.encode(prefixHtml));
+
+          // Flush 2: #propertiesSlot as soon as property labels + closure finish
+          try {
+            const props = await staged.propertiesPromise;
+            const propsSlotHtml = renderSsrPropertiesSlotHtml({ ...s1, ...props }, {
+              currentPath: activePath,
+              preserveParams,
+              expandMode,
+            });
+            if (propsSlotHtml) {
+              controller.enqueue(encoder.encode(propsSlotHtml + '\n'));
+            }
+          } catch {}
+
+          // Flush 3: #seriesSlot + footer + </html> as soon as partonomy finishes
+          try {
+            const hierarchy = await staged.hierarchyPromise;
+            const seriesSlotHtml = renderSsrSeriesSlotHtml({ ...s1, hierarchy }, {
+              currentPath: activePath,
+              preserveParams,
+              expandMode,
+            });
+            if (seriesSlotHtml) {
+              controller.enqueue(encoder.encode(seriesSlotHtml + '\n'));
+            }
+          } catch {}
+
+          const footerHtml = renderSsrFooterHtml(s1, {
+            currentPath: activePath,
+            cachedAgeMs: null,
+            preserveParams,
+            timeZone,
+            buildInfo,
+          });
+          const footerMarker = '<footer class="git-info">';
+          const finalSuffix = suffixHtml.includes(footerMarker)
+            ? suffixHtml.replace(footerMarker, `${footerMarker}\n${footerHtml}`)
+            : suffixHtml;
+          controller.enqueue(encoder.encode(finalSuffix));
+          controller.close();
+        } catch (err) {
+          controller.error(err);
+        }
+      },
     });
+
+    // Store the complete assembled bundle in Cloudflare Edge Cache once all 3 stages finish
+    context.waitUntil(
+      staged.fullBundlePromise
+        .then(full => storeBundleInEdgeCache(cache, targetQid, full))
+        .catch(() => {})
+    );
+
+    const headers = new Headers({
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Yew-Ssr-Cache': forceRefresh ? 'REFRESH-STREAM' : 'MISS-STREAM',
+    });
+    return new Response(stream, { status: 200, headers });
   } catch (err) {
     // Graceful fallback: never break the page if upstream Wikidata hiccups
     const shell = await fetchIndexShell(context, url);
