@@ -775,10 +775,14 @@ details.parts-tree {
   color: inherit;
   outline: none;
 }
-.tree-gutter:hover::after,
-.tree-gutter:active::after {
+button.tree-gutter:hover::after,
+button.tree-gutter:active::after {
   background: var(--accent);
   width: 2px;
+}
+span.tree-gutter {
+  cursor: default;
+  pointer-events: none;
 }
 .parts-tree li {
   padding: 0.26rem 0;
