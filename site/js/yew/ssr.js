@@ -145,16 +145,10 @@ function inferSchemaAndOgType(p31Ids) {
   return { schemaType: 'CreativeWork', ogType: 'website' };
 }
 
-export function formatRelativeAge(ageMs) {
-  if (!ageMs || ageMs < 5000) return 'just now';
-  const s = Math.floor(ageMs / 1000);
-  if (s < 60) return `${s}s ago`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ago`;
-  const h = Math.floor(m / 60);
-  if (h < 48) return `${h}h ago`;
-  const d = Math.floor(h / 24);
-  return `${d}d ago`;
+export function formatUtcTimestamp(ts) {
+  const d = new Date(ts || Date.now());
+  if (isNaN(d.getTime())) return '';
+  return d.toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
 }
 
 export async function fetchPublicEntityBundle(qid, {
@@ -413,9 +407,8 @@ export function renderSsrBody(bundle, {
 
   const partonomyHtml = renderPartonomyHtml({ qid: bundle.qid, hierarchy: bundle.hierarchy });
 
-  const freshness = cachedAgeMs != null
-    ? `cached ${formatRelativeAge(cachedAgeMs)}`
-    : 'live';
+  const snapTs = bundle._edgeStoredAt || bundle.fetchedAt || (cachedAgeMs != null ? Date.now() - cachedAgeMs : Date.now());
+  const freshness = `fetched ${formatUtcTimestamp(snapTs)}`;
   const refreshParams = new URLSearchParams(preserveParams || '');
   refreshParams.set('refresh', '1');
   const refreshHref = `${activePath}?${refreshParams.toString()}`;

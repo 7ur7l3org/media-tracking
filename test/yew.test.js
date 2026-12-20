@@ -287,7 +287,7 @@ Deno.test('magic resolver normalizes inputs, classifies URLs/IDs safely, and sco
 });
 
 
-import { buildHeadTags, renderSsrBody, formatRelativeAge } from '../site/js/yew/ssr.js';
+import { buildHeadTags, renderSsrBody, formatUtcTimestamp } from '../site/js/yew/ssr.js';
 
 Deno.test('ssr.js generates canonical, OpenGraph, JSON-LD, and No-JS HTML cleanly', () => {
   const bundle = {
@@ -323,6 +323,7 @@ Deno.test('ssr.js generates canonical, OpenGraph, JSON-LD, and No-JS HTML cleanl
     schemaType: 'Movie',
     ogType: 'video.movie',
     hierarchy: null,
+    fetchedAt: Date.UTC(2026, 11, 19, 21, 48),
   };
 
   const head = buildHeadTags(bundle, { origin: 'https://ueue.7ur.it', currentPath: '/drive-my-car-2021.Q107107865' });
@@ -335,6 +336,6 @@ Deno.test('ssr.js generates canonical, OpenGraph, JSON-LD, and No-JS HTML cleanl
   const body = renderSsrBody(bundle, { currentPath: '/drive-my-car-2021.Q107107865', cachedAgeMs: 120000, preserveParams: '?nojs=1' });
   assert(body.heroHtml.includes('data-ssr="1"') && body.heroHtml.includes('Drive My Car'), 'missing SSR hero');
   assert(body.infoHtml.includes('Creative work') && body.infoHtml.includes('Authority control'), 'missing shared property-closure groups');
-  assert(body.infoHtml.includes('Ryusuke Hamaguchi') && body.infoHtml.includes('cached 2m ago') && body.infoHtml.includes('nojs=1&amp;refresh=1'), 'missing SSR info/freshness/preserved nojs');
-  assert(formatRelativeAge(3 * 3600 * 1000) === '3h ago', 'bad relative age');
+  assert(body.infoHtml.includes('Ryusuke Hamaguchi') && body.infoHtml.includes('fetched 2026-12-19 21:48 UTC') && body.infoHtml.includes('nojs=1&amp;refresh=1'), 'missing SSR info/freshness/preserved nojs');
+  assert(formatUtcTimestamp(Date.UTC(2026, 11, 19, 21, 48)) === '2026-12-19 21:48 UTC', 'bad UTC timestamp');
 });
