@@ -2292,19 +2292,38 @@ footer.git-info {
   transform: rotate(90deg);
   display: inline-block;
 }
+.prop-more-details {
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  text-align: center;
+}
 .prop-more-details > summary.show-more-btn {
-  display: block;
-  width: 100%;
+  display: inline-block;
+  width: auto;
+  margin: 0.45rem auto;
   list-style: none;
   cursor: pointer;
-  text-align: center;
-  padding: 0.45rem 0.75rem;
-  border-top: 1px solid var(--border);
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.06em;
+  padding: 0.25rem 0.85rem;
+  border-radius: 999px;
+  text-transform: none;
+}
+.prop-more-details > summary.show-more-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 .prop-more-details > summary.show-more-btn::-webkit-details-marker {
   display: none;
 }
 .prop-more-details[open] > summary.show-more-btn {
-  border-bottom: 1px solid var(--border);
   opacity: 0.65;
+}
+.prop-more-details > table {
+  border-top: 1px solid var(--border);
+  text-align: left;
 }
