@@ -103,6 +103,8 @@
         var badge = hero.querySelector('.hero-art-source');
         if (badge && cov.source) {
           badge.textContent = 'art: ' + cov.source;
+          var badgeHref = cov.fullUrl || cov.thumbUrl || cov.backgroundUrl;
+          if (badgeHref && badge.tagName === 'A') badge.href = badgeHref;
         }
       } catch (e) {}
     })();
