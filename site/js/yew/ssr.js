@@ -145,10 +145,34 @@ function inferSchemaAndOgType(p31Ids) {
   return { schemaType: 'CreativeWork', ogType: 'website' };
 }
 
-export function formatUtcTimestamp(ts) {
+export function formatSnapshotTimestamp(ts, timeZone = 'UTC') {
   const d = new Date(ts || Date.now());
   if (isNaN(d.getTime())) return '';
-  return d.toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
+  const tz = timeZone || 'UTC';
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: tz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+      timeZoneName: 'short',
+    }).formatToParts(d);
+    const get = (t) => parts.find(p => p.type === t)?.value || '';
+    const yr = get('year');
+    const mo = get('month');
+    const da = get('day');
+    const hr = get('hour') === '24' ? '00' : get('hour');
+    const mi = get('minute');
+    const se = get('second');
+    const tzName = get('timeZoneName') || tz;
+    return `${yr}-${mo}-${da} ${hr}:${mi}:${se} ${tzName}`;
+  } catch {
+    return d.toISOString().slice(0, 19).replace('T', ' ') + ' UTC';
+  }
 }
 
 export async function fetchPublicEntityBundle(qid, {
@@ -370,6 +394,7 @@ export function renderSsrBody(bundle, {
   currentPath = '',
   cachedAgeMs = null,
   preserveParams = null,
+  timeZone = 'UTC',
 } = {}) {
   const activePath = currentPath || bundle.canonicalPath;
   const partRefs = bundle.hierarchy
@@ -408,7 +433,7 @@ export function renderSsrBody(bundle, {
   const partonomyHtml = renderPartonomyHtml({ qid: bundle.qid, hierarchy: bundle.hierarchy });
 
   const snapTs = bundle._edgeStoredAt || bundle.fetchedAt || (cachedAgeMs != null ? Date.now() - cachedAgeMs : Date.now());
-  const freshness = `fetched ${formatUtcTimestamp(snapTs)}`;
+  const freshness = `fetched ${formatSnapshotTimestamp(snapTs, timeZone)}`;
   const refreshParams = new URLSearchParams(preserveParams || '');
   refreshParams.set('refresh', '1');
   const refreshHref = `${activePath}?${refreshParams.toString()}`;

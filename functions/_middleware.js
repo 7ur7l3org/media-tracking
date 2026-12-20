@@ -208,6 +208,7 @@ export async function onRequest(context) {
       currentPath: activePath,
       cachedAgeMs: ageMs,
       preserveParams: url.search,
+      timeZone: request.cf?.timezone || 'UTC',
     });
 
     const shell = await fetchIndexShell(context, url);
