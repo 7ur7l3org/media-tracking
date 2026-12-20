@@ -277,6 +277,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
 
   function mount() {
     const footer = document.querySelector('footer.git-info') || document.body;
+    footer.querySelector('.ssr-freshness-note')?.remove();
     // On dedicated settings.html, only mount the subtle version colophon (settings & git log live in the page cards).
     // On entity/list pages, mount the colophon first and the collapsed `debug` drawer cleanly beneath it.
     if (!colophonEl.parentNode) footer.append(colophonEl);

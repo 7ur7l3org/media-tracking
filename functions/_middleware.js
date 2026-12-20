@@ -250,9 +250,9 @@ export async function onRequest(context) {
           el.setInnerContent(body.infoHtml, { html: true });
         },
       })
-      .on('#authFooter', {
+      .on('footer.git-info', {
         element(el) {
-          el.setInnerContent(body.footerHtml, { html: true });
+          el.prepend(body.footerHtml, { html: true });
         },
       });
     if (noJsPreview) {
