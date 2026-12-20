@@ -902,6 +902,12 @@ details.parts-tree[open] > summary {
 :root[data-theme="dark"] .pill-consumed {
   color: #b89fd0;
 }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .backend-stat.consumed,
+  :root:not([data-theme="light"]) .pill-consumed {
+    color: #b89fd0;
+  }
+}
 .backend-stat.queued {
   border-color: rgba(124, 156, 188, 0.38);
   background: rgba(124, 156, 188, 0.09);
@@ -921,6 +927,12 @@ details.parts-tree[open] > summary {
 :root[data-theme="dark"] .current-entry > a {
   color: #a4c2de;
   text-decoration-color: rgba(164, 194, 222, 0.5);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .current-entry > a {
+    color: #a4c2de;
+    text-decoration-color: rgba(164, 194, 222, 0.5);
+  }
 }
 .toggle-date {
   cursor: var(--toggle-date-cursor);
@@ -1201,6 +1213,11 @@ body.has-entity #searchDetails[open] #searchSection {
 }
 :root[data-theme="dark"] .prop-section table td:last-child {
   color: #b4b4be;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .prop-section table td:last-child {
+    color: #b4b4be;
+  }
 }
 .prop-time {
   font-variant-numeric: tabular-nums;
