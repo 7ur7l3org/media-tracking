@@ -436,10 +436,12 @@ function renderSsrPartonomyHtml(bundle) {
       const rootHref = formatEntityPath(tree.root, { slug: buildEntitySlug(rootLabel) });
       const body = renderBranch(tree.root);
       if (body) {
-        parts.push(`<details class="series-item" open>
-          <summary><span class="summary-left">Partonomy : <a href="${escHtml(rootHref)}">${escHtml(rootLabel)}</a></span></summary>
-          ${body}
-        </details>`);
+        parts.push(`<div class="prop-section">
+          <details class="series-details" open>
+            <summary><span class="summary-left">Partonomy : <a href="${escHtml(rootHref)}">${escHtml(rootLabel)}</a></span><span class="chevron">▼</span></summary>
+            <div class="series-body">${body}</div>
+          </details>
+        </div>`);
       }
     } else if (tree.type === 'flat-collection' && Array.isArray(tree.members) && tree.members.length > 0) {
       const cHref = formatEntityPath(tree.container, { slug: buildEntitySlug(tree.containerLabel || tree.container) });
@@ -449,13 +451,15 @@ function renderSsrPartonomyHtml(bundle) {
         const href = formatEntityPath(m.id, { slug: buildEntitySlug(m.label || m.id) });
         return `<li>${isCur ? '<strong class="current-entry">' : ''}${ord}<a href="${escHtml(href)}">${escHtml(m.label || m.id)}</a>${isCur ? '</strong>' : ''}</li>`;
       }).join('');
-      parts.push(`<details class="series-item" open>
-        <summary><span class="summary-left">Part of : <a href="${escHtml(cHref)}">${escHtml(tree.containerLabel || tree.container)}</a></span></summary>
-        <div class="flat-collection"><ul>${lis}</ul></div>
-      </details>`);
+      parts.push(`<div class="prop-section">
+        <details class="series-details" open>
+          <summary><span class="summary-left">Part of : <a href="${escHtml(cHref)}">${escHtml(tree.containerLabel || tree.container)}</a></span><span class="chevron">▼</span></summary>
+          <div class="series-body"><div class="flat-collection"><ul>${lis}</ul></div></div>
+        </details>
+      </div>`);
     }
   }
-  return parts.length ? `<div class="series-container">${parts.join('')}</div>` : '';
+  return parts.length ? parts.join('') : '';
 }
 
 export function renderSsrBody(bundle, {
@@ -530,9 +534,11 @@ export function renderSsrBody(bundle, {
   const refreshHref = `${activePath}?refresh=1`;
 
   const infoHtml = `<div class="ssr-content" data-ssr="1">
-    ${partonomyHtml}
-    ${propRows ? `<details class="prop-section" open><summary>Properties</summary><table><tbody>${propRows}</tbody></table></details>` : ''}
-    ${extRows ? `<details class="prop-section"><summary>Authority Control &amp; External IDs (${bundle.externalLinks.length})</summary><table><tbody>${extRows}</tbody></table></details>` : ''}
+    <div id="propertiesSlot">
+      ${propRows ? `<div class="prop-section"><details class="group-details is-expanded" open><summary><span class="summary-left"><span class="section-label">Properties</span><span class="section-count">${(bundle.properties || []).length}</span></span></summary><table><tbody>${propRows}</tbody></table></details></div>` : ''}
+      ${extRows ? `<div class="prop-section"><details class="group-details is-expanded"><summary><span class="summary-left"><span class="section-label">Authority Control &amp; External IDs</span><span class="section-count">${(bundle.externalLinks || []).length}</span></span></summary><table><tbody>${extRows}</tbody></table></details></div>` : ''}
+    </div>
+    ${partonomyHtml ? `<div id="seriesSlot">${partonomyHtml}</div>` : ''}
     <p class="small-id ssr-freshness-note">SSR · ${escHtml(freshness)} · <a href="${escHtml(refreshHref)}" rel="nofollow">refresh</a></p>
   </div>`;
 
