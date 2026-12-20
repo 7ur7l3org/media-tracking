@@ -337,11 +337,49 @@ export function renderPartonomyHtml({
     ? `<button type="button" class="tree-gutter" title="Collapse" aria-label="Collapse branch" onclick="this.closest('details').open = false"></button>`
     : `<span class="tree-gutter" aria-hidden="true"></span>`;
 
+  const leafCountCache = new Map();
+  const countLeafDescendants = (rootId) => {
+    if (leafCountCache.has(rootId)) return leafCountCache.get(rootId);
+    const seen = new Set([rootId]);
+    const leaves = new Set();
+    const stack = [rootId];
+    while (stack.length > 0) {
+      const cur = stack.pop();
+      const kids = byParent.get(cur);
+      if (!kids || kids.size === 0) {
+        if (cur !== rootId) leaves.add(cur);
+        // Also check flat-collection members under cur
+        for (const t of trees) {
+          if (t.type === 'flat-collection' && t.container === cur) {
+            for (const m of (t.members || [])) if (m.id) leaves.add(m.id);
+          }
+        }
+        continue;
+      }
+      for (const child of kids.values()) {
+        if (!child.childId || seen.has(child.childId)) continue;
+        seen.add(child.childId);
+        const gkids = byParent.get(child.childId);
+        if (!gkids || gkids.size === 0) leaves.add(child.childId);
+        else stack.push(child.childId);
+      }
+    }
+    const n = leaves.size;
+    leafCountCache.set(rootId, n);
+    return n;
+  };
+
   const renderAggBadge = (id, prefix = '') => {
     const agg = aggByQid?.[id];
-    if (!agg || !agg.total) return '';
-    const pct = ((agg.consumed / agg.total) * 100).toFixed(1);
-    return `<span class="consumption-agg">${prefix}${agg.consumed}/${agg.total} (${pct}%)</span>`;
+    if (agg && agg.total > 0) {
+      const pct = ((agg.consumed / agg.total) * 100).toFixed(1);
+      return `<span class="consumption-agg">${prefix}${agg.consumed}/${agg.total} (${pct}%)</span>`;
+    }
+    const total = countLeafDescendants(id);
+    if (total > 0) {
+      return `<span class="consumption-agg">${total}${prefix ? ' parts' : ''}</span>`;
+    }
+    return '';
   };
 
   // Determine which enclosing roots to render
