@@ -2275,9 +2275,15 @@ footer.git-info {
 
 /* ── SEO-1: SSR Freshness Note ── */
 .ssr-freshness-note {
-  margin: 0 auto 0.4rem;
+  margin: 0.3rem 0 0;
   text-align: center;
-  opacity: 0.72;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--muted);
+  opacity: 0.65;
+}
+.ssr-freshness-note .small-id {
+  font-size: inherit;
 }
 .refs-nojs-details > summary {
   list-style: none;
