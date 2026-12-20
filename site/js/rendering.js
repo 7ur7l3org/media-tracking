@@ -22,6 +22,16 @@ async function renderIdentifiers(entity, qid) {
     fetchWikidataItemLabels(Array.from(wikidataItemIds)),
   ]);
 
+  // If upstream label/closure lookups failed (e.g. network hiccup or crawler robots.txt blocking w/api.php),
+  // signal degraded data so caller preserves already-rendered SSR #propertiesSlot instead of clobbering it with raw IDs.
+  const degraded =
+    (propIDs.length > 0 && Object.keys(propDefinitions).length === 0) ||
+    (wikidataItemIds.size > 0 && Object.keys(itemLabels).length === 0) ||
+    (propIDs.length > 0 && Object.keys(closureMapping).length === 0);
+  if (degraded && document.getElementById('propertiesSlot')?.querySelector('#propertiesContainer')) {
+    return null;
+  }
+
   const propertyRows = [];
   for (const prop of propIDs) {
     const row = { prop, values: [] };
@@ -327,6 +337,8 @@ async function loadSeriesSlot(entity, qid, token, opts = {}) {
     console.error("Series/hierarchy load failed:", err);
     if (token !== activeRenderToken) return;
     window.yew?.debug?.recordSlot('hierarchy', { status: 'error', durationMs: Date.now() - t0, detail: err.message || String(err) });
+    // Preserve already-rendered SSR partonomy if client hierarchy fetch fails (e.g. offline / robots.txt)
+    if (slot.querySelector('#seriesContainer')) return;
     const altVer = ver === 'v2' ? 'v1' : 'v2';
     slot.innerHTML = `<p>Series/sequencing failed (${ver}): <span class="small-id">${err.message || err}</span> ` +
       `<button type="button" onclick="window.reloadSeriesSlot('${qid}', true)">Retry</button> ` +
@@ -610,7 +622,10 @@ async function renderEntity(entity, qid, updateHistory = true) {
         const slot = document.getElementById('coverArtSlot');
         if (!hero || !bg || !slot) return;
         if (!cover?.thumbUrl && !cover?.backgroundUrl) {
-          slot.innerHTML = `<div class="poster-placeholder">no art</div>`;
+          // Never clobber an already-rendered SSR poster with "no art" when client art lookup is blocked/empty
+          if (!slot.querySelector('img.entity-hero-poster')) {
+            slot.innerHTML = `<div class="poster-placeholder">no art</div>`;
+          }
           window.yew?.debug?.recordSlot('coverArt', { status: 'empty', qid, durationMs: Date.now() - artT0 });
           return;
         }
@@ -637,7 +652,9 @@ async function renderEntity(entity, qid, updateHistory = true) {
       .catch(err => {
         console.warn("Cover art fetch failed:", err);
         const slot = document.getElementById('coverArtSlot');
-        if (token === activeRenderToken && slot) slot.innerHTML = `<div class="poster-placeholder">no art</div>`;
+        if (token === activeRenderToken && slot && !slot.querySelector('img.entity-hero-poster')) {
+          slot.innerHTML = `<div class="poster-placeholder">no art</div>`;
+        }
       });
   }
 
@@ -657,6 +674,10 @@ async function renderEntity(entity, qid, updateHistory = true) {
       clearTimeout(propsLoadTimer);
       const slot = document.getElementById('propertiesSlot');
       if (token === activeRenderToken && slot) {
+        if (propertiesHtml === null) {
+          window.yew?.debug?.recordSlot('properties', { status: 'ssr-kept', durationMs: Date.now() - propsT0 });
+          return;
+        }
         slot.innerHTML = propertiesHtml;
         window.yew?.debug?.recordSlot('properties', { status: 'ok', durationMs: Date.now() - propsT0 });
       }
@@ -667,7 +688,9 @@ async function renderEntity(entity, qid, updateHistory = true) {
       console.error("Error rendering properties:", err);
       const slot = document.getElementById('propertiesSlot');
       if (token === activeRenderToken && slot) {
-        slot.innerHTML = `<p>Error loading properties: <span class="small-id">${err.message || err}</span></p>`;
+        if (!slot.querySelector('#propertiesContainer')) {
+          slot.innerHTML = `<p>Error loading properties: <span class="small-id">${err.message || err}</span></p>`;
+        }
         window.yew?.debug?.recordSlot('properties', { status: 'error', durationMs: Date.now() - propsT0, detail: err.message || String(err) });
       }
     });
@@ -715,7 +738,10 @@ function fetchEntity(qid, updateHistory = true) {
       done = true;
       clearTimeout(loadTimer);
       console.error("Error in fetchEntity:", error);
-      document.getElementById('infoDisplay').innerHTML = "<p>Error fetching entity data.</p>";
+      const infoEl = document.getElementById('infoDisplay');
+      if (infoEl && !infoEl.querySelector('[data-ssr="1"]')) {
+        infoEl.innerHTML = "<p>Error fetching entity data.</p>";
+      }
     });
 }
 
