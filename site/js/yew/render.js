@@ -177,7 +177,7 @@ export function renderRefsBarInnerHtml({
   const renderRefGroup = (item, withAt = false) => {
     const copyBtn = interactive
       ? `<button type="button" class="ref-copy-btn" onclick="event.preventDefault();event.stopPropagation();window.copyPropVal(this, '${escHtml(origin + item.path)}')" title="Copy URL" aria-label="Copy URL">⎘</button>`
-      : '';
+      : `<span class="ref-copy-btn" style="visibility:hidden;pointer-events:none;" aria-hidden="true">⎘</span>`;
     return `<span class="ref-group">${withAt ? '<span class="ref-at">@</span> ' : ''}<a class="ref-pill${item.active ? ' active' : ''}" href="${escHtml(item.path)}" title="${escHtml(item.title || '')}">${escHtml(item.path)}</a>${copyBtn}</span>`;
   };
 

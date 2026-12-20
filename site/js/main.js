@@ -18,11 +18,26 @@ async function syncOnPageLoad() {
     console.error("Sync failed:", error);
   }
 }
-if (document.getElementById('infoDisplay') || document.readyState !== 'loading') {
-  queueMicrotask(syncOnPageLoad);
-} else {
-  document.addEventListener('DOMContentLoaded', () => queueMicrotask(syncOnPageLoad), { once: true });
+function whenBodyReady(fn) {
+  if (document.getElementById('infoDisplay') || document.readyState !== 'loading') {
+    fn();
+    return;
+  }
+  let fired = false;
+  const run = () => {
+    if (fired) return;
+    fired = true;
+    obs.disconnect();
+    fn();
+  };
+  const obs = new MutationObserver(() => {
+    if (document.getElementById('infoDisplay')) run();
+  });
+  obs.observe(document.documentElement, { childList: true, subtree: true });
+  document.addEventListener('DOMContentLoaded', run, { once: true });
 }
+
+whenBodyReady(() => queueMicrotask(syncOnPageLoad));
 
 function getParsedCurrentRoute() {
   if (window.yew?.router?.parseRoute) {
@@ -327,11 +342,7 @@ window.addEventListener('popstate', function(event) {
   navigateFromUrl();
 });
 
-if (document.getElementById('infoDisplay') || document.readyState !== 'loading') {
-  navigateFromUrl();
-} else {
-  document.addEventListener('DOMContentLoaded', navigateFromUrl, { once: true });
-}
+whenBodyReady(navigateFromUrl);
 
 // Listen for backend updates to refresh user tracking details without re-fetching Wikidata/SPARQL
 document.addEventListener('backendUpdated', () => {

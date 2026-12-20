@@ -652,82 +652,102 @@ function performSearch(term, cont, { forceTextSearch = false, pushHistory = true
   }
 }
 
-document.getElementById('searchForm')?.addEventListener('submit', function(e) {
-  e.preventDefault();
-  e.stopPropagation();
-  const inp = document.getElementById('searchInput');
-  const q = inp ? inp.value.trim() : '';
-  if (!q) {
-    inp?.focus();
-    return;
-  }
-  performSearch(q, 0);
-});
+function initSearchHandlers() {
+  const form = document.getElementById('searchForm');
+  const btn = document.getElementById('searchButton');
+  if (!btn || btn._ueueBound) return;
+  btn._ueueBound = true;
 
-document.getElementById('searchButton').addEventListener('click', function(e) {
-  e.preventDefault();
-  e.stopPropagation();
-  const inp = document.getElementById('searchInput');
-  const q = inp ? inp.value.trim() : '';
-  if (!q) {
-    inp?.focus();
-    return;
-  }
-  performSearch(q, 0);
-});
-
-document.getElementById('searchClearButton')?.addEventListener('click', function(e) {
-  e.preventDefault();
-  e.stopPropagation();
-  const inp = document.getElementById('searchInput');
-  if (inp) {
-    inp.value = '';
-    inp.focus();
-  }
-});
-
-document.getElementById('searchCloseButton')?.addEventListener('click', function(e) {
-  e.preventDefault();
-  e.stopPropagation();
-  const det = document.getElementById('searchDetails');
-  if (det) {
-    det.open = false;
-    det.removeAttribute('open');
-  }
-  document.getElementById('searchInput')?.blur();
-  if (history.state?.ueueSearchOpen) {
-    try { history.back(); } catch {}
-  }
-});
-
-// Keep #searchInput always editable without clicks or spacebar toggling <details>
-const _searchSummaryEl = document.querySelector('#searchDetails > summary');
-if (_searchSummaryEl) {
-  _searchSummaryEl.addEventListener('click', (e) => {
-    const det = document.getElementById('searchDetails');
-    if (det && !det.open) {
-      e.preventDefault();
-      document.getElementById('searchInput')?.focus();
-    }
-  });
-}
-const _searchInputEl = document.getElementById('searchInput');
-if (_searchInputEl) {
-  const reopenIfHasResults = () => {
-    const det = document.getElementById('searchDetails');
-    const results = document.getElementById('searchResults');
-    if (det && !det.open && _searchInputEl.value.trim() && results && results.children.length > 0) {
-      det.open = true;
-    }
-  };
-  _searchInputEl.addEventListener('click', (e) => {
+  form?.addEventListener('submit', function(e) {
+    e.preventDefault();
     e.stopPropagation();
-    reopenIfHasResults();
+    const inp = document.getElementById('searchInput');
+    const q = inp ? inp.value.trim() : '';
+    if (!q) {
+      inp?.focus();
+      return;
+    }
+    performSearch(q, 0);
   });
-  _searchInputEl.addEventListener('focus', reopenIfHasResults);
-  _searchInputEl.addEventListener('keyup', (e) => {
-    if (e.key === ' ') e.preventDefault();
+
+  btn.addEventListener('click', function(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    const inp = document.getElementById('searchInput');
+    const q = inp ? inp.value.trim() : '';
+    if (!q) {
+      inp?.focus();
+      return;
+    }
+    performSearch(q, 0);
   });
+
+  document.getElementById('searchClearButton')?.addEventListener('click', function(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    const inp = document.getElementById('searchInput');
+    if (inp) {
+      inp.value = '';
+      inp.focus();
+    }
+  });
+
+  document.getElementById('searchCloseButton')?.addEventListener('click', function(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    const det = document.getElementById('searchDetails');
+    if (det) {
+      det.open = false;
+      det.removeAttribute('open');
+    }
+    document.getElementById('searchInput')?.blur();
+    if (history.state?.ueueSearchOpen) {
+      try { history.back(); } catch {}
+    }
+  });
+
+  // Keep #searchInput always editable without clicks or spacebar toggling <details>
+  const _searchSummaryEl = document.querySelector('#searchDetails > summary');
+  if (_searchSummaryEl) {
+    _searchSummaryEl.addEventListener('click', (e) => {
+      const det = document.getElementById('searchDetails');
+      if (det && !det.open) {
+        e.preventDefault();
+        document.getElementById('searchInput')?.focus();
+      }
+    });
+  }
+  const _searchInputEl = document.getElementById('searchInput');
+  if (_searchInputEl) {
+    const reopenIfHasResults = () => {
+      const det = document.getElementById('searchDetails');
+      const results = document.getElementById('searchResults');
+      if (det && !det.open && _searchInputEl.value.trim() && results && results.children.length > 0) {
+        det.open = true;
+      }
+    };
+    _searchInputEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      reopenIfHasResults();
+    });
+    _searchInputEl.addEventListener('focus', reopenIfHasResults);
+    _searchInputEl.addEventListener('keyup', (e) => {
+      if (e.key === ' ') e.preventDefault();
+    });
+  }
+}
+
+if (document.getElementById('searchButton')) {
+  initSearchHandlers();
+} else {
+  const _sObs = new MutationObserver(() => {
+    if (document.getElementById('searchButton')) {
+      _sObs.disconnect();
+      initSearchHandlers();
+    }
+  });
+  _sObs.observe(document.documentElement, { childList: true, subtree: true });
+  document.addEventListener('DOMContentLoaded', () => { _sObs.disconnect(); initSearchHandlers(); }, { once: true });
 }
 
 // Collapse open search dropdown when clicking outside #searchDetails (when an entity is behind it)
