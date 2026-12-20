@@ -454,9 +454,9 @@ export function renderPartonomyHtml({
             </div>
           </details>`;
         } else {
-          const caretSpacer = anyHasKids ? '<span class="tree-caret tree-caret-spacer" aria-hidden="true"></span>' : '';
+          const caretSpacer = anyHasKids ? '<span class="tree-caret tree-caret-spacer" aria-hidden="true">▸</span>' : '';
           const rightSide = statsHtml ? `<span class="parts-row-badges">${statsHtml}</span>` : '';
-          html += `<li class="parts-row"><span class="parts-row-title">${caretSpacer}${titleHtml}</span>${rightSide}</li>`;
+          html += `<li class="parts-row">${caretSpacer}<span class="parts-row-title">${titleHtml}</span>${rightSide}</li>`;
         }
       }
       if (omittedHere > 0) {
