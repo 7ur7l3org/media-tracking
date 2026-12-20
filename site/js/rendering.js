@@ -449,6 +449,120 @@ window.switchHierarchyVersion = function(qid, version) {
 };
 
 /**
+ * Ensures #infoDisplay exists even if Cloudflare's edge buffer hasn't flushed it yet during
+ * streamed SSR, and reconciles/adopts Flush 2/3 slots when the streamed #infoDisplay arrives.
+ */
+function ensureInfoDisplayForStream() {
+  let infoDisplay = document.getElementById('infoDisplay');
+  const heroSlot = document.getElementById('heroSlot');
+  if (!infoDisplay && heroSlot && document.body) {
+    infoDisplay = document.createElement('section');
+    infoDisplay.id = 'infoDisplay';
+    infoDisplay.className = 'result';
+    infoDisplay.setAttribute('data-js-created', '1');
+    const anchor = document.getElementById('gitSyncStatus') || heroSlot;
+    anchor.insertAdjacentElement('afterend', infoDisplay);
+
+    if (!document.body._ssrInfoReconciler) {
+      const adoptFromStreamed = (streamedInfo) => {
+        if (!streamedInfo || streamedInfo === infoDisplay) return;
+        streamedInfo.style.display = 'none';
+        const syncSlot = (slotId) => {
+          const incoming = streamedInfo.querySelector(`#${slotId}`);
+          const active = infoDisplay.querySelector(`#${slotId}`);
+          if (!incoming || !active) return;
+          if (active.getAttribute('data-js-ready') === '1') {
+            incoming.remove();
+          } else if (incoming.children.length > 0 && !active.querySelector('#propertiesContainer, #seriesContainer')) {
+            active.innerHTML = incoming.innerHTML;
+            incoming.remove();
+          }
+        };
+        syncSlot('propertiesSlot');
+        syncSlot('seriesSlot');
+        const innerObs = new MutationObserver(() => {
+          syncSlot('propertiesSlot');
+          syncSlot('seriesSlot');
+        });
+        innerObs.observe(streamedInfo, { childList: true, subtree: true });
+        document.addEventListener('DOMContentLoaded', () => {
+          innerObs.disconnect();
+          syncSlot('propertiesSlot');
+          syncSlot('seriesSlot');
+          streamedInfo.remove();
+        }, { once: true });
+      };
+
+      const bodyObs = new MutationObserver((mutations) => {
+        for (const m of mutations) {
+          for (const node of m.addedNodes) {
+            if (node && node.nodeType === 1 && node.id === 'infoDisplay' && node !== infoDisplay) {
+              adoptFromStreamed(node);
+            }
+          }
+        }
+      });
+      bodyObs.observe(document.body, { childList: true });
+      document.body._ssrInfoReconciler = bodyObs;
+      document.addEventListener('DOMContentLoaded', () => {
+        bodyObs.disconnect();
+        document.body._ssrInfoReconciler = null;
+      }, { once: true });
+    }
+  }
+  return infoDisplay;
+}
+
+/**
+ * Mounts local Tracking panel + subtle loading placeholders immediately from QID
+ * BEFORE Special:EntityData returns from Wikidata (cuts Tracking paint by ~400-600ms
+ * and ensures cold streamed pages never look blank under the Hero!).
+ */
+async function mountEarlyEntityShell(qid) {
+  try {
+    const heroSlot = document.getElementById('heroSlot');
+    if (!heroSlot?.querySelector('#entityHero[data-ssr="1"]')) return;
+    const infoDisplay = ensureInfoDisplayForStream();
+    if (!infoDisplay) return;
+
+    await loadBackendData();
+    // If renderEntity already ran while we awaited loadBackendData, don't overwrite it
+    if (window.currentEntity?.id === qid && document.getElementById('backendDetailsContainer')) return;
+
+    const backendSection = renderBackendDetails(qid);
+    let backendEl = document.getElementById('backendDetailsContainer');
+    if (!backendEl) {
+      backendEl = document.createElement('div');
+      backendEl.id = 'backendDetailsContainer';
+      infoDisplay.prepend(backendEl);
+    }
+    backendEl.innerHTML = backendSection;
+    window.backendModule?.attachAddEntryHandlers?.(qid);
+
+    const container = infoDisplay.querySelector('.ssr-content[data-ssr="1"]') || infoDisplay;
+    let propsSlot = document.getElementById('propertiesSlot');
+    if (!propsSlot) {
+      propsSlot = document.createElement('div');
+      propsSlot.id = 'propertiesSlot';
+      container.appendChild(propsSlot);
+    }
+    if (!propsSlot.querySelector('#propertiesContainer') && !propsSlot.innerHTML.trim()) {
+      propsSlot.innerHTML = `<p class="small-id" data-loading-placeholder="1">Loading properties…</p>`;
+    }
+
+    let seriesSlot = document.getElementById('seriesSlot');
+    if (!seriesSlot) {
+      seriesSlot = document.createElement('div');
+      seriesSlot.id = 'seriesSlot';
+      container.appendChild(seriesSlot);
+    }
+    if (!seriesSlot.querySelector('#seriesContainer') && !seriesSlot.innerHTML.trim()) {
+      seriesSlot.innerHTML = `<p class="small-id" data-loading-placeholder="1">Loading series/sequencing…</p>`;
+    }
+  } catch {}
+}
+
+/**
  * Renders the full entity view with non-blocking independent slots.
  * Header + local user tracking paint immediately; properties and series/hierarchy load asynchronously.
  */
@@ -563,67 +677,8 @@ async function renderEntity(entity, qid, updateHistory = true) {
   // If Edge SSR already rendered this page (or is mid-stream!), preserve its #heroSlot poster and #propertiesSlot/#seriesSlot
   // in-place until async client slots finish so page height never collapses (fixes Back-button scroll jumps & flicker!).
   const heroSlot = document.getElementById('heroSlot');
-  let infoDisplay = document.getElementById('infoDisplay');
+  const infoDisplay = ensureInfoDisplayForStream();
   const ssrHero = heroSlot?.querySelector('#entityHero[data-ssr="1"]');
-
-  // During streamed SSR, Flush 1 may buffer <section id="infoDisplay"> in Cloudflare's edge compressor
-  // while #heroSlot + <head> scripts are ALREADY live. Create #infoDisplay immediately so Tracking + JS/IDB
-  // paint right away, and watch document.body to reconcile the streamed SSR #infoDisplay when it arrives!
-  if (!infoDisplay && heroSlot && document.body) {
-    infoDisplay = document.createElement('section');
-    infoDisplay.id = 'infoDisplay';
-    infoDisplay.className = 'result';
-    infoDisplay.setAttribute('data-js-created', '1');
-    const anchor = document.getElementById('gitSyncStatus') || heroSlot;
-    anchor.insertAdjacentElement('afterend', infoDisplay);
-
-    if (!document.body._ssrInfoReconciler) {
-      const adoptFromStreamed = (streamedInfo) => {
-        if (!streamedInfo || streamedInfo === infoDisplay) return;
-        streamedInfo.style.display = 'none';
-        const syncSlot = (slotId) => {
-          const incoming = streamedInfo.querySelector(`#${slotId}`);
-          const active = infoDisplay.querySelector(`#${slotId}`);
-          if (!incoming || !active) return;
-          if (active.getAttribute('data-js-ready') === '1') {
-            incoming.remove();
-          } else if (incoming.children.length > 0 && active.children.length === 0) {
-            active.innerHTML = incoming.innerHTML;
-            incoming.remove();
-          }
-        };
-        syncSlot('propertiesSlot');
-        syncSlot('seriesSlot');
-        const innerObs = new MutationObserver(() => {
-          syncSlot('propertiesSlot');
-          syncSlot('seriesSlot');
-        });
-        innerObs.observe(streamedInfo, { childList: true, subtree: true });
-        document.addEventListener('DOMContentLoaded', () => {
-          innerObs.disconnect();
-          syncSlot('propertiesSlot');
-          syncSlot('seriesSlot');
-          streamedInfo.remove();
-        }, { once: true });
-      };
-
-      const bodyObs = new MutationObserver((mutations) => {
-        for (const m of mutations) {
-          for (const node of m.addedNodes) {
-            if (node && node.nodeType === 1 && node.id === 'infoDisplay' && node !== infoDisplay) {
-              adoptFromStreamed(node);
-            }
-          }
-        }
-      });
-      bodyObs.observe(document.body, { childList: true });
-      document.body._ssrInfoReconciler = bodyObs;
-      document.addEventListener('DOMContentLoaded', () => {
-        bodyObs.disconnect();
-        document.body._ssrInfoReconciler = null;
-      }, { once: true });
-    }
-  }
 
   const ssrContent = infoDisplay?.querySelector('.ssr-content[data-ssr="1"]');
   const isHydratingSameSsr = Boolean(ssrHero && !updateHistory && (ssrContent || infoDisplay?.getAttribute('data-js-created') === '1'));
@@ -646,12 +701,12 @@ async function renderEntity(entity, qid, updateHistory = true) {
       }
       backendEl.innerHTML = backendSection;
 
-      if (!document.getElementById('propertiesSlot')) {
+      if (!infoDisplay.querySelector('#propertiesSlot')) {
         const p = document.createElement('div');
         p.id = 'propertiesSlot';
         ssrContent.appendChild(p);
       }
-      if (!document.getElementById('seriesSlot')) {
+      if (!infoDisplay.querySelector('#seriesSlot')) {
         const s = document.createElement('div');
         s.id = 'seriesSlot';
         ssrContent.appendChild(s);
@@ -700,6 +755,24 @@ async function renderEntity(entity, qid, updateHistory = true) {
           }
         }
       } catch {}
+    } else if (isHydratingSameSsr && infoDisplay) {
+      let backendEl = document.getElementById('backendDetailsContainer');
+      if (!backendEl) {
+        backendEl = document.createElement('div');
+        backendEl.id = 'backendDetailsContainer';
+        infoDisplay.prepend(backendEl);
+      }
+      backendEl.innerHTML = backendSection;
+      if (!document.getElementById('propertiesSlot')) {
+        const p = document.createElement('div');
+        p.id = 'propertiesSlot';
+        infoDisplay.appendChild(p);
+      }
+      if (!document.getElementById('seriesSlot')) {
+        const s = document.createElement('div');
+        s.id = 'seriesSlot';
+        infoDisplay.appendChild(s);
+      }
     } else if (infoDisplay) {
       infoDisplay.innerHTML =
         `<div id="backendDetailsContainer">${backendSection}</div>` +
@@ -899,6 +972,9 @@ async function renderEntity(entity, qid, updateHistory = true) {
  * Fetches an entity from Wikidata and renders it.
  */
 function fetchEntity(qid, updateHistory = true) {
+  if (!updateHistory) {
+    mountEarlyEntityShell(qid);
+  }
   const url = "https://www.wikidata.org/wiki/Special:EntityData/" + qid + ".json";
   const t0 = Date.now();
   window.yew?.debug?.recordSlot('entityData', { status: 'loading', detail: qid });
