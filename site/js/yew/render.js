@@ -243,6 +243,16 @@ export function renderPropertySectionsHtml({
 /**
  * Renders the Partonomy / Series section (#seriesSlot inner HTML) using pure native HTML <details>.
  */
+export function renderStandalonePartonomyHtml(metaBarHtml = '') {
+  const pLink = (pid, text) =>
+    `<a href="https://www.wikidata.org/wiki/Property:${pid}" target="_blank" rel="noopener">${text}</a>`;
+  return `<div id="seriesContainer" class="series-sections">
+    <div class="series-toolbar"><span class="section-label">Series / Sequencing / Parts</span></div>
+    <p class="small-id partonomy-empty-note">Standalone on Wikidata (no ${pLink('P527', 'parts')}, ${pLink('P361', 'part of')}/${pLink('P179', 'series')}, or ${pLink('P155', 'follows')}/${pLink('P156', 'followed by')})</p>
+    ${metaBarHtml}
+  </div>`;
+}
+
 export function renderPartonomyHtml({ qid, hierarchy } = {}) {
   const trees = Array.isArray(hierarchy?.structure?.trees) ? hierarchy.structure.trees : [];
   const parts = [];
@@ -332,10 +342,7 @@ export function renderPartonomyHtml({ qid, hierarchy } = {}) {
   }
 
   if (parts.length === 0) {
-    return `<div id="seriesContainer" class="series-sections">
-      <div class="series-toolbar"><span class="section-label">Series / Sequencing / Parts</span></div>
-      <p class="small-id partonomy-empty-note">Standalone on Wikidata (no parts, parent series, or sequence)</p>
-    </div>`;
+    return renderStandalonePartonomyHtml();
   }
   return parts.join('');
 }

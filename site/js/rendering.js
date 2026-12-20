@@ -224,6 +224,9 @@ async function buildSeriesTableHtml(entity, qid, hierarchy) {
   const hasAnySeq = sequencing.follows.length > 0 || sequencing.followedBy.length > 0;
   if (!hasAnyTrees && !hasAnySeq) {
     const metaBar = renderHierarchyMetaBar(hierarchy._meta, qid);
+    if (window.yew?.render?.renderStandalonePartonomyHtml) {
+      return window.yew.render.renderStandalonePartonomyHtml(metaBar);
+    }
     return `<div id="seriesContainer" class="series-sections">
       <div class="series-toolbar"><span class="section-label">Series / Sequencing / Parts</span></div>
       <p class="small-id partonomy-empty-note">Standalone on Wikidata (no parts, parent series, or sequence)</p>
