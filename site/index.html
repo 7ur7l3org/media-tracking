@@ -117,7 +117,7 @@
         var badge = hero.querySelector('.hero-art-source');
         if (badge && cov.source) {
           badge.textContent = 'art: ' + cov.source;
-          var badgeHref = cov.fullUrl || cov.thumbUrl || cov.backgroundUrl;
+          var badgeHref = cov.backgroundUrl || cov.fullUrl || cov.thumbUrl;
           if (badgeHref && badge.tagName === 'A') badge.href = badgeHref;
         }
       } catch (e) {}
