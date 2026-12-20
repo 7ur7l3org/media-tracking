@@ -220,6 +220,7 @@ export async function onRequest(context) {
         element(el) {
           el.setAttribute('data-has-entity', '1');
           el.setAttribute('data-inline-ids', 'off');
+          el.setAttribute('data-sqid', 'off');
         },
       })
       .on('body', {
