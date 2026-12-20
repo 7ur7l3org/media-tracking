@@ -100,6 +100,30 @@
   --branch-error-color: #f07178;
 }
 
+/* Pure CSS system dark-mode fallback for No-JS / SSR before theme.js runs */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0d0d0f;
+    --surface: #141416;
+    --surface2: #1c1c20;
+    --border: #2a2a30;
+    --text: #e8e8ec;
+    --muted: #888890;
+    --accent: #c9a96e;
+    --accent2: #7c9cbc;
+
+    --git-sync-status-error-color: #c9787d;
+    --git-sync-status-success-color: var(--muted);
+    --git-sync-status-warning-color: #c9a96e;
+
+    --consumption-bg: rgba(164, 108, 214, 0.24);
+    --queue-bg: rgba(124, 156, 188, 0.22);
+    --sync-failure-color: #f07178;
+    --branch-warning-color: #e6b86a;
+    --branch-error-color: #f07178;
+  }
+}
+
 /* Base typography & page frame */
 html, body {
   background-color: var(--bg);
