@@ -1,8 +1,8 @@
 // site/js/yew/ssr.js
 // Pure, DOM-free, host-agnostic SSR module for public Wikidata entity pages.
 // Generates <head> metadata (title, canonical, OpenGraph, Twitter Card, JSON-LD)
-// and first-class No-JS HTML (hero banner, properties, external links, partonomy).
-// Zero Cloudflare-specific APIs — runs identically in Deno, Node, Bun, or Cloudflare Pages.
+// and first-class No-JS HTML (hero banner, dynamic Wikidata properties, P1630 external links, partonomy).
+// Zero hardcoded third-party sites and zero Cloudflare-specific APIs.
 
 import {
   buildEntitySlug,
@@ -23,42 +23,6 @@ export function escHtml(s) {
 function escJsonLd(obj) {
   return JSON.stringify(obj).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026');
 }
-
-const CORE_PROPS = [
-  { id: 'P31', label: 'instance of', max: 5 },
-  { id: 'P136', label: 'genre', max: 6 },
-  { id: 'P57', label: 'director', max: 5 },
-  { id: 'P58', label: 'screenwriter', max: 5 },
-  { id: 'P170', label: 'creator', max: 5 },
-  { id: 'P50', label: 'author', max: 5 },
-  { id: 'P161', label: 'cast member', max: 8 },
-  { id: 'P495', label: 'country of origin', max: 4 },
-  { id: 'P364', label: 'original language', max: 4 },
-  { id: 'P577', label: 'publication date', max: 2 },
-  { id: 'P580', label: 'start time', max: 1 },
-  { id: 'P582', label: 'end time', max: 1 },
-  { id: 'P2047', label: 'duration', max: 1 },
-  { id: 'P2437', label: 'number of seasons', max: 1 },
-  { id: 'P1113', label: 'number of episodes', max: 1 },
-  { id: 'P179', label: 'part of the series', max: 3 },
-  { id: 'P361', label: 'part of', max: 3 },
-  { id: 'P449', label: 'original broadcaster', max: 4 },
-  { id: 'P272', label: 'production company', max: 4 },
-];
-
-const EXTERNAL_PROPS = [
-  { id: 'P345', label: 'IMDb', url: (v) => v.startsWith('nm') ? `https://www.imdb.com/name/${v}/` : `https://www.imdb.com/title/${v}/` },
-  { id: 'P4835', label: 'TheTVDB (series)', url: (v) => `https://thetvdb.com/dereferrer/series/${v}` },
-  { id: 'P12196', label: 'TheTVDB (movie)', url: (v) => `https://thetvdb.com/dereferrer/movie/${v}` },
-  { id: 'P4947', label: 'TMDB (movie)', url: (v) => `https://www.themoviedb.org/movie/${v}` },
-  { id: 'P4983', label: 'TMDB (TV)', url: (v) => `https://www.themoviedb.org/tv/${v}` },
-  { id: 'P4086', label: 'MyAnimeList (anime)', url: (v) => `https://myanimelist.net/anime/${v}` },
-  { id: 'P4087', label: 'MyAnimeList (manga)', url: (v) => `https://myanimelist.net/manga/${v}` },
-  { id: 'P6127', label: 'Letterboxd', url: (v) => `https://letterboxd.com/film/${v}/` },
-  { id: 'P1258', label: 'Rotten Tomatoes', url: (v) => `https://www.rottentomatoes.com/${v}` },
-  { id: 'P1712', label: 'Metacritic', url: (v) => `https://www.metacritic.com/${v}` },
-  { id: 'P856', label: 'Official website', url: (v) => /^https?:\/\//i.test(v) ? v : '' },
-];
 
 function extractClaimStrings(entity, pid, max = 5) {
   const list = entity?.claims?.[pid];
@@ -85,8 +49,12 @@ function extractClaimQids(entity, pid, max = 8) {
   return out;
 }
 
-function formatClaimValue(dv) {
+function formatClaimValue(snak) {
+  const dv = snak?.datavalue;
   if (!dv) return null;
+  if (snak.datatype === 'url' && dv.type === 'string' && /^https?:\/\//i.test(dv.value || '')) {
+    return { kind: 'url', url: String(dv.value), text: String(dv.value) };
+  }
   if (dv.type === 'wikibase-entityid' && dv.value?.id) {
     return { kind: 'qid', qid: dv.value.id };
   }
@@ -106,10 +74,28 @@ function formatClaimValue(dv) {
     if (unit.endsWith('Q25235')) return { kind: 'text', text: `${Math.round(num * 60)} min` };
     return { kind: 'text', text: String(Math.round(num)) };
   }
+  if (dv.type === 'monolingualtext' && dv.value?.text) {
+    return { kind: 'text', text: String(dv.value.text) };
+  }
   if (dv.type === 'string' && dv.value) {
     return { kind: 'text', text: String(dv.value) };
   }
   return null;
+}
+
+async function fetchBatchedEntities(ids, props, fetchJson) {
+  const clean = [...new Set((ids || []).filter(Boolean))];
+  const out = {};
+  for (let i = 0; i < clean.length; i += 50) {
+    const batch = clean.slice(i, i + 50);
+    try {
+      const data = await fetchJson(
+        `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${batch.join('|')}&props=${props}&languages=en|mul&format=json&origin=*`
+      );
+      Object.assign(out, data?.entities || {});
+    } catch {}
+  }
+  return out;
 }
 
 async function fetchPublicCover(entity, fetchJson) {
@@ -194,7 +180,7 @@ export async function fetchPublicEntityBundle(qid, {
     return res.json();
   };
 
-  // Run entity fetch + full hierarchy fetch in parallel (no artificial short timeout on hierarchy!)
+  // Run entity fetch + full hierarchy fetch in parallel (no artificial short timeout on hierarchy)
   const [entRes, hierRes] = await Promise.allSettled([
     fetchJson(
       `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${encodeURIComponent(cleanQid)}&props=labels|descriptions|aliases|claims|sitelinks&languages=en|mul&format=json&origin=*`
@@ -225,52 +211,71 @@ export async function fetchPublicEntityBundle(qid, {
   const canonicalSlug = buildEntitySlug(label, year);
   const canonicalPath = formatEntityPath(cleanQid, { slug: canonicalSlug });
 
-  // Collect core claims + referenced QIDs for 1 batched label lookup
+  // Dynamically discover ALL properties on this entity (zero hardcoded property or site lists!)
+  const claimsObj = entity.claims || {};
+  const allPids = Object.keys(claimsObj);
   const refQids = new Set();
-  const rawProps = [];
-  for (const def of CORE_PROPS) {
-    const claims = entity.claims?.[def.id];
+  const rawPropEntries = [];
+  const rawExtEntries = [];
+
+  for (const pid of allPids) {
+    const claims = claimsObj[pid];
     if (!Array.isArray(claims) || claims.length === 0) continue;
+    const firstDt = claims[0]?.mainsnak?.datatype || '';
+    if (firstDt === 'external-id') {
+      const vals = extractClaimStrings(entity, pid, 3);
+      if (vals.length > 0) rawExtEntries.push({ id: pid, values: vals });
+      continue;
+    }
+    if (firstDt === 'commonsMedia' || firstDt === 'globe-coordinate' || firstDt === 'geo-shape') {
+      continue;
+    }
     const vals = [];
     for (const c of claims) {
-      const v = formatClaimValue(c?.mainsnak?.datavalue);
+      const v = formatClaimValue(c?.mainsnak);
       if (!v) continue;
       if (v.kind === 'qid') refQids.add(v.qid);
       vals.push(v);
-      if (vals.length >= def.max) break;
+      if (vals.length >= 12) break;
     }
     if (vals.length > 0) {
-      rawProps.push({ id: def.id, label: def.label, values: vals });
+      rawPropEntries.push({ id: pid, values: vals });
     }
   }
 
-  // Fetch public cover art + referenced QID labels in parallel
-  const refList = Array.from(refQids).slice(0, 50);
-  const [cover, refLabelsData] = await Promise.all([
+  // Fetch public cover art + all property metadata (labels + P1630 formatter URLs) + referenced QID labels in parallel
+  const [cover, propEntities, refEntities] = await Promise.all([
     fetchPublicCover(entity, fetchJson).catch(() => null),
-    refList.length > 0
-      ? fetchJson(
-          `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${refList.join('|')}&props=labels&languages=en|mul&format=json&origin=*`
-        ).catch(() => null)
-      : Promise.resolve(null),
+    fetchBatchedEntities(allPids, 'labels|claims', fetchJson),
+    fetchBatchedEntities(Array.from(refQids).slice(0, 150), 'labels', fetchJson),
   ]);
 
-  const refLabels = {};
-  for (const q of refList) {
-    const e = refLabelsData?.entities?.[q];
-    refLabels[q] = e?.labels?.en?.value || e?.labels?.mul?.value || q;
-  }
+  const propLabel = (pid) =>
+    propEntities?.[pid]?.labels?.en?.value ||
+    propEntities?.[pid]?.labels?.mul?.value ||
+    pid;
 
-  const properties = rawProps.map(p => ({
+  const propFormatterUrl = (pid) => {
+    const p1630 = propEntities?.[pid]?.claims?.P1630;
+    if (!Array.isArray(p1630) || p1630.length === 0) return '';
+    return p1630[0]?.mainsnak?.datavalue?.value || '';
+  };
+
+  const refLabel = (q) =>
+    refEntities?.[q]?.labels?.en?.value ||
+    refEntities?.[q]?.labels?.mul?.value ||
+    q;
+
+  const properties = rawPropEntries.map(p => ({
     id: p.id,
-    label: p.label,
+    label: propLabel(p.id),
     values: p.values.map(v => v.kind === 'qid'
-      ? { kind: 'qid', qid: v.qid, label: refLabels[v.qid] || v.qid }
+      ? { kind: 'qid', qid: v.qid, label: refLabel(v.qid) }
       : v
     ),
   }));
 
-  // External links + sameAs URIs for JSON-LD
+  // External links dynamically formatted via Wikidata's own P1630 formatter URL (zero hardcoded sites!)
   const externalLinks = [];
   const sameAs = [`https://www.wikidata.org/entity/${cleanQid}`];
   const enwikiTitle = entity.sitelinks?.enwiki?.title;
@@ -279,13 +284,16 @@ export async function fetchPublicEntityBundle(qid, {
     externalLinks.push({ id: 'enwiki', label: 'Wikipedia', value: enwikiTitle, url: wikiUrl });
     sameAs.push(wikiUrl);
   }
-  for (const ext of EXTERNAL_PROPS) {
-    const val = extractClaimStrings(entity, ext.id, 1)[0];
-    if (!val) continue;
-    const href = ext.url(val);
-    if (!href) continue;
-    externalLinks.push({ id: ext.id, label: ext.label, value: val, url: href });
-    sameAs.push(href);
+  for (const ext of rawExtEntries) {
+    const fmt = propFormatterUrl(ext.id);
+    const lbl = propLabel(ext.id);
+    for (const val of ext.values) {
+      const href = fmt && fmt.includes('$1') ? fmt.replace('$1', encodeURIComponent(val)) : '';
+      externalLinks.push({ id: ext.id, label: lbl, value: val, url: href });
+      if (href && /^https?:\/\//i.test(href) && sameAs.length < 25) {
+        sameAs.push(href);
+      }
+    }
   }
 
   const p31Ids = extractClaimQids(entity, 'P31', 5);
@@ -390,7 +398,6 @@ function renderSsrPartonomyHtml(bundle) {
   const parts = [];
   for (const tree of trees) {
     if (tree.type === 'hierarchy' && Array.isArray(tree.edges) && tree.edges.length > 0) {
-      // Group edges by parent
       const byParent = new Map();
       let rootLabel = tree.root;
       for (const e of tree.edges) {
@@ -496,12 +503,14 @@ export function renderSsrBody(bundle, {
     <span class="ref-group"><span class="ref-at">@</span> <a class="ref-pill" href="${escHtml(activePath)}">${escHtml(activePath)}</a>${altLinks ? ` · ${altLinks}` : ''}</span>
   </div>`;
 
-  // Core properties table (No-JS readable)
   const propRows = (bundle.properties || []).map(p => {
     const valsHtml = p.values.map(v => {
       if (v.kind === 'qid') {
         const href = formatEntityPath(v.qid, { slug: buildEntitySlug(v.label) });
         return `<a href="${escHtml(href)}">${escHtml(v.label)}</a>`;
+      }
+      if (v.kind === 'url') {
+        return `<a href="${escHtml(v.url)}" target="_blank" rel="noopener">${escHtml(v.text)} ↗</a>`;
       }
       return escHtml(v.text);
     }).join(', ');
@@ -509,7 +518,9 @@ export function renderSsrBody(bundle, {
   }).join('');
 
   const extRows = (bundle.externalLinks || []).map(e =>
-    `<tr><th>${escHtml(e.label)}</th><td><a href="${escHtml(e.url)}" target="_blank" rel="noopener">${escHtml(e.value)} ↗</a></td></tr>`
+    e.url
+      ? `<tr><th>${escHtml(e.label)}</th><td><a href="${escHtml(e.url)}" target="_blank" rel="noopener">${escHtml(e.value)} ↗</a></td></tr>`
+      : `<tr><th>${escHtml(e.label)}</th><td>${escHtml(e.value)}</td></tr>`
   ).join('');
 
   const partonomyHtml = renderSsrPartonomyHtml(bundle);
@@ -521,7 +532,7 @@ export function renderSsrBody(bundle, {
   const infoHtml = `<div class="ssr-content" data-ssr="1">
     ${partonomyHtml}
     ${propRows ? `<details class="prop-section" open><summary>Properties</summary><table><tbody>${propRows}</tbody></table></details>` : ''}
-    ${extRows ? `<details class="prop-section" open><summary>External Links</summary><table><tbody>${extRows}</tbody></table></details>` : ''}
+    ${extRows ? `<details class="prop-section"><summary>Authority Control &amp; External IDs (${bundle.externalLinks.length})</summary><table><tbody>${extRows}</tbody></table></details>` : ''}
     <p class="small-id ssr-freshness-note">SSR · ${escHtml(freshness)} · <a href="${escHtml(refreshHref)}" rel="nofollow">refresh</a></p>
   </div>`;
 
