@@ -198,10 +198,14 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
           if (!parentEntity) continue;
           const parentHit = await resolveFresh(parentEntity, tvdbKey, depth + 1, visited);
           if (parentHit) {
-            return {
+            const inherited = {
               ...parentHit,
               source: parentHit.source.includes('via ') ? parentHit.source : `${parentHit.source} (via ${parentQid})`,
             };
+            if (depth === 0 && entity.id && String(inherited.source || '').startsWith('tvdb') && typeof window !== 'undefined') {
+              window.yew?.settingsSync?.recordTvdbCover?.(entity.id, inherited);
+            }
+            return inherited;
           }
         } catch {}
       }

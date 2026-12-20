@@ -812,8 +812,10 @@ async function renderEntity(entity, qid, updateHistory = true) {
               existingLink.title = `Cover art (${cover.source || 'cover'})`;
             }
           }
-          bgOverlay?.remove();
-          imgOverlay?.remove();
+          requestAnimationFrame(() => {
+            bgOverlay?.remove();
+            imgOverlay?.remove();
+          });
         } else {
           bg.style.backgroundImage = `url("${bgUrl.replace(/"/g, '\\"')}")`;
           hero.classList.add('has-cover');
