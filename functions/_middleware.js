@@ -249,6 +249,11 @@ export async function onRequest(context) {
         element(el) {
           el.setInnerContent(body.infoHtml, { html: true });
         },
+      })
+      .on('#authFooter', {
+        element(el) {
+          el.setInnerContent(body.footerHtml, { html: true });
+        },
       });
     if (noJsPreview) {
       rewriter = rewriter.on('script', {

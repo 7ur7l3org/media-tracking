@@ -451,8 +451,8 @@ export function renderSsrBody(bundle, {
   const infoHtml = `<div class="ssr-content" data-ssr="1">
     ${propsHtml ? `<div id="propertiesSlot">${propsHtml}</div>` : ''}
     ${partonomyHtml ? `<div id="seriesSlot">${partonomyHtml}</div>` : ''}
-    <p class="small-id ssr-freshness-note">SSR · ${escHtml(freshness)} · <a href="${escHtml(refreshHref)}" rel="nofollow">refresh</a></p>
   </div>`;
+  const footerHtml = `<p class="small-id ssr-freshness-note">SSR · ${escHtml(freshness)} · <a href="${escHtml(refreshHref)}" rel="nofollow">refresh</a></p>`;
 
-  return { heroHtml, infoHtml };
+  return { heroHtml, infoHtml, footerHtml };
 }

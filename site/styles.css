@@ -2275,11 +2275,9 @@ footer.git-info {
 
 /* ── SEO-1: SSR Freshness Note ── */
 .ssr-freshness-note {
-  max-width: 1100px;
-  margin: 1rem auto 0;
-  padding: 0 var(--page-gutter);
-  text-align: right;
-  opacity: 0.65;
+  margin: 0 auto 0.4rem;
+  text-align: center;
+  opacity: 0.72;
 }
 .refs-nojs-details > summary {
   list-style: none;
