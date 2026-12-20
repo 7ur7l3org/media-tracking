@@ -50,7 +50,9 @@ async function renderIdentifiers(entity, qid) {
           valueData.hyperlink = null;
         }
         const propDef = propDefinitions[prop];
-        if (propDef && propDef.formatter) {
+        if (propDef?.formatterRules?.length && window.yew?.render?.resolveFormatterUrl) {
+          valueData.hyperlink = window.yew.render.resolveFormatterUrl(propDef.formatterRules, valueData.display);
+        } else if (propDef && propDef.formatter) {
           valueData.hyperlink = propDef.formatter.replace("$1", valueData.display);
         }
         if (valueData.type === "text" && !valueData.hyperlink && typeof rawValue === "string" &&

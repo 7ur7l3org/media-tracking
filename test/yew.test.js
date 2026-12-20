@@ -288,6 +288,25 @@ Deno.test('magic resolver normalizes inputs, classifies URLs/IDs safely, and sco
 
 
 import { buildHeadTags, renderSsrBody, formatSnapshotTimestamp } from '../site/js/yew/ssr.js';
+import { extractFormatterRules, resolveFormatterUrl } from '../site/js/yew/render.js';
+
+Deno.test('P1630 formatter resolver skips deprecated ranks and prefers P8460 regex-matched direct URLs', () => {
+  const imdbRules = extractFormatterRules([
+    { rank: 'preferred', mainsnak: { datavalue: { value: 'https://wikidata-externalid-url.toolforge.org/?p=345&id=$1' } } },
+    { rank: 'normal', mainsnak: { datavalue: { value: 'https://www.imdb.com/title/$1/' } }, qualifiers: { P8460: [{ datavalue: { value: 'tt\\d{7,8}' } }] } },
+    { rank: 'normal', mainsnak: { datavalue: { value: 'https://www.imdb.com/name/$1/' } }, qualifiers: { P8460: [{ datavalue: { value: 'nm\\d{7,8}' } }] } },
+    { rank: 'deprecated', mainsnak: { datavalue: { value: 'https://www.imdb.com/old/$1/' } }, qualifiers: { P8460: [{ datavalue: { value: 'tt\\d{7,8}' } }] } },
+  ]);
+  assert(resolveFormatterUrl(imdbRules, 'tt0119217') === 'https://www.imdb.com/title/tt0119217/', 'should resolve IMDb title directly');
+  assert(resolveFormatterUrl(imdbRules, 'nm0000354') === 'https://www.imdb.com/name/nm0000354/', 'should resolve IMDb name directly');
+  assert(resolveFormatterUrl(imdbRules, 'zz9999999') === 'https://wikidata-externalid-url.toolforge.org/?p=345&id=zz9999999', 'should fallback to preferred toolforge');
+
+  const viafRules = extractFormatterRules([
+    { rank: 'deprecated', mainsnak: { datavalue: { value: 'http://viaf.org/viaf/$1' } } },
+    { rank: 'preferred', mainsnak: { datavalue: { value: 'https://viaf.org/en/viaf/$1' } } },
+  ]);
+  assert(resolveFormatterUrl(viafRules, '12345') === 'https://viaf.org/en/viaf/12345', 'should skip deprecated VIAF');
+});
 
 Deno.test('ssr.js generates canonical, OpenGraph, JSON-LD, and No-JS HTML cleanly', () => {
   const bundle = {

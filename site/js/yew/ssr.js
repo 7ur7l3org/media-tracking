@@ -11,6 +11,8 @@ import {
 } from './router.js';
 import {
   escHtml,
+  extractFormatterRules,
+  resolveFormatterUrl,
   renderEntityHeroHtml,
   renderRefsBarInnerHtml,
   renderPropertySectionsHtml,
@@ -368,8 +370,12 @@ export async function fetchPublicEntityBundle(qid, {
   for (const pid of allPids) {
     const pe = propEntities?.[pid];
     const pLabel = pe?.labels?.en?.value || pe?.labels?.mul?.value || pid;
-    const p1630 = pe?.claims?.P1630?.[0]?.mainsnak?.datavalue?.value || null;
-    propDefinitions[pid] = { label: pLabel, formatter: p1630 };
+    const formatterRules = extractFormatterRules(pe?.claims?.P1630);
+    propDefinitions[pid] = {
+      label: pLabel,
+      formatter: formatterRules.find(r => r.rank === 'preferred')?.url || formatterRules[0]?.url || null,
+      formatterRules,
+    };
   }
 
   const itemLabels = {};
@@ -398,9 +404,8 @@ export async function fetchPublicEntityBundle(qid, {
       } else {
         const display = formatClaimScalar(dv);
         if (!display) continue;
-        let hyperlink = null;
-        if (propDef?.formatter && propDef.formatter.includes('$1')) {
-          hyperlink = propDef.formatter.replace('$1', display);
+        let hyperlink = resolveFormatterUrl(propDef?.formatterRules, display);
+        if (hyperlink) {
           if (/^https?:\/\//i.test(hyperlink) && sameAs.length < 25) {
             sameAs.push(hyperlink);
           }

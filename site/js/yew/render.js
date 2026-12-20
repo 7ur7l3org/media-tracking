@@ -16,6 +16,67 @@ export function escHtml(s) {
     .replace(/'/g, '&#39;');
 }
 
+/**
+ * Extracts non-deprecated P1630 (formatter URL) rules from a Wikidata property's claims,
+ * preserving rank ('preferred' | 'normal') and any P8460 regex qualifiers.
+ */
+export function extractFormatterRules(p1630Claims) {
+  if (!Array.isArray(p1630Claims)) return [];
+  const rules = [];
+  for (const c of p1630Claims) {
+    if (c?.rank === 'deprecated') continue;
+    const url = c?.mainsnak?.datavalue?.value;
+    if (typeof url !== 'string' || !url.includes('$1')) continue;
+    const regexes = [];
+    for (const q of (c?.qualifiers?.P8460 || [])) {
+      const rv = q?.datavalue?.value;
+      if (typeof rv === 'string' && rv.trim()) regexes.push(rv.trim());
+    }
+    rules.push({
+      url,
+      rank: c.rank === 'preferred' ? 'preferred' : 'normal',
+      regexes,
+    });
+  }
+  return rules;
+}
+
+/**
+ * Resolves the best direct formatter URL for a property value:
+ * 1) First non-deprecated P1630 whose P8460 regex matches value (direct URLs beat toolforge, preferred beats normal)
+ * 2) Otherwise preferred non-deprecated P1630, else first normal non-deprecated P1630
+ */
+export function resolveFormatterUrl(rules, value) {
+  if (!Array.isArray(rules) || rules.length === 0 || value == null) return null;
+  const valStr = String(value);
+  const isToolforge = (u) => /wikidata-externalid-url\.toolforge\.org/i.test(u);
+
+  const matched = [];
+  for (const r of rules) {
+    if (!r.regexes?.length) continue;
+    for (const pat of r.regexes) {
+      try {
+        if (new RegExp(`^(?:${pat})$`).test(valStr)) {
+          matched.push(r);
+          break;
+        }
+      } catch {}
+    }
+  }
+  if (matched.length) {
+    matched.sort((a, b) => {
+      const tf = Number(isToolforge(a.url)) - Number(isToolforge(b.url));
+      if (tf !== 0) return tf;
+      return (b.rank === 'preferred' ? 1 : 0) - (a.rank === 'preferred' ? 1 : 0);
+    });
+    return matched[0].url.replace('$1', valStr);
+  }
+
+  const preferred = rules.find(r => r.rank === 'preferred');
+  const chosen = preferred || rules[0];
+  return chosen ? chosen.url.replace('$1', valStr) : null;
+}
+
 const CREATIVE_PRIORITY = [
   'P31', 'P136', 'P57', 'P50', 'P170', 'P58', 'P577', 'P2047',
   'P495', 'P364', 'P161', 'P179', 'P361', 'P166',

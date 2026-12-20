@@ -85,8 +85,11 @@ function chunkArray(arr, chunkSize) {
             for (let id in data.entities) {
               const ent = data.entities[id];
               const label = (ent.labels && ent.labels.en) ? ent.labels.en.value : id;
-              const formatter = getPropertyFormatter(ent);
-              mapping[id] = { label, formatter, claims: ent.claims };
+              const formatterRules = window.yew?.render?.extractFormatterRules
+                ? window.yew.render.extractFormatterRules(ent.claims?.P1630)
+                : [];
+              const formatter = formatterRules.find(r => r.rank === 'preferred')?.url || formatterRules[0]?.url || getPropertyFormatter(ent);
+              mapping[id] = { label, formatter, formatterRules, claims: ent.claims };
             }
           }
           return mapping;
