@@ -244,9 +244,7 @@ export function renderPropertySectionsHtml({
  * Renders the Partonomy / Series section (#seriesSlot inner HTML) using pure native HTML <details>.
  */
 export function renderPartonomyHtml({ qid, hierarchy } = {}) {
-  const trees = hierarchy?.structure?.trees;
-  if (!Array.isArray(trees) || trees.length === 0) return '';
-
+  const trees = Array.isArray(hierarchy?.structure?.trees) ? hierarchy.structure.trees : [];
   const parts = [];
   for (const tree of trees) {
     if (tree.type === 'hierarchy' && Array.isArray(tree.edges) && tree.edges.length > 0) {
