@@ -32,7 +32,7 @@ function makeServices() {
 
 async function getBundleWithEdgeSwr(qid, context, { forceRefresh = false } = {}) {
   const cache = typeof caches !== 'undefined' ? caches.default : null;
-  const cacheKey = new Request(`https://yew-edge-cache.internal/ssr-bundle/v2/${qid}`, { method: 'GET' });
+  const cacheKey = new Request(`https://yew-edge-cache.internal/ssr-bundle/v3/${qid}`, { method: 'GET' });
 
   const fetchAndStore = async () => {
     const { transport, hierarchyService } = makeServices();
@@ -204,8 +204,10 @@ export async function onRequest(context) {
       noIndex: noJsPreview,
     });
     const body = renderSsrBody(bundle, {
+      origin: url.origin,
       currentPath: activePath,
       cachedAgeMs: ageMs,
+      preserveParams: url.search,
     });
 
     const shell = await fetchIndexShell(context, url);

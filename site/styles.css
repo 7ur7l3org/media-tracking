@@ -2281,3 +2281,14 @@ footer.git-info {
   text-align: right;
   opacity: 0.65;
 }
+.refs-nojs-details > summary {
+  list-style: none;
+  cursor: pointer;
+}
+.refs-nojs-details > summary::-webkit-details-marker {
+  display: none;
+}
+.refs-nojs-details[open] > summary .refs-chevron-btn {
+  transform: rotate(90deg);
+  display: inline-block;
+}

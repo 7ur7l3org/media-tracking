@@ -12,6 +12,7 @@ import * as githubAuth from './github-auth.js';
 import * as settingsSync from './settings-sync.js';
 import * as repos from './repos.js';
 import * as router from './router.js';
+import * as render from './render.js';
 import { createMagicResolver, classifyMagicQuery, normalizeMagicInput } from './magic.js';
 
 function createIndexedDBSwrCache({ freshMs, maxStaleMs }) {
@@ -171,6 +172,7 @@ window.yew = {
   settingsSync,
   repos,
   router,
+  render,
   magic,
   classifyMagicQuery,
   normalizeMagicInput,

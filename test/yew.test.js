@@ -300,13 +300,25 @@ Deno.test('ssr.js generates canonical, OpenGraph, JSON-LD, and No-JS HTML cleanl
     canonicalSlug: 'drive-my-car-2021',
     canonicalPath: '/drive-my-car-2021.Q107107865',
     cover: { url: 'https://upload.wikimedia.org/example.jpg', source: 'wikipedia', sourceUrl: 'https://en.wikipedia.org/wiki/Drive_My_Car_(film)' },
-    properties: [
-      { id: 'P57', label: 'director', values: [{ kind: 'qid', qid: 'Q11558301', label: 'Ryusuke Hamaguchi' }] },
-      { id: 'P136', label: 'genre', values: [{ kind: 'qid', qid: 'Q130232', label: 'drama film' }] },
+    propertyRows: [
+      { prop: 'P57', values: [{ type: 'wikidata', qid: 'Q11558301', display: 'Q11558301', hyperlink: 'Q11558301' }] },
+      { prop: 'P136', values: [{ type: 'wikidata', qid: 'Q130232', display: 'Q130232', hyperlink: 'Q130232' }] },
+      { prop: 'P345', values: [{ type: 'text', display: 'tt14039582', hyperlink: 'https://www.imdb.com/title/tt14039582/' }] },
     ],
-    externalLinks: [
-      { id: 'P345', label: 'IMDb', value: 'tt14039582', url: 'https://www.imdb.com/title/tt14039582/' },
-    ],
+    propDefinitions: {
+      P57: { label: 'director', formatter: null },
+      P136: { label: 'genre', formatter: null },
+      P345: { label: 'IMDb ID', formatter: 'https://www.imdb.com/title/$1/' },
+    },
+    closureMapping: {
+      P57: ['Q18618644'],
+      P136: ['Q18618644'],
+      P345: ['Q18614948'],
+    },
+    itemLabels: {
+      Q11558301: 'Ryusuke Hamaguchi',
+      Q130232: 'drama film',
+    },
     sameAs: ['https://www.wikidata.org/entity/Q107107865', 'https://www.imdb.com/title/tt14039582/'],
     schemaType: 'Movie',
     ogType: 'video.movie',
@@ -320,8 +332,9 @@ Deno.test('ssr.js generates canonical, OpenGraph, JSON-LD, and No-JS HTML cleanl
   assert(head.headHtml.includes('application/ld+json'), 'missing json-ld');
   assert(head.jsonLd['@type'] === 'Movie' && head.jsonLd.director?.[0]?.name === 'Ryusuke Hamaguchi', 'bad json-ld director');
 
-  const body = renderSsrBody(bundle, { currentPath: '/drive-my-car-2021.Q107107865', cachedAgeMs: 120000 });
+  const body = renderSsrBody(bundle, { currentPath: '/drive-my-car-2021.Q107107865', cachedAgeMs: 120000, preserveParams: '?nojs=1' });
   assert(body.heroHtml.includes('data-ssr="1"') && body.heroHtml.includes('Drive My Car'), 'missing SSR hero');
-  assert(body.infoHtml.includes('Ryusuke Hamaguchi') && body.infoHtml.includes('cached 2m ago') && body.infoHtml.includes('?refresh=1'), 'missing SSR info/freshness');
+  assert(body.infoHtml.includes('Creative work') && body.infoHtml.includes('Authority control'), 'missing shared property-closure groups');
+  assert(body.infoHtml.includes('Ryusuke Hamaguchi') && body.infoHtml.includes('cached 2m ago') && body.infoHtml.includes('nojs=1&amp;refresh=1'), 'missing SSR info/freshness/preserved nojs');
   assert(formatRelativeAge(3 * 3600 * 1000) === '3h ago', 'bad relative age');
 });

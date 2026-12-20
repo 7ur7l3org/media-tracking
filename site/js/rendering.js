@@ -55,6 +55,19 @@ async function renderIdentifiers(entity, qid) {
     }
   }
 
+  // Single source of truth: delegate to pure shared site/js/yew/render.js (shared 1:1 with Edge SSR)
+  if (window.yew?.render?.renderPropertySectionsHtml) {
+    // Note: formatWikidataValue may return HTML for dates/links, so mark text values with isHtml: true
+    propertyRows.forEach(r => r.values.forEach(v => { if (v.type !== 'wikidata') v.isHtml = true; }));
+    return window.yew.render.renderPropertySectionsHtml({
+      propertyRows,
+      propDefinitions,
+      closureMapping,
+      itemLabels,
+      interactive: true,
+    });
+  }
+
   const grouped = { creative: [], authority: [], misc: [] };
   propertyRows.forEach(row => {
     const closure = closureMapping[row.prop] || [];
@@ -456,6 +469,25 @@ async function updateEntityRefsBar(entity, qid, hierarchy) {
     })),
   ];
 
+  // Single source of truth: shared pure renderRefsBarInnerHtml (used by both Edge SSR and browser)
+  if (window.yew?.render?.renderRefsBarInnerHtml) {
+    bar.innerHTML = window.yew.render.renderRefsBarInnerHtml({
+      allRefs,
+      origin: window.location.origin,
+      interactive: true,
+    });
+    const hasOthers = allRefs.length > 1;
+    bar.classList.remove('refs-open');
+    bar.style.cursor = hasOthers ? 'pointer' : '';
+    bar.onclick = hasOthers
+      ? (e) => {
+          if (e.target.closest('a, .ref-copy-btn')) return;
+          bar.classList.toggle('refs-open');
+        }
+      : null;
+    return;
+  }
+
   const renderRefGroup = (item, withAt = false) =>
     `<span class="ref-group">${withAt ? '<span class="ref-at">@</span> ' : ''}<a class="ref-pill${item.active ? ' active' : ''}" href="${esc(item.path)}" title="${esc(item.title)}">${esc(item.path)}</a><button type="button" class="ref-copy-btn" onclick="event.preventDefault();event.stopPropagation();window.copyPropVal(this, '${esc(window.location.origin + item.path)}')" title="Copy URL" aria-label="Copy URL">⎘</button></span>`;
 
@@ -566,7 +598,17 @@ async function renderEntity(entity, qid, updateHistory = true) {
 
   const isCanonicalActive = !window._activeRouteRef;
 
-  let headerHtml = `<div id="entityHero" class="entity-hero">
+  let headerHtml = window.yew?.render?.renderEntityHeroHtml
+    ? window.yew.render.renderEntityHeroHtml({
+        qid,
+        label,
+        description,
+        aliases: aliasList,
+        canonicalPath,
+        cover: null,
+        isSsr: false,
+      })
+    : `<div id="entityHero" class="entity-hero">
     <div id="entityHeroBg" class="entity-hero-bg"></div>
     <div class="entity-hero-inner">
       <div id="coverArtSlot" class="entity-hero-poster-slot">
