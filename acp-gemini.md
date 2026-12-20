@@ -17,13 +17,14 @@ In-place evolution of `media-tracking` (`mattress` = dev, `mistress` = prod at `
 - **Phase 3b (`acp-hub-gemini-phase-3b-multi-repo-dag`):** Clobbered data audit & recovery, clobber-proof `navigator.locks` + `BroadcastChannel` sync, multi-content-repo DAG `imports`, JSON Schemas, `ueue-trakt-import-7ur` seed.
 - **Phase 4a (`acp-hub-gemini-phase-4a-clean-urls-partonomy-refs`):** Clean Git-ref URLs (`/<slug>.Q<id>` & partonomy `/<root>/<ord>`), cached `~<type>` disambiguation, collapsible `▸ @ /...` Refs bar.
 - **Phase 4b (`acp-hub-gemini-phase-4b-magic-resolver-unified-search`):** Universal URL/ID resolver on `/` & unified multi-provider Search, Edge SWR `/api/yew/magic` + HTTP redirect unwrapping, `#magic-from=` provenance whisper.
+- **`SEO-1` (`acp-hub-gemini-seo-1-edge-ssr-nojs-embeds`):** Portable host-agnostic `site/js/yew/ssr.js` + single-source-of-truth `site/js/yew/render.js` (Hero, Cover Art, Refs bar, `property-closure` Properties, Partonomy with leaf counts & conditional caret alignment, Version Colophon), thin `functions/_middleware.js` + `site/_routes.json` + `site/robots.txt`, OpenGraph/JSON-LD embeds, `301` canonicals, full No-JS Search (`/?q=`), `?nojs=1` preview, local-TZ colophon, zero-jump Back-button scroll restore, and built-in Embed & SSR Inspector (`test.html`).
 
 ---
 
 ## Active Backlog (Stable IDs, Reprioritizable)
 
 ### Now (Active Focus)
-- [ ] **`SEO-1` — Edge SSR, No-JS Entity Pages, Rich Embeds & Google Search Indexing:** Reuse pure `site/js/yew/` modules in Cloudflare Pages Functions middleware to serve real SSR HTML for entity/partonomy routes (dynamic `<title>`, `<meta description>`, `<link rel="canonical">`, OpenGraph/Twitter/Discord rich poster embeds, JSON-LD `Movie`/`TVSeries`/`CreativeWork`, clean No-JS readable fallback, `robots.txt` + dynamic sitemaps + Google Search Console setup so e.g. `"drive my car ueue"` ranks #1).
+- [ ] **`SEO-2` — Google Search Console Indexing & Optional Streaming Cold-Miss SSR:** Verify `ueue.7ur.it` in Google Search Console (Cloudflare DNS TXT) & inspect initial URLs so `"drive my car ueue"` indexes; optionally explore streaming HTML on cold SSR misses so JS doesn't wait on uncached full SPARQL.
 
 ### Next (High Priority)
 - [ ] **`SRCH-1` — Multi-Provider Search (Wikibase GraphQL + Wikimedia Vector Search + Google `site:wikidata.org`):** Pluggable search provider seam (`mwapi` + Vector Search + Google/Serper `site:wikidata.org` + resolver) + Wikibase GraphQL entity/graph fetches + search regression suite (`selfie`, `spy game`, `dr stone`, `"nathan for you"`, `"chasing secrets"`, `i am sam`, `seinfelt`, `monagatari`, etc.).
