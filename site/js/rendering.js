@@ -449,79 +449,14 @@ window.switchHierarchyVersion = function(qid, version) {
 };
 
 /**
- * Ensures #infoDisplay exists even if Cloudflare's edge buffer hasn't flushed it yet during
- * streamed SSR, and reconciles/adopts Flush 2/3 slots when the streamed #infoDisplay arrives.
- */
-function ensureInfoDisplayForStream() {
-  let infoDisplay = document.getElementById('infoDisplay');
-  const heroSlot = document.getElementById('heroSlot');
-  if (!infoDisplay && heroSlot && document.body) {
-    infoDisplay = document.createElement('section');
-    infoDisplay.id = 'infoDisplay';
-    infoDisplay.className = 'result';
-    infoDisplay.setAttribute('data-js-created', '1');
-    const anchor = document.getElementById('gitSyncStatus') || heroSlot;
-    anchor.insertAdjacentElement('afterend', infoDisplay);
-
-    if (!document.body._ssrInfoReconciler) {
-      const adoptFromStreamed = (streamedInfo) => {
-        if (!streamedInfo || streamedInfo === infoDisplay) return;
-        streamedInfo.style.display = 'none';
-        const syncSlot = (slotId) => {
-          const incoming = streamedInfo.querySelector(`#${slotId}`);
-          const active = infoDisplay.querySelector(`#${slotId}`);
-          if (!incoming || !active) return;
-          if (active.getAttribute('data-js-ready') === '1') {
-            incoming.remove();
-          } else if (incoming.children.length > 0 && !active.querySelector('#propertiesContainer, #seriesContainer')) {
-            active.innerHTML = incoming.innerHTML;
-            incoming.remove();
-          }
-        };
-        syncSlot('propertiesSlot');
-        syncSlot('seriesSlot');
-        const innerObs = new MutationObserver(() => {
-          syncSlot('propertiesSlot');
-          syncSlot('seriesSlot');
-        });
-        innerObs.observe(streamedInfo, { childList: true, subtree: true });
-        document.addEventListener('DOMContentLoaded', () => {
-          innerObs.disconnect();
-          syncSlot('propertiesSlot');
-          syncSlot('seriesSlot');
-          streamedInfo.remove();
-        }, { once: true });
-      };
-
-      const bodyObs = new MutationObserver((mutations) => {
-        for (const m of mutations) {
-          for (const node of m.addedNodes) {
-            if (node && node.nodeType === 1 && node.id === 'infoDisplay' && node !== infoDisplay) {
-              adoptFromStreamed(node);
-            }
-          }
-        }
-      });
-      bodyObs.observe(document.body, { childList: true });
-      document.body._ssrInfoReconciler = bodyObs;
-      document.addEventListener('DOMContentLoaded', () => {
-        bodyObs.disconnect();
-        document.body._ssrInfoReconciler = null;
-      }, { once: true });
-    }
-  }
-  return infoDisplay;
-}
-
-/**
  * Mounts local Tracking panel + subtle loading placeholders immediately from QID
  * BEFORE Special:EntityData returns from Wikidata (cuts Tracking paint by ~400-600ms
  * and ensures cold streamed pages never look blank under the Hero!).
  */
 async function mountEarlyEntityShell(qid) {
   try {
-    const infoDisplay = ensureInfoDisplayForStream();
-    if (!infoDisplay) { window.__ueueMark?.('earlySkip', 'no-infoDisplay'); return; }
+    const infoDisplay = document.getElementById('infoDisplay');
+    if (!infoDisplay) return;
     window.__ueueMark?.('earlyShell', document.readyState);
 
     // Immediately show subtle loading placeholders BEFORE awaiting LightningFS so the area under the Hero is never blank!
@@ -679,11 +614,10 @@ async function renderEntity(entity, qid, updateHistory = true) {
   // If Edge SSR already rendered this page (or is mid-stream!), preserve its #heroSlot poster and #propertiesSlot/#seriesSlot
   // in-place until async client slots finish so page height never collapses (fixes Back-button scroll jumps & flicker!).
   const heroSlot = document.getElementById('heroSlot');
-  const infoDisplay = ensureInfoDisplayForStream();
+  const infoDisplay = document.getElementById('infoDisplay');
   const ssrHero = heroSlot?.querySelector('#entityHero[data-ssr="1"]');
-
   const ssrContent = infoDisplay?.querySelector('.ssr-content[data-ssr="1"]');
-  const isHydratingSameSsr = Boolean(ssrHero && !updateHistory && (ssrContent || infoDisplay?.getAttribute('data-js-created') === '1'));
+  const isHydratingSameSsr = Boolean(ssrHero && ssrContent && !updateHistory);
 
   if (heroSlot) {
     if (!isHydratingSameSsr) {
@@ -757,24 +691,6 @@ async function renderEntity(entity, qid, updateHistory = true) {
           }
         }
       } catch {}
-    } else if (isHydratingSameSsr && infoDisplay) {
-      let backendEl = document.getElementById('backendDetailsContainer');
-      if (!backendEl) {
-        backendEl = document.createElement('div');
-        backendEl.id = 'backendDetailsContainer';
-        infoDisplay.prepend(backendEl);
-      }
-      backendEl.innerHTML = backendSection;
-      if (!document.getElementById('propertiesSlot')) {
-        const p = document.createElement('div');
-        p.id = 'propertiesSlot';
-        infoDisplay.appendChild(p);
-      }
-      if (!document.getElementById('seriesSlot')) {
-        const s = document.createElement('div');
-        s.id = 'seriesSlot';
-        infoDisplay.appendChild(s);
-      }
     } else if (infoDisplay) {
       infoDisplay.innerHTML =
         `<div id="backendDetailsContainer">${backendSection}</div>` +
