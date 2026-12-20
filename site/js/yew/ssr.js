@@ -94,7 +94,10 @@ async function fetchBatchedEntities(ids, props, fetchJson) {
   return out;
 }
 
-async function fetchPublicCover(entity, fetchJson) {
+async function fetchPublicCover(entity, fetchJson, depth = 0, visited = new Set()) {
+  if (!entity) return null;
+  if (entity.id) visited.add(entity.id);
+
   const sitelinks = entity?.sitelinks || {};
   const wikiKey = sitelinks.enwiki ? 'enwiki' : Object.keys(sitelinks).find(k => k.endsWith('wiki') && !k.includes('commons'));
   if (wikiKey && sitelinks[wikiKey]?.title) {
@@ -135,6 +138,34 @@ async function fetchPublicCover(entity, fetchJson) {
       };
     }
   }
+
+  // Fallback: walk up parent claims (P4908 season -> P179 series -> P361 part of), up to 2 hops (1:1 parity with cover-art.js)
+  if (depth < 2) {
+    const parentQids = [];
+    for (const pid of ['P4908', 'P179', 'P361']) {
+      for (const q of extractClaimQids(entity, pid, 1)) {
+        if (!visited.has(q) && !parentQids.includes(q)) parentQids.push(q);
+      }
+    }
+    for (const parentQid of parentQids) {
+      visited.add(parentQid);
+      try {
+        const data = await fetchJson(
+          `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${encodeURIComponent(parentQid)}&props=claims|sitelinks&format=json&origin=*`
+        );
+        const parentEntity = data?.entities?.[parentQid];
+        if (!parentEntity) continue;
+        const parentHit = await fetchPublicCover(parentEntity, fetchJson, depth + 1, visited);
+        if (parentHit) {
+          return {
+            ...parentHit,
+            source: parentHit.source.includes('via ') ? parentHit.source : `${parentHit.source} (via ${parentQid})`,
+          };
+        }
+      } catch {}
+    }
+  }
+
   return null;
 }
 
