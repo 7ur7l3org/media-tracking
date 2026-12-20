@@ -139,9 +139,9 @@ function ogTypeFromSchemaType(schemaType) {
   }
 }
 
-function extractSchemaTypeFromP1709(p31Ids, p31Entities) {
-  for (const q of (p31Ids || [])) {
-    const claims = p31Entities?.[q]?.claims?.P1709 || [];
+function extractSchemaTypeFromP1709(qids, entitiesMap) {
+  for (const q of (qids || [])) {
+    const claims = entitiesMap?.[q]?.claims?.P1709 || [];
     for (const c of claims) {
       const val = c?.mainsnak?.datavalue?.value;
       if (typeof val !== 'string') continue;
@@ -152,23 +152,37 @@ function extractSchemaTypeFromP1709(p31Ids, p31Entities) {
   return null;
 }
 
-function inferSchemaAndOgType(p31Ids, p31Entities = null) {
-  // Prefer native Wikidata P1709 (equivalent class -> schema.org/*) when present on P31 items
-  const fromP1709 = extractSchemaTypeFromP1709(p31Ids, p31Entities);
-  if (fromP1709) {
-    return { schemaType: fromP1709, ogType: ogTypeFromSchemaType(fromP1709) };
+/**
+ * Pure ontology walk: BFS from P31 (instance of) upward via P279 (subclass of)
+ * until we hit the nearest Wikidata P1709 (equivalent class) pointing to schema.org/*.
+ * Zero hardcoded QIDs — handles Q5 (human -> Person at hop 2), Q482994 (album -> MusicAlbum at hop 1),
+ * Q202866 (animated film -> Movie at hop 1), Q11424 (film -> Movie at hop 0), etc.
+ */
+async function resolveSchemaAndOgType(p31Ids, fetchJson, maxHops = 3) {
+  const visited = new Set();
+  let frontier = (p31Ids || []).slice(0, 8);
+  for (let hop = 0; hop <= maxHops && frontier.length > 0; hop++) {
+    const batch = frontier.filter(q => q && !visited.has(q)).slice(0, 50);
+    if (!batch.length) break;
+    batch.forEach(q => visited.add(q));
+    const ents = await fetchBatchedEntities(batch, 'claims', fetchJson).catch(() => ({}));
+    const found = extractSchemaTypeFromP1709(batch, ents);
+    if (found) {
+      return { schemaType: found, ogType: ogTypeFromSchemaType(found) };
+    }
+    if (hop === maxHops) break;
+    const next = [];
+    for (const q of batch) {
+      for (const c of (ents?.[q]?.claims?.P279 || [])) {
+        const parentQid = c?.mainsnak?.datavalue?.value?.id;
+        if (parentQid && !visited.has(parentQid) && !next.includes(parentQid)) {
+          next.push(parentQid);
+        }
+      }
+    }
+    frontier = next;
   }
-  // Fallback for classes whose schema.org P1709 sits on a superclass (e.g. Q5 human -> Q215627 person, Q7725634 literary work)
-  const s = new Set(p31Ids || []);
-  let schemaType = 'CreativeWork';
-  if (s.has('Q5') || s.has('Q215627')) schemaType = 'Person';
-  else if (s.has('Q11424') || s.has('Q202866') || s.has('Q24862') || s.has('Q506240')) schemaType = 'Movie';
-  else if (s.has('Q21191270') || s.has('Q1983062')) schemaType = 'TVEpisode';
-  else if (s.has('Q5398426') || s.has('Q117467246') || s.has('Q1259759') || s.has('Q63952888')) schemaType = 'TVSeries';
-  else if (s.has('Q7725634') || s.has('Q571') || s.has('Q8261') || s.has('Q21198342')) schemaType = 'Book';
-  else if (s.has('Q7889')) schemaType = 'VideoGame';
-  else if (s.has('Q482994') || s.has('Q208569')) schemaType = 'MusicAlbum';
-  return { schemaType, ogType: ogTypeFromSchemaType(schemaType) };
+  return { schemaType: 'Thing', ogType: 'website' };
 }
 
 export function formatSnapshotTimestamp(ts, timeZone = 'UTC') {
@@ -259,15 +273,15 @@ export async function fetchPublicEntityBundle(qid, {
 
   const p31Ids = extractClaimQids(entity, 'P31', 5);
 
-  // Fetch cover + property definitions (labels + P1630 formatter) + property-closure + referenced QID labels + P31 P1709 claims in parallel
-  const [cover, propEntities, closureRes, refEntities, p31Entities] = await Promise.all([
+  // Fetch cover + property definitions (labels + P1630 formatter) + property-closure + referenced QID labels + P31->P279*->P1709 schema type in parallel
+  const [cover, propEntities, closureRes, refEntities, schemaInfo] = await Promise.all([
     fetchPublicCover(entity, fetchJson).catch(() => null),
     fetchBatchedEntities(allPids, 'labels|claims', fetchJson),
     hierarchyService?.getPropertyClosure
       ? hierarchyService.getPropertyClosure(allPids).catch(() => ({ data: {} }))
       : Promise.resolve({ data: {} }),
     fetchBatchedEntities(Array.from(refQids).slice(0, 200), 'labels', fetchJson),
-    p31Ids.length ? fetchBatchedEntities(p31Ids, 'claims', fetchJson).catch(() => ({})) : Promise.resolve({}),
+    resolveSchemaAndOgType(p31Ids, fetchJson, 3).catch(() => ({ schemaType: 'Thing', ogType: 'website' })),
   ]);
 
   const closureMapping = closureRes?.data || closureRes || {};
@@ -322,7 +336,7 @@ export async function fetchPublicEntityBundle(qid, {
     }
   }
 
-  const { schemaType, ogType } = inferSchemaAndOgType(p31Ids, p31Entities);
+  const { schemaType, ogType } = schemaInfo;
   const hierarchy = hierRes.status === 'fulfilled' ? hierRes.value : null;
 
   return {
