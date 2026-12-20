@@ -336,6 +336,6 @@ Deno.test('ssr.js generates canonical, OpenGraph, JSON-LD, and No-JS HTML cleanl
   const body = renderSsrBody(bundle, { currentPath: '/drive-my-car-2021.Q107107865', cachedAgeMs: 120000, preserveParams: '?nojs=1', timeZone: 'UTC' });
   assert(body.heroHtml.includes('data-ssr="1"') && body.heroHtml.includes('Drive My Car'), 'missing SSR hero');
   assert(body.infoHtml.includes('Creative work') && body.infoHtml.includes('Authority control'), 'missing shared property-closure groups');
-  assert(body.infoHtml.includes('Ryusuke Hamaguchi') && body.infoHtml.includes('fetched 2026-12-19 21:48:00 UTC') && body.infoHtml.includes('nojs=1&amp;refresh=1'), 'missing SSR info/freshness/preserved nojs');
-  assert(formatSnapshotTimestamp(Date.UTC(2026, 11, 19, 21, 48, 15), 'UTC') === '2026-12-19 21:48:15 UTC', 'bad UTC timestamp');
+  assert(body.infoHtml.includes('Ryusuke Hamaguchi') && body.infoHtml.includes('fetched 2026-12-19 9:48:00 PM UTC') && body.infoHtml.includes('nojs=1&amp;refresh=1'), 'missing SSR info/freshness/preserved nojs');
+  assert(formatSnapshotTimestamp(Date.UTC(2026, 11, 19, 21, 48, 15), 'UTC') === '2026-12-19 9:48:15 PM UTC', 'bad UTC timestamp');
 });

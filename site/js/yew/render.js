@@ -55,11 +55,11 @@ export function renderEntityHeroHtml({
   const bgStyle = bgUrl ? ` style="background-image:url('${escHtml(bgUrl)}')"` : '';
 
   const posterInner = coverUrl
-    ? `<div class="entity-hero-poster-wrap"><img class="entity-hero-poster" src="${escHtml(coverUrl)}" alt="${escHtml(label)}" loading="eager"></div>`
+    ? `<div class="entity-hero-poster-wrap"><a href="${escHtml(cover.fullUrl || coverUrl)}" target="_blank" rel="noopener" title="Cover art (${escHtml(cover.source || 'cover')})"><img class="entity-hero-poster" src="${escHtml(coverUrl)}" alt="${escHtml(label)}" loading="eager"></a></div>`
     : `<div class="poster-placeholder">${isSsr ? `<span>${escHtml(qid)}</span>` : '…'}</div>`;
 
   const artBadge = cover?.source
-    ? `<a class="hero-art-source" href="${escHtml(cover.sourceUrl || '#')}" target="_blank" rel="noopener">art: ${escHtml(cover.source)} ↗</a>`
+    ? `<a class="hero-art-source" href="${escHtml(bgUrl || coverUrl)}" target="_blank" rel="noopener" title="Open raw cover art (${escHtml(cover.source)})">art: ${escHtml(cover.source)} ↗</a>`
     : '';
 
   return `<div id="entityHero" class="entity-hero${hasCoverCls}"${isSsr ? ' data-ssr="1"' : ''}>
@@ -163,23 +163,12 @@ export function renderPropertySectionsHtml({
     if (!grouped[groupId] || grouped[groupId].length === 0) return '';
     const rows = grouped[groupId];
     const count = rows.length;
-    const effectiveLimit = interactive ? previewLimit : 0;
-    const hasMore = effectiveLimit > 0 && count > effectiveLimit;
+    const hasMore = previewLimit > 0 && count > previewLimit;
     const refLinks = refQid
       ? `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/${refQid}" target="_blank" rel="noopener">${refQid}</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=${refQid}" target="_blank" rel="noopener">sqid</a></span></sup>`
       : '';
-    let sec = `<div class="prop-section prop-section-${groupId}">
-        <details class="group-details${hasMore ? '' : ' is-expanded'}"${defaultOpen ? ' open' : ''}>
-          <summary>
-            <span class="summary-left">
-              <span class="section-label">${escHtml(groupTitle)}</span>
-              <span class="section-count">${count}</span>${refLinks}
-            </span>
-            <span class="chevron">▼</span>
-          </summary>
-          <table>`;
 
-    rows.forEach((row, idx) => {
+    const renderRow = (row) => {
       const propDef = propDefinitions[row.prop];
       const humanName = propDef ? propDef.label : row.prop;
       const propSup = `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/Property:${row.prop}" target="_blank" rel="noopener">${row.prop}</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=${row.prop}" target="_blank" rel="noopener">sqid</a></span></sup>`;
@@ -212,18 +201,30 @@ export function renderPropertySectionsHtml({
           copyBtn = `<button type="button" class="prop-copy-btn" data-copy="${copyVal}" title="Copy value" aria-label="Copy value" onclick="copyPropVal(this)"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>`;
         }
       }
+      return `<tr><td><a href="https://www.wikidata.org/wiki/Property:${row.prop}" target="_blank" rel="noopener" style="color:inherit;">${escHtml(humanName)}</a>${propSup}</td><td><div class="prop-val-wrap"><span class="prop-val-text">${cellContent}</span>${copyBtn}</div></td></tr>`;
+    };
 
-      const extraClass = (hasMore && idx >= effectiveLimit) ? ' class="prop-row-extra"' : '';
-      sec += `<tr${extraClass}><td><a href="https://www.wikidata.org/wiki/Property:${row.prop}" target="_blank" rel="noopener" style="color:inherit;">${escHtml(humanName)}</a>${propSup}</td><td><div class="prop-val-wrap"><span class="prop-val-text">${cellContent}</span>${copyBtn}</div></td></tr>`;
-    });
+    const headRows = hasMore ? rows.slice(0, previewLimit) : rows;
+    const extraRows = hasMore ? rows.slice(previewLimit) : [];
+    const hiddenCount = extraRows.length;
 
+    let sec = `<div class="prop-section prop-section-${groupId}">
+        <details class="group-details is-expanded"${defaultOpen ? ' open' : ''}>
+          <summary>
+            <span class="summary-left">
+              <span class="section-label">${escHtml(groupTitle)}</span>
+              <span class="section-count">${count}</span>${refLinks}
+            </span>
+            <span class="chevron">▼</span>
+          </summary>
+          <table>${headRows.map(renderRow).join('')}</table>`;
     if (hasMore) {
-      const hiddenCount = count - effectiveLimit;
-      sec += `<tr class="show-more-row"><td colspan="2">
-        <button type="button" class="show-more-btn" data-total="${count}" data-hidden="${hiddenCount}" onclick="togglePropPreview(this)">Show all ${count} properties (+${hiddenCount}) ↓</button>
-      </td></tr>`;
+      sec += `<details class="prop-more-details">
+        <summary class="show-more-btn">Show all ${count} properties (+${hiddenCount}) ↓</summary>
+        <table>${extraRows.map(renderRow).join('')}</table>
+      </details>`;
     }
-    sec += `</table></details></div>`;
+    sec += `</details></div>`;
     return sec;
   }
 
@@ -305,5 +306,27 @@ export function renderPartonomyHtml({ qid, hierarchy } = {}) {
       </div>`);
     }
   }
+  // Direct sequence links (P155 follows / P156 followed by)
+  const seq = hierarchy?.sequence || {};
+  const seqLines = [];
+  if (seq.previous?.id) {
+    const pHref = formatEntityPath(seq.previous.id, { slug: buildEntitySlug(seq.previous.label || seq.previous.id) });
+    seqLines.push(`<p class="seq-line"><strong>Follows:</strong> <a href="${escHtml(pHref)}">${escHtml(seq.previous.label || seq.previous.id)}</a></p>`);
+  }
+  if (seq.next?.id) {
+    const nHref = formatEntityPath(seq.next.id, { slug: buildEntitySlug(seq.next.label || seq.next.id) });
+    seqLines.push(`<p class="seq-line"><strong>Followed by:</strong> <a href="${escHtml(nHref)}">${escHtml(seq.next.label || seq.next.id)}</a></p>`);
+  }
+  if (seqLines.length > 0 && parts.length === 0) {
+    parts.push(`<div class="prop-section">
+      <details class="series-details" open>
+        <summary><span class="summary-left">Series &amp; Sequencing</span><span class="chevron">▼</span></summary>
+        <div class="series-body">${seqLines.join('')}</div>
+      </details>
+    </div>`);
+  } else if (seqLines.length > 0 && parts.length > 0) {
+    parts.push(`<div class="prop-section"><div class="series-body">${seqLines.join('')}</div></div>`);
+  }
+
   return parts.length ? parts.join('') : '';
 }

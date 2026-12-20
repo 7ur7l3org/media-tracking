@@ -216,6 +216,15 @@ export async function onRequest(context) {
       .on('html', {
         element(el) {
           el.setAttribute('data-has-entity', '1');
+          el.setAttribute('data-inline-ids', 'off');
+        },
+      })
+      .on('body', {
+        element(el) {
+          const cls = el.getAttribute('class') || '';
+          if (!cls.split(/\s+/).includes('has-entity')) {
+            el.setAttribute('class', (cls ? cls + ' ' : '') + 'has-entity');
+          }
         },
       })
       .on('title', {

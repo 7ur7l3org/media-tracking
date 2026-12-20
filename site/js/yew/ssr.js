@@ -150,26 +150,27 @@ export function formatSnapshotTimestamp(ts, timeZone = 'UTC') {
   if (isNaN(d.getTime())) return '';
   const tz = timeZone || 'UTC';
   try {
-    const parts = new Intl.DateTimeFormat('en-CA', {
+    const parts = new Intl.DateTimeFormat('en-US', {
       timeZone: tz,
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',
-      hour: '2-digit',
+      hour: 'numeric',
       minute: '2-digit',
       second: '2-digit',
-      hour12: false,
+      hour12: true,
       timeZoneName: 'short',
     }).formatToParts(d);
     const get = (t) => parts.find(p => p.type === t)?.value || '';
     const yr = get('year');
     const mo = get('month');
     const da = get('day');
-    const hr = get('hour') === '24' ? '00' : get('hour');
+    const hr = get('hour');
     const mi = get('minute');
     const se = get('second');
+    const dp = get('dayPeriod');
     const tzName = get('timeZoneName') || tz;
-    return `${yr}-${mo}-${da} ${hr}:${mi}:${se} ${tzName}`;
+    return `${yr}-${mo}-${da} ${hr}:${mi}:${se} ${dp} ${tzName}`;
   } catch {
     return d.toISOString().slice(0, 19).replace('T', ' ') + ' UTC';
   }

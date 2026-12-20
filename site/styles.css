@@ -2292,3 +2292,19 @@ footer.git-info {
   transform: rotate(90deg);
   display: inline-block;
 }
+.prop-more-details > summary.show-more-btn {
+  display: block;
+  width: 100%;
+  list-style: none;
+  cursor: pointer;
+  text-align: center;
+  padding: 0.45rem 0.75rem;
+  border-top: 1px solid var(--border);
+}
+.prop-more-details > summary.show-more-btn::-webkit-details-marker {
+  display: none;
+}
+.prop-more-details[open] > summary.show-more-btn {
+  border-bottom: 1px solid var(--border);
+  opacity: 0.65;
+}
