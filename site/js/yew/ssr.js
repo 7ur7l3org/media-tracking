@@ -127,24 +127,48 @@ async function fetchPublicCover(entity, fetchJson) {
   return null;
 }
 
-function inferSchemaAndOgType(p31Ids) {
+function ogTypeFromSchemaType(schemaType) {
+  switch (schemaType) {
+    case 'Movie': return 'video.movie';
+    case 'TVEpisode': return 'video.episode';
+    case 'TVSeries': return 'video.tv_show';
+    case 'Book': return 'book';
+    case 'Person': return 'profile';
+    case 'MusicAlbum': return 'music.album';
+    default: return 'website';
+  }
+}
+
+function extractSchemaTypeFromP1709(p31Ids, p31Entities) {
+  for (const q of (p31Ids || [])) {
+    const claims = p31Entities?.[q]?.claims?.P1709 || [];
+    for (const c of claims) {
+      const val = c?.mainsnak?.datavalue?.value;
+      if (typeof val !== 'string') continue;
+      const m = val.match(/^https?:\/\/schema\.org\/([A-Z][A-Za-z0-9]+)$/);
+      if (m) return m[1];
+    }
+  }
+  return null;
+}
+
+function inferSchemaAndOgType(p31Ids, p31Entities = null) {
+  // Prefer native Wikidata P1709 (equivalent class -> schema.org/*) when present on P31 items
+  const fromP1709 = extractSchemaTypeFromP1709(p31Ids, p31Entities);
+  if (fromP1709) {
+    return { schemaType: fromP1709, ogType: ogTypeFromSchemaType(fromP1709) };
+  }
+  // Fallback for classes whose schema.org P1709 sits on a superclass (e.g. Q5 human -> Q215627 person, Q7725634 literary work)
   const s = new Set(p31Ids || []);
-  if (s.has('Q11424') || s.has('Q202866') || s.has('Q24862') || s.has('Q506240')) {
-    return { schemaType: 'Movie', ogType: 'video.movie' };
-  }
-  if (s.has('Q21191270') || s.has('Q1983062')) {
-    return { schemaType: 'TVEpisode', ogType: 'video.episode' };
-  }
-  if (s.has('Q5398426') || s.has('Q117467246') || s.has('Q1259759') || s.has('Q63952888')) {
-    return { schemaType: 'TVSeries', ogType: 'video.tv_show' };
-  }
-  if (s.has('Q7725634') || s.has('Q571') || s.has('Q8261') || s.has('Q21198342')) {
-    return { schemaType: 'Book', ogType: 'book' };
-  }
-  if (s.has('Q7889')) {
-    return { schemaType: 'VideoGame', ogType: 'website' };
-  }
-  return { schemaType: 'CreativeWork', ogType: 'website' };
+  let schemaType = 'CreativeWork';
+  if (s.has('Q5') || s.has('Q215627')) schemaType = 'Person';
+  else if (s.has('Q11424') || s.has('Q202866') || s.has('Q24862') || s.has('Q506240')) schemaType = 'Movie';
+  else if (s.has('Q21191270') || s.has('Q1983062')) schemaType = 'TVEpisode';
+  else if (s.has('Q5398426') || s.has('Q117467246') || s.has('Q1259759') || s.has('Q63952888')) schemaType = 'TVSeries';
+  else if (s.has('Q7725634') || s.has('Q571') || s.has('Q8261') || s.has('Q21198342')) schemaType = 'Book';
+  else if (s.has('Q7889')) schemaType = 'VideoGame';
+  else if (s.has('Q482994') || s.has('Q208569')) schemaType = 'MusicAlbum';
+  return { schemaType, ogType: ogTypeFromSchemaType(schemaType) };
 }
 
 export function formatSnapshotTimestamp(ts, timeZone = 'UTC') {
@@ -233,14 +257,17 @@ export async function fetchPublicEntityBundle(qid, {
     }
   }
 
-  // Fetch cover + property definitions (labels + P1630 formatter) + property-closure + referenced QID labels in parallel
-  const [cover, propEntities, closureRes, refEntities] = await Promise.all([
+  const p31Ids = extractClaimQids(entity, 'P31', 5);
+
+  // Fetch cover + property definitions (labels + P1630 formatter) + property-closure + referenced QID labels + P31 P1709 claims in parallel
+  const [cover, propEntities, closureRes, refEntities, p31Entities] = await Promise.all([
     fetchPublicCover(entity, fetchJson).catch(() => null),
     fetchBatchedEntities(allPids, 'labels|claims', fetchJson),
     hierarchyService?.getPropertyClosure
       ? hierarchyService.getPropertyClosure(allPids).catch(() => ({ data: {} }))
       : Promise.resolve({ data: {} }),
     fetchBatchedEntities(Array.from(refQids).slice(0, 200), 'labels', fetchJson),
+    p31Ids.length ? fetchBatchedEntities(p31Ids, 'claims', fetchJson).catch(() => ({})) : Promise.resolve({}),
   ]);
 
   const closureMapping = closureRes?.data || closureRes || {};
@@ -295,8 +322,7 @@ export async function fetchPublicEntityBundle(qid, {
     }
   }
 
-  const p31Ids = extractClaimQids(entity, 'P31', 5);
-  const { schemaType, ogType } = inferSchemaAndOgType(p31Ids);
+  const { schemaType, ogType } = inferSchemaAndOgType(p31Ids, p31Entities);
   const hierarchy = hierRes.status === 'fulfilled' ? hierRes.value : null;
 
   return {
