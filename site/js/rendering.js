@@ -543,16 +543,41 @@ async function renderEntity(entity, qid, updateHistory = true) {
   document.getElementById("searchDetails").removeAttribute("open");
 
   // Paint full-bleed hero at y=0 (in #heroSlot if present) + user tracking immediately!
+  // If Edge SSR already rendered this page, preserve its #heroSlot poster and #propertiesSlot/#seriesSlot
+  // in-place until async client slots finish so page height never collapses (fixes Back-button scroll jumps & flicker!).
   const heroSlot = document.getElementById('heroSlot');
+  const infoDisplay = document.getElementById('infoDisplay');
+  const ssrHero = heroSlot?.querySelector('#entityHero[data-ssr="1"]');
+  const ssrContent = infoDisplay?.querySelector('.ssr-content[data-ssr="1"]');
+  const isHydratingSameSsr = Boolean(ssrHero && ssrContent && !updateHistory);
+
   if (heroSlot) {
-    heroSlot.innerHTML = headerHtml + refsBarHtml;
+    if (!isHydratingSameSsr) {
+      heroSlot.innerHTML = headerHtml + refsBarHtml;
+    } else {
+      ssrHero.removeAttribute('data-ssr');
+    }
     document.body.classList.add('has-entity');
-    document.getElementById('infoDisplay').innerHTML =
-      `<div id="backendDetailsContainer">${backendSection}</div>` +
-      `<div id="propertiesSlot"></div>` +
-      `<div id="seriesSlot"></div>`;
+    if (isHydratingSameSsr) {
+      const existingProps = document.getElementById('propertiesSlot');
+      const existingSeries = document.getElementById('seriesSlot');
+      const backendEl = document.createElement('div');
+      backendEl.id = 'backendDetailsContainer';
+      backendEl.innerHTML = backendSection;
+      infoDisplay.innerHTML = '';
+      infoDisplay.appendChild(backendEl);
+      if (existingProps) infoDisplay.appendChild(existingProps);
+      else { const p = document.createElement('div'); p.id = 'propertiesSlot'; infoDisplay.appendChild(p); }
+      if (existingSeries) infoDisplay.appendChild(existingSeries);
+      else { const s = document.createElement('div'); s.id = 'seriesSlot'; infoDisplay.appendChild(s); }
+    } else {
+      infoDisplay.innerHTML =
+        `<div id="backendDetailsContainer">${backendSection}</div>` +
+        `<div id="propertiesSlot"></div>` +
+        `<div id="seriesSlot"></div>`;
+    }
   } else {
-    document.getElementById('infoDisplay').innerHTML =
+    infoDisplay.innerHTML =
       headerHtml +
       refsBarHtml +
       `<div id="backendDetailsContainer">${backendSection}</div>` +
