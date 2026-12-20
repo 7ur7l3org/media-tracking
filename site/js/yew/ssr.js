@@ -158,7 +158,7 @@ function extractSchemaTypeFromP1709(qids, entitiesMap) {
  * Zero hardcoded QIDs — handles Q5 (human -> Person at hop 2), Q482994 (album -> MusicAlbum at hop 1),
  * Q202866 (animated film -> Movie at hop 1), Q11424 (film -> Movie at hop 0), etc.
  */
-async function resolveSchemaAndOgType(p31Ids, fetchJson, maxHops = 3) {
+async function resolveSchemaAndOgType(p31Ids, fetchJson, maxHops = 8) {
   const visited = new Set();
   let frontier = (p31Ids || []).slice(0, 8);
   for (let hop = 0; hop <= maxHops && frontier.length > 0; hop++) {
@@ -281,7 +281,7 @@ export async function fetchPublicEntityBundle(qid, {
       ? hierarchyService.getPropertyClosure(allPids).catch(() => ({ data: {} }))
       : Promise.resolve({ data: {} }),
     fetchBatchedEntities(Array.from(refQids).slice(0, 200), 'labels', fetchJson),
-    resolveSchemaAndOgType(p31Ids, fetchJson, 3).catch(() => ({ schemaType: 'Thing', ogType: 'website' })),
+    resolveSchemaAndOgType(p31Ids, fetchJson, 8).catch(() => ({ schemaType: 'Thing', ogType: 'website' })),
   ]);
 
   const closureMapping = closureRes?.data || closureRes || {};
