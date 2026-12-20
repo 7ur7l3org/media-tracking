@@ -520,8 +520,6 @@ function ensureInfoDisplayForStream() {
  */
 async function mountEarlyEntityShell(qid) {
   try {
-    const heroSlot = document.getElementById('heroSlot');
-    if (!heroSlot?.querySelector('#entityHero[data-ssr="1"]')) return;
     const infoDisplay = ensureInfoDisplayForStream();
     if (!infoDisplay) return;
 

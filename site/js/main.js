@@ -22,9 +22,9 @@ async function syncOnPageLoad() {
     console.error("Sync failed:", error);
   }
 }
-// Boot immediately (don't wait for #infoDisplay or </html> during streamed SSR — #heroSlot / document.body is already in Packet 1!)
+// Wait until #infoDisplay is in the DOM (arrives in Flush 1 right after #heroSlot/#entityHero, ~500ms, never waits for </html>!)
 function whenDocumentBodyReady(fn) {
-  if (document.body || document.readyState !== 'loading') {
+  if (document.getElementById('infoDisplay') || document.readyState !== 'loading') {
     fn();
     return;
   }
@@ -36,9 +36,9 @@ function whenDocumentBodyReady(fn) {
     fn();
   };
   const obs = new MutationObserver(() => {
-    if (document.body) run();
+    if (document.getElementById('infoDisplay')) run();
   });
-  obs.observe(document.documentElement, { childList: true });
+  obs.observe(document.documentElement, { childList: true, subtree: true });
   document.addEventListener('DOMContentLoaded', run, { once: true });
 }
 
