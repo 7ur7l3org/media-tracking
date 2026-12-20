@@ -421,6 +421,7 @@ export function renderPartonomyHtml({
     if (childMap && childMap.size > 0 && budget.remaining > 0) {
       const children = Array.from(childMap.values()).sort((a, b) => ordVal(a.ordinal) - ordVal(b.ordinal));
       const anyOrdinal = children.some(c => c.ordinal);
+      const anyHasKids = children.some(c => !nextVisited.has(c.childId) && byParent.get(c.childId)?.size > 0);
       let omittedHere = 0;
       html += '<ul class="parts-tree">';
       for (const child of children) {
@@ -453,8 +454,9 @@ export function renderPartonomyHtml({
             </div>
           </details>`;
         } else {
+          const caretSpacer = anyHasKids ? '<span class="tree-caret tree-caret-spacer" aria-hidden="true"></span>' : '';
           const rightSide = statsHtml ? `<span class="parts-row-badges">${statsHtml}</span>` : '';
-          html += `<li class="parts-row"><span class="parts-row-title">${titleHtml}</span>${rightSide}</li>`;
+          html += `<li class="parts-row"><span class="parts-row-title">${caretSpacer}${titleHtml}</span>${rightSide}</li>`;
         }
       }
       if (omittedHere > 0) {

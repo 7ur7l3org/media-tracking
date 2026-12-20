@@ -2359,3 +2359,8 @@ footer.git-info {
   margin: 0.75rem 0 0.25rem;
   opacity: 0.65;
 }
+.tree-caret-spacer {
+  display: inline-block;
+  visibility: hidden;
+  pointer-events: none;
+}

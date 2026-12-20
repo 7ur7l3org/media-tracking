@@ -35,7 +35,7 @@ In-place evolution of `media-tracking` (`mattress` = dev, `mistress` = prod at `
 - [ ] **`RES-1` — Wikidata Season & Episode Granularity Standards:** Survey updated Wikidata community guidance, WikiProject Television/Anime standards, and notability sentiment around season & episode QIDs.
 - [ ] **`RES-2` — Ontology & Knowledge Graph Landscape:** Deepen creative-work/genre ontology on Wikidata (`creative-work-ontology.js`) and survey recent ontology & KG tech developments in academia and OSS.
 - [ ] **`RES-3` — Consumption-Based Recommendations & Public Shareable Recommendation Pages:** Explore ideas for suggestions based on consumption history and public shareable recommendation pages viewable without signing in.
-- [ ] **`RES-4` — Formal Versioned Partonomy Spec & Resolver API:** Concrete, well-defined, versioned Partonomy Schema/Reference + API, and evaluate a dedicated middleman Partonomy URL/API resolver vs. implicit site logic.
+- [ ] **`RES-4` — Formal Versioned Partonomy Spec & Resolver API:** Concrete, well-defined, versioned Partonomy Schema/Reference + API, evaluate a dedicated middleman Partonomy URL/API resolver vs. implicit site logic, and consider including release dates/years in partonomy (for chronological sorting of unordered siblings & subtle display without clutter).
 
 ### Later
 - [ ] **`EXT-1` — Private Extensions & Templating + Item-Level `notes`:** Load user extensions from `ueue-account-settings-7ur/extensions/*.js` via Blob dynamic `import()` (reusing recursive `imports`) + clever templating, THEN build item-level `record.notes` editor on content pages on top of it.
