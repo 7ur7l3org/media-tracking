@@ -631,9 +631,9 @@ async function renderEntity(entity, qid, updateHistory = true) {
           window.yew?.debug?.recordSlot('coverArt', { status: 'empty', qid, durationMs: Date.now() - artT0 });
           return;
         }
-        // If Edge SSR already rendered a poster, only replace it for a higher-priority private client source (TVDB).
+        // If Edge SSR already rendered a poster, only replace it for a higher-priority private client source (tvdb-movie / tvdb-series).
         // Prevents blocked Wikipedia w/api.php on crawlers from downgrading an upload.wikimedia.org poster to Special:FilePath.
-        if (isHydratingSameSsr && slot.querySelector('img.entity-hero-poster') && cover.source !== 'tvdb') {
+        if (isHydratingSameSsr && slot.querySelector('img.entity-hero-poster') && !String(cover.source || '').startsWith('tvdb')) {
           window.yew?.debug?.recordSlot('coverArt', { status: 'ssr-kept', qid, source: cover.source, durationMs: Date.now() - artT0 });
           return;
         }
