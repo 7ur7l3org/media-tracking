@@ -147,9 +147,9 @@ export async function onRequest(context) {
           el.append(
             `<meta name="description" content="ueue — Wikidata-powered media tracker for movies, TV shows, anime, books, and more.">
   <link rel="canonical" href="${url.origin}/">
-  <meta property="og:site_name" content="ueue">
+  <meta property="og:site_name" content="ueue🫵">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="ueue — Wikidata Media Tracker">
+  <meta property="og:title" content="ueue🫵 — Wikidata Media Tracker">
   <meta property="og:description" content="Wikidata-powered media tracker for movies, TV shows, anime, books, and more.">
   <meta property="og:url" content="${url.origin}/">`,
             { html: true }

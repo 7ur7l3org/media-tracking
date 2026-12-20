@@ -330,13 +330,33 @@ export function buildHeadTags(bundle, {
   const titleCore = bundle.year && !String(bundle.label).includes(bundle.year)
     ? `${bundle.label} (${bundle.year})`
     : bundle.label;
-  const pageTitle = `${titleCore} — ueue`;
-  const descParts = [];
-  if (bundle.description) descParts.push(bundle.description);
-  else if (bundle.year) descParts.push(bundle.year);
-  const metaDesc = descParts.length
-    ? `${descParts.join(' · ')} — Track & explore on ueue`
-    : `${titleCore} — Track & explore on ueue (Wikidata ${bundle.qid})`;
+  const pageTitle = `${titleCore} — ueue🫵`;
+
+  const rowsByProp = Object.fromEntries((bundle.propertyRows || []).map(r => [r.prop, r.values]));
+  const lbl = (q) => bundle.itemLabels?.[q] || q;
+  const firstText = (pid) => rowsByProp[pid]?.find(v => v.type === 'text' && v.display)?.display || '';
+  const firstLabels = (pid, n = 2) => (rowsByProp[pid] || []).filter(v => v.qid).slice(0, n).map(v => lbl(v.qid));
+
+  // Build concise, metadata-rich description (no generic boilerplate!)
+  const descBits = [];
+  if (bundle.description) descBits.push(bundle.description);
+  const descLower = String(bundle.description || '').toLowerCase();
+  const runtime = firstText('P2047');
+  if (runtime && !descLower.includes(runtime.toLowerCase())) descBits.push(runtime);
+  const seasons = firstText('P2437');
+  const episodes = firstText('P1113');
+  if (seasons) descBits.push(`${seasons} ${Number(seasons) === 1 ? 'season' : 'seasons'}`);
+  else if (episodes) descBits.push(`${episodes} ${Number(episodes) === 1 ? 'episode' : 'episodes'}`);
+  const genres = firstLabels('P136', 2).filter(g => !descLower.includes(g.toLowerCase()));
+  if (genres.length) descBits.push(genres.join(', '));
+  if (!bundle.description) {
+    const creators = firstLabels('P57', 2).length ? firstLabels('P57', 2)
+      : (firstLabels('P50', 2).length ? firstLabels('P50', 2) : firstLabels('P170', 2));
+    if (creators.length) descBits.push(`by ${creators.join(', ')}`);
+  }
+  const metaDesc = descBits.length
+    ? descBits.join(' · ')
+    : `${titleCore} (${bundle.qid})`;
 
   const canonicalUrl = `${cleanOrigin}${bundle.canonicalPath}`;
   const ogUrl = `${cleanOrigin}${currentPath || bundle.canonicalPath}`;
@@ -353,8 +373,6 @@ export function buildHeadTags(bundle, {
   if (bundle.year) jsonLd.datePublished = bundle.year;
   if (bundle.cover?.url) jsonLd.image = bundle.cover.url;
 
-  const rowsByProp = Object.fromEntries((bundle.propertyRows || []).map(r => [r.prop, r.values]));
-  const lbl = (q) => bundle.itemLabels?.[q] || q;
   if (rowsByProp.P57?.length) {
     jsonLd.director = rowsByProp.P57.filter(v => v.qid).map(v => ({ '@type': 'Person', name: lbl(v.qid) }));
   }
@@ -365,18 +383,21 @@ export function buildHeadTags(bundle, {
     jsonLd.genre = rowsByProp.P136.filter(v => v.qid).map(v => lbl(v.qid));
   }
 
+  // Use compact side thumbnail ('summary') for portrait posters; reserve 'summary_large_image' for true widescreen backdrops
+  const twitterCard = bundle.cover?.backgroundUrl ? 'summary_large_image' : 'summary';
+
   const tags = [
     `<meta name="description" content="${escHtml(metaDesc)}">`,
     `<link rel="canonical" href="${escHtml(canonicalUrl)}">`,
     noIndex ? `<meta name="robots" content="noindex, follow">` : '',
-    `<meta property="og:site_name" content="ueue">`,
+    `<meta property="og:site_name" content="ueue🫵">`,
     `<meta property="og:type" content="${escHtml(bundle.ogType || 'website')}">`,
     `<meta property="og:title" content="${escHtml(titleCore)}">`,
     `<meta property="og:description" content="${escHtml(metaDesc)}">`,
     `<meta property="og:url" content="${escHtml(ogUrl)}">`,
     bundle.cover?.url ? `<meta property="og:image" content="${escHtml(bundle.cover.url)}">` : '',
     bundle.cover?.url ? `<meta property="og:image:alt" content="${escHtml(bundle.label)}">` : '',
-    `<meta name="twitter:card" content="${bundle.cover?.url ? 'summary_large_image' : 'summary'}">`,
+    `<meta name="twitter:card" content="${twitterCard}">`,
     `<meta name="twitter:title" content="${escHtml(titleCore)}">`,
     `<meta name="twitter:description" content="${escHtml(metaDesc)}">`,
     bundle.cover?.url ? `<meta name="twitter:image" content="${escHtml(bundle.cover.url)}">` : '',

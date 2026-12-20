@@ -327,9 +327,11 @@ Deno.test('ssr.js generates canonical, OpenGraph, JSON-LD, and No-JS HTML cleanl
   };
 
   const head = buildHeadTags(bundle, { origin: 'https://ueue.7ur.it', currentPath: '/drive-my-car-2021.Q107107865' });
-  assert(head.title === 'Drive My Car (2021) — ueue', `bad title: ${head.title}`);
+  assert(head.title === 'Drive My Car (2021) — ueue🫵', `bad title: ${head.title}`);
   assert(head.canonicalUrl === 'https://ueue.7ur.it/drive-my-car-2021.Q107107865', `bad canonical: ${head.canonicalUrl}`);
   assert(head.headHtml.includes('property="og:image"'), 'missing og:image');
+  assert(head.headHtml.includes('og:site_name" content="ueue🫵"'), 'missing ueue emoji site_name');
+  assert(head.headHtml.includes('twitter:card" content="summary"'), 'portrait poster should use compact summary card');
   assert(head.headHtml.includes('application/ld+json'), 'missing json-ld');
   assert(head.jsonLd['@type'] === 'Movie' && head.jsonLd.director?.[0]?.name === 'Ryusuke Hamaguchi', 'bad json-ld director');
 
