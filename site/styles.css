@@ -1,5 +1,4 @@
 /* styles.css — Editorial Obsidian & Warm-Paper Theme (inspired by ssr-computation-verification-experiment) */
-@import url('https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=DM+Mono:ital,wght@0,300;0,400;0,500;1,400&display=swap');
 
 *, *::before, *::after {
   box-sizing: border-box;
@@ -8,6 +7,7 @@
 /* Light Theme (Warm Editorial Paper) */
 :root {
   --font-family: 'DM Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-mono: var(--font-family);
   --font-serif: 'DM Serif Display', Georgia, 'Times New Roman', serif;
 
   --bg: #f6f5f1;
