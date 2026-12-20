@@ -792,7 +792,7 @@ span.tree-gutter {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 0.5rem;
+  gap: 0.25rem;
 }
 .parts-row-title {
   flex: 1 1 auto;
