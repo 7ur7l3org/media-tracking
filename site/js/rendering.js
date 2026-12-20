@@ -220,6 +220,16 @@ async function buildSeriesTableHtml(entity, qid, hierarchy) {
     )
   };
 
+  const hasAnyTrees = Array.isArray(hierarchy?.structure?.trees) && hierarchy.structure.trees.length > 0;
+  const hasAnySeq = sequencing.follows.length > 0 || sequencing.followedBy.length > 0;
+  if (!hasAnyTrees && !hasAnySeq) {
+    const metaBar = renderHierarchyMetaBar(hierarchy._meta, qid);
+    return `<div id="seriesContainer" class="series-sections">
+      <p class="small-id partonomy-empty-note">Partonomy · standalone on Wikidata (no parts, parent series, or sequence)</p>
+      ${metaBar}
+    </div>`;
+  }
+
   let seriesQids = [];
   // Prefer the full enclosing tree root when this entity has a parent (so intermediate nodes like seasons
   // still show their parent show & sibling seasons instead of being decapitated!)

@@ -2331,3 +2331,7 @@ footer.git-info {
   border-top: 1px solid var(--border);
   text-align: left;
 }
+.partonomy-empty-note {
+  margin: 0.75rem 0 0.25rem;
+  opacity: 0.65;
+}
