@@ -42,7 +42,7 @@ In-place evolution of `media-tracking` (`mattress` = dev, `mistress` = prod at `
 - [ ] **`HOME-2` — Full Discovery Feeds & Entity Backlinks ("Other works by …"):** Netflix-style browsable rows, Wikipedia/Wikidata-news "latest relevant on Wikidata", Google Trends-style popularity signals, backlinks on directors/screenwriters/cast/genres/studios, and **Follow** buttons on any creator/genre/category to populate personal Home feeds.
 - [ ] **`WD-2` — Always-Visible Wikidata Ecosystem Links:** Cleanly surface `sqid`, `Reasonator`, `Scholia`, and Wikibase GraphQL / API links on entity pages.
 - [ ] **`WD-3` — Upstream `P8966` Missing-Pattern Helper:** When URL resolution falls back from `p8966-url` to `candidate-id` (e.g. `P4086` missing `anime.php?id=`), surface a direct link to add the missing `P8966` pattern upstream on Wikidata.
-- [ ] **`UI-1` — Artwork Gallery & Favorite Picker:** Browse all available posters/backdrops (TVDB + Wikipedia/Commons) in a lightweight gallery and save preferred poster/backdrop per QID (`ueue-config.json` -> `favoriteArt`).
+- [ ] **`UI-1` — Artwork Gallery, Favorite Picker & Public Banner/Backdrop Art:** Browse all available posters/backdrops (TVDB + Wikipedia/Commons) in a lightweight gallery, save preferred poster/backdrop per QID (`ueue-config.json` -> `favoriteArt`), and investigate public banner/backdrop art sources that don't require a TVDB key (instead of only blurring the poster for logged-out / No-JS / non-TVDB views).
 - [ ] **`UI-2` — Rename "Magic" Resolver:** Pick a less magical, clearer name for the universal URL/ID resolver longer term.
 - [ ] **`UI-3` — Series Descriptions & Polish:** Surface series descriptions cleanly; strip any remaining legacy `/index.html` links.
 

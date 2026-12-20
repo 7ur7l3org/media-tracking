@@ -17,6 +17,7 @@ import {
   renderPartonomyHtml,
   renderVersionColophonHtml,
 } from './render.js';
+import { classifyMagicQuery } from './magic.js';
 
 export { escHtml };
 
@@ -442,7 +443,13 @@ export function renderSsrBody(bundle, {
       })
     : '';
 
-  const partonomyHtml = renderPartonomyHtml({ qid: bundle.qid, hierarchy: bundle.hierarchy });
+  const partonomyHtml = renderPartonomyHtml({
+    qid: bundle.qid,
+    hierarchy: bundle.hierarchy,
+    interactive: false,
+    expandMode,
+    expandToggleHref,
+  });
 
   const snapTs = bundle._edgeStoredAt || bundle.fetchedAt || (cachedAgeMs != null ? Date.now() - cachedAgeMs : Date.now());
   const freshness = `fetched ${formatSnapshotTimestamp(snapTs, timeZone)}`;
@@ -467,4 +474,145 @@ export function renderSsrBody(bundle, {
   </div>`;
 
   return { heroHtml, infoHtml, footerHtml };
+}
+
+/**
+ * Pure SSR search renderer for /?q=... (supports No-JS search via <form action="/" method="GET">).
+ */
+export async function fetchAndRenderSsrSearch(query, {
+  offset = 0,
+  limit = 20,
+  noJs = false,
+  transport = null,
+  magicResolver = null,
+} = {}) {
+  const term = String(query || '').trim();
+  if (!term) return { providerBarHtml: '', paginationHtml: '', pageInfoHtml: '', resultsHtml: '' };
+
+  const fetchJson = async (url, timeoutMs = 10000) => {
+    const res = transport ? await transport(url, { timeoutMs }) : await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+  };
+
+  const cls = classifyMagicQuery(term);
+  const runMagic = Boolean(offset === 0 && cls.shouldRun && magicResolver);
+  const runMwapi = !(runMagic && cls.skipTextSearch);
+  const magicQuery = cls.magicQuery || term;
+  const mwapiQuery = cls.textQuery || term;
+
+  const [magicRes, mwRes] = await Promise.allSettled([
+    runMagic ? magicResolver.resolve(magicQuery) : Promise.resolve(null),
+    runMwapi
+      ? fetchJson(
+          `https://www.wikidata.org/w/api.php?action=query&list=search&srnamespace=0&srsearch=${encodeURIComponent(mwapiQuery)}&srlimit=${limit}&sroffset=${offset}&format=json&origin=*`
+        )
+      : Promise.resolve(null),
+  ]);
+
+  const magicByQid = new Map();
+  const magicOrder = [];
+  let magicMeta = null;
+  if (magicRes.status === 'fulfilled' && magicRes.value?.hits) {
+    magicMeta = magicRes.value;
+    for (const h of magicRes.value.hits) {
+      if (!h.qid || magicByQid.has(h.qid)) continue;
+      magicByQid.set(h.qid, h);
+      magicOrder.push(h.qid);
+    }
+  }
+
+  const mwItems = mwRes.status === 'fulfilled' ? (mwRes.value?.query?.search || []) : [];
+  const totalHits = mwRes.status === 'fulfilled' ? (mwRes.value?.query?.searchinfo?.totalhits ?? null) : null;
+  const mwOrder = mwItems.map(it => it.title).filter(t => /^Q\d+$/.test(t));
+  const mwSet = new Set(mwOrder);
+
+  const allQids = [...new Set([...magicOrder.slice(0, 12), ...mwOrder])];
+  const entities = allQids.length > 0 ? await fetchBatchedEntities(allQids, 'labels|descriptions|claims', fetchJson) : {};
+
+  const p31Ids = new Set();
+  for (const q of allQids) {
+    const p31 = entities[q]?.claims?.P31?.[0]?.mainsnak?.datavalue?.value?.id;
+    if (p31) p31Ids.add(p31);
+  }
+  const p31Entities = p31Ids.size > 0 ? await fetchBatchedEntities(Array.from(p31Ids), 'labels', fetchJson) : {};
+
+  const merged = allQids.map(qid => {
+    const ent = entities[qid] || {};
+    const label = ent.labels?.en?.value || ent.labels?.mul?.value || magicByQid.get(qid)?.itemLabel || qid;
+    const desc = ent.descriptions?.en?.value || ent.descriptions?.mul?.value || '';
+    const year = extractEntityYear(ent);
+    const p31 = ent.claims?.P31?.[0]?.mainsnak?.datavalue?.value?.id || '';
+    const typeLabel = p31 ? (p31Entities[p31]?.labels?.en?.value || p31Entities[p31]?.labels?.mul?.value || '') : '';
+    const magicHit = magicByQid.get(qid) || null;
+    const inMwapi = mwSet.has(qid);
+    return { qid, label, desc, year, typeLabel, magicHit, inMwapi, both: Boolean(magicHit && inMwapi) };
+  });
+
+  merged.sort((a, b) => {
+    const ta = a.both ? 0 : (a.magicHit ? 1 : 2);
+    const tb = b.both ? 0 : (b.magicHit ? 1 : 2);
+    return ta - tb;
+  });
+
+  const pills = [];
+  if (runMagic) {
+    const trace = [magicMeta?.strategy && magicMeta.strategy !== 'none' ? magicMeta.strategy : '', typeof magicMeta?._meta?.durationMs === 'number' ? `${magicMeta._meta.durationMs}ms` : ''].filter(Boolean).join(' · ');
+    pills.push(`<span class="provider-pill magic">✨ Magic (${magicOrder.length}${trace ? ` · ${escHtml(trace)}` : ''})</span>`);
+  }
+  if (runMwapi) {
+    pills.push(`<span class="provider-pill mwapi">Wikidata mwapi (${mwOrder.length}${totalHits != null ? ` of ${totalHits}` : ''})</span>`);
+  }
+  const providerBarHtml = pills.length ? `<div class="search-provider-bar">${pills.join('')}</div>` : '';
+
+  const qsSuffix = noJs ? '?nojs=1' : '';
+  const resultsHtml = merged.length === 0
+    ? '<p>No results found.</p>'
+    : '<ul>' + merged.map(item => {
+        const slug = buildEntitySlug(item.label, item.year || '');
+        const href = `${formatEntityPath(item.qid, { slug })}${qsSuffix}`;
+        const metaParts = [];
+        if (item.year) metaParts.push(escHtml(item.year));
+        if (item.typeLabel) metaParts.push(`<span class="search-type-tag">${escHtml(item.typeLabel)}</span>`);
+        metaParts.push(`<span class="search-qid">${escHtml(item.qid)}</span>`);
+        let srcHtml = '';
+        if (runMagic) {
+          const chips = [];
+          if (item.magicHit) {
+            const h = item.magicHit;
+            chips.push(`<span class="search-src-pill magic">✨ ${escHtml(h.propertyLabel || h.propertyId || 'Magic')}${h.id && h.id !== h.qid ? `: ${escHtml(h.id)}` : ''}</span>`);
+          }
+          if (item.inMwapi) chips.push('<span class="search-src-pill mwapi">mwapi</span>');
+          if (chips.length) srcHtml = `<div class="search-src-row">${chips.join('')}</div>`;
+        }
+        return `<li class="search-result-item">
+          <div class="search-body">
+            <div class="search-row-head">
+              <span class="search-title-wrap"><a href="${escHtml(href)}"><strong>${escHtml(item.label)}</strong></a></span>
+              <span class="search-meta">${metaParts.join(' · ')}</span>
+            </div>
+            ${item.desc ? `<div class="search-desc">${escHtml(item.desc)}</div>` : ''}
+            ${srcHtml}
+          </div>
+        </li>`;
+      }).join('') + '</ul>';
+
+  const makePageHref = (newOffset) => {
+    const p = new URLSearchParams();
+    p.set('q', term);
+    if (newOffset > 0) p.set('offset', String(newOffset));
+    if (noJs) p.set('nojs', '1');
+    return `/?${p.toString()}`;
+  };
+  let paginationHtml = '';
+  let pageInfoHtml = '';
+  if (runMwapi && mwOrder.length > 0) {
+    const prevLink = offset > 0 ? `<a class="btn-ghost" href="${escHtml(makePageHref(Math.max(0, offset - limit)))}">Previous</a>` : '';
+    const hasNext = mwOrder.length >= limit && (totalHits == null || offset + mwOrder.length < totalHits);
+    const nextLink = hasNext ? `<a class="btn-ghost" href="${escHtml(makePageHref(offset + limit))}">Next</a>` : '';
+    paginationHtml = [prevLink, nextLink].filter(Boolean).join(' ');
+    pageInfoHtml = `<span>Results ${offset + 1}–${offset + mwOrder.length}${totalHits != null ? ` of ${totalHits}` : ''}</span>`;
+  }
+
+  return { providerBarHtml, paginationHtml, pageInfoHtml, resultsHtml };
 }

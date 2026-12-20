@@ -210,160 +210,46 @@ function renderHierarchyMetaBar(meta, qid) {
  * Builds the series/sequencing HTML table for a resolved hierarchy object.
  */
 async function buildSeriesTableHtml(entity, qid, hierarchy) {
-  const sequencing = {
-    follows: hierarchy.sequence.previous ? [hierarchy.sequence.previous.id] : [],
-    followedBy: hierarchy.sequence.next ? [hierarchy.sequence.next.id] : [],
-    hasParts: hierarchy.structure.trees.flatMap(tree =>
-      tree.type === "hierarchy" ?
-        tree.edges.filter(e => e.parentId === qid).map(e => e.childId) :
-        []
-    )
-  };
-
-  const hasAnyTrees = Array.isArray(hierarchy?.structure?.trees) && hierarchy.structure.trees.length > 0;
-  const hasAnySeq = sequencing.follows.length > 0 || sequencing.followedBy.length > 0;
-  if (!hasAnyTrees && !hasAnySeq) {
-    const metaBar = renderHierarchyMetaBar(hierarchy._meta, qid);
-    if (window.yew?.render?.renderStandalonePartonomyHtml) {
-      return window.yew.render.renderStandalonePartonomyHtml(metaBar);
-    }
-    return `<div id="seriesContainer" class="series-sections">
-      <div class="series-toolbar"><span class="section-label">Series / Sequencing / Parts</span></div>
-      <p class="small-id partonomy-empty-note">Standalone on Wikidata (no parts, parent series, or sequence)</p>
-      ${metaBar}
-    </div>`;
-  }
-
-  let seriesQids = [];
-  // Prefer the full enclosing tree root when this entity has a parent (so intermediate nodes like seasons
-  // still show their parent show & sibling seasons instead of being decapitated!)
-  const parentTrees = hierarchy.structure.trees.filter(tree =>
-    tree.type === "hierarchy" && tree.edges.some(e => e.childId === qid)
-  );
-  if (parentTrees.length > 0) {
-    seriesQids = [...new Set(parentTrees.map(tree => tree.root))];
-  } else {
-    const hasHierarchy = hierarchy.structure.trees.some(tree =>
-      tree.type === "hierarchy" && tree.edges.some(e => e.parentId === qid)
-    );
-    if (hasHierarchy) seriesQids.push(qid);
-  }
-
-  if (seriesQids.length === 0) {
-    const fc = hierarchy.structure.trees.find(
-      t => t.type === "flat-collection" && t.members.some(m => m.id === qid)
-    );
-    if (fc) seriesQids.push(fc.container);
-  }
-
-  if (seriesQids.length === 0 && entity.claims && entity.claims.P31) {
-    const instanceIds = entity.claims.P31
-      .map(claim => claim.mainsnak.datavalue?.value.id)
-      .filter(Boolean);
-    if (instanceIds.includes("Q7725310") || instanceIds.includes("Q24856")) {
-      seriesQids.push(qid);
-    }
-  }
-
-  if (seriesQids.length === 0) {
-    const parentTrees = hierarchy.structure.trees.filter(tree =>
-      tree.type === "hierarchy" && tree.edges.some(e => e.childId === qid)
-    );
-    seriesQids = parentTrees.length > 0 ? [parentTrees[0].root] : [qid];
-  }
-
-  const seriesRows = await Promise.all(seriesQids.map(async seriesQid => {
-    const seriesData = await fetchWikidataEntities([seriesQid]).then(data => data[seriesQid] || { label: seriesQid });
-
-    const leftText = `Part of the series<sup class="id-sup"><a href="https://www.wikidata.org/wiki/Property:P179" target="_blank" rel="noopener">P179</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=P179" target="_blank" rel="noopener">sqid</a></span></sup>`;
-    const sSlug = window.yew?.router?.buildEntitySlug?.(seriesData.label) || '';
-    const sHref = window.yew?.router?.formatEntityPath ? window.yew.router.formatEntityPath(seriesQid, { slug: sSlug }) : `/${seriesQid}`;
-    const rightText = `<a href="${sHref}">${seriesData.label}</a><sup class="id-sup"><a href="https://www.wikidata.org/wiki/${seriesQid}" target="_blank" rel="noopener">${seriesQid}</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=${seriesQid}" target="_blank" rel="noopener">sqid</a></span></sup>`;
-
-    const agg = await aggregateDescendantConsumptionStats(
-      seriesQid,
-      new Set(), new Set(),
-      null,
-      hierarchy,
-      hierarchy._adjacency
-    );
-    let aggText = "";
-    if (agg.total > 0) {
-      const pct = ((agg.consumed / agg.total) * 100).toFixed(1);
-      aggText = `<span class="consumption-agg">consumed ${agg.consumed}/${agg.total} (${pct}%)</span>`;
-    }
-
-    const summaryText = `<span class="summary-left">${leftText} : ${rightText}</span>${aggText}`;
-    const partsTreeHtml = await renderPartsTree(seriesQid, qid, hierarchy);
-
-    let partsContent = partsTreeHtml;
-    if (!partsTreeHtml.trim()) {
-      const targetHierarchy = seriesQid === qid ? hierarchy : await SeriesDataAPI.getHierarchyForEntity(seriesQid);
-      const children = targetHierarchy.structure.trees.flatMap(tree => {
-        if (tree.type === "hierarchy" && tree.root === seriesQid) {
-          return tree.edges.filter(e => e.parentId === seriesQid);
-        }
-        if (tree.type === "flat-collection" && (tree.container === qid || tree.members.some(m => m.id === qid))) {
-          return tree.members;
-        }
-        return [];
-      });
-
-      if (children.length > 0) {
-        partsContent = "<ul class='parts-tree'>";
-        children.forEach(child => {
-          const childId = child.childId || child.id;
-          const childLabel = safeLabel(child, child.id);
-          const ordinal = child.ordinal ? `${child.ordinal}. ` : '';
-          const qSup = `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/${childId}" target="_blank" rel="noopener">${childId}</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=${childId}" target="_blank" rel="noopener">sqid</a></span></sup>`;
-          const cSlug = window.yew?.router?.buildEntitySlug?.(childLabel) || '';
-          const cHref = window.yew?.router?.formatEntityPath ? window.yew.router.formatEntityPath(childId, { slug: cSlug }) : `/${childId}`;
-          partsContent += `<li>${ordinal}<a href="${cHref}">${childLabel}</a>${qSup}</li>`;
-        });
-        partsContent += "</ul>";
-      }
-    }
-
-    const directIds = [...sequencing.follows, ...sequencing.followedBy, ...sequencing.hasParts];
-    const seqEntities = await fetchWikidataEntities(directIds);
-
-    let directSeqHtml = "";
-    if (sequencing.follows.length > 0) {
-      directSeqHtml += `<p>Follows: ${sequencing.follows.map(id => {
-        const ent = seqEntities[id] || { label: id };
-        const qSup = `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/${id}" target="_blank" rel="noopener">${id}</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=${id}" target="_blank" rel="noopener">sqid</a></span></sup>`;
-        const qSlug = window.yew?.router?.buildEntitySlug?.(ent.label) || '';
-        const qHref = window.yew?.router?.formatEntityPath ? window.yew.router.formatEntityPath(id, { slug: qSlug }) : `/${id}`;
-        return `<a href="${qHref}">${ent.label}</a>${qSup}`;
-      }).join(", ")}</p>`;
-    }
-    if (sequencing.followedBy.length > 0) {
-      directSeqHtml += `<p>Followed by: ${sequencing.followedBy.map(id => {
-        const ent = seqEntities[id] || { label: id };
-        const qSup = `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/${id}" target="_blank" rel="noopener">${id}</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=${id}" target="_blank" rel="noopener">sqid</a></span></sup>`;
-        const qSlug = window.yew?.router?.buildEntitySlug?.(ent.label) || '';
-        const qHref = window.yew?.router?.formatEntityPath ? window.yew.router.formatEntityPath(id, { slug: qSlug }) : `/${id}`;
-        return `<a href="${qHref}">${ent.label}</a>${qSup}`;
-      }).join(", ")}</p>`;
-    }
-
-    const detailsContent = partsContent + directSeqHtml;
-    return `<div class="prop-section">
-              <details class="series-details" open>
-                <summary>${summaryText}<span class="chevron">▼</span></summary>
-                <div class="series-body">${detailsContent}</div>
-              </details>
-            </div>`;
-  }));
-
   const metaBar = renderHierarchyMetaBar(hierarchy._meta, qid);
-  return `<div class="series-sections" id="seriesContainer">
-    <div class="properties-toolbar">
-      <span class="section-label">Series / Sequencing / Parts${metaBar}</span>
-      <button type="button" class="btn-ghost" onclick="toggleDetails('seriesContainer', this)">collapse all</button>
-    </div>
-    ${seriesRows.join('')}
-  </div>`;
+  const statsByQid = {};
+  const aggByQid = {};
+  if (window.currentLogin?.token && typeof loadBackendData === 'function') {
+    try {
+      const backend = await loadBackendData();
+      const allIds = new Set([qid]);
+      const parentIds = new Set();
+      for (const t of (hierarchy?.structure?.trees || [])) {
+        if (t.type === 'hierarchy') {
+          if (t.root) { allIds.add(t.root); parentIds.add(t.root); }
+          for (const e of (t.edges || [])) {
+            if (e.parentId) { allIds.add(e.parentId); parentIds.add(e.parentId); }
+            if (e.childId) allIds.add(e.childId);
+          }
+        } else if (t.type === 'flat-collection') {
+          if (t.container) { allIds.add(t.container); parentIds.add(t.container); }
+          for (const m of (t.members || [])) if (m.id) allIds.add(m.id);
+        }
+      }
+      for (const id of allIds) {
+        const st = await SeriesDataAPI.getBackendStatsForQid(id, backend);
+        if (st?.statsHTML) statsByQid[id] = st.statsHTML;
+      }
+      if (hierarchy._adjacency && typeof aggregateDescendantConsumptionStats === 'function') {
+        for (const pid of parentIds) {
+          const agg = await aggregateDescendantConsumptionStats(pid, new Set(), new Set(), backend, hierarchy, hierarchy._adjacency);
+          if (agg?.total > 0) aggByQid[pid] = agg;
+        }
+      }
+    } catch {}
+  }
+  return window.yew.render.renderPartonomyHtml({
+    qid,
+    hierarchy,
+    metaBarHtml: metaBar,
+    interactive: true,
+    statsByQid,
+    aggByQid,
+  });
 }
 
 async function loadSeriesSlot(entity, qid, token, opts = {}) {
@@ -694,28 +580,14 @@ async function renderEntity(entity, qid, updateHistory = true) {
         bg.style.backgroundImage = `url("${bgUrl.replace(/"/g, '\\"')}")`;
         hero.classList.add('has-cover');
         if (!cover.backgroundUrl) hero.classList.add('poster-only-bg');
-        if (cover.thumbUrl) {
-          slot.innerHTML = `<div class="entity-hero-poster-wrap"><a href="${cover.fullUrl || cover.thumbUrl}" target="_blank" rel="noopener" title="Cover art (${cover.source})">` +
-            `<img class="entity-hero-poster" src="${cover.thumbUrl}" alt="${escHtml(label)}" loading="eager"></a></div>`;
-        } else {
-          slot.innerHTML = `<div class="poster-placeholder">no poster</div>`;
-        }
-        const rawSrc = String(cover.source || '');
-        const viaParent = /parent/i.test(rawSrc);
-        const prettySrc = rawSrc.startsWith('tvdb') ? 'tvdb'
-          : rawSrc.includes('wiki') ? 'wikipedia'
-          : rawSrc.includes('commons') ? 'wikimedia'
-          : rawSrc.replace(/\s*\(.*\)/, '');
-        if (prettySrc) {
-          hero.querySelector('.hero-art-source')?.remove();
-          const badge = document.createElement('a');
-          badge.className = 'hero-art-source';
-          badge.href = bgUrl;
-          badge.target = '_blank';
-          badge.rel = 'noopener';
-          badge.title = `Open raw cover art (${rawSrc})`;
-          badge.textContent = viaParent ? `art: ${prettySrc} · parent ↗` : `art: ${prettySrc} ↗`;
-          hero.appendChild(badge);
+        else hero.classList.remove('poster-only-bg');
+        slot.innerHTML = cover.thumbUrl
+          ? window.yew.render.renderCoverArtSlotHtml(cover, label, qid)
+          : `<div class="poster-placeholder">no poster</div>`;
+        hero.querySelector('.hero-art-source')?.remove();
+        const badgeHtml = window.yew?.render?.renderArtBadgeHtml?.(cover) || '';
+        if (badgeHtml) {
+          hero.insertAdjacentHTML('beforeend', badgeHtml);
         }
         window.yew?.debug?.recordSlot('coverArt', {
           status: 'ok',

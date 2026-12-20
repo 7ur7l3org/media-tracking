@@ -5,6 +5,7 @@
 import { createTransport } from '../site/js/yew/transport.js';
 import { createSparqlClient } from '../site/js/yew/sparql.js';
 import { createHierarchyService } from '../site/js/yew/hierarchy.js';
+import { createMagicResolver } from '../site/js/yew/magic.js';
 import {
   parseRoute,
   resolvePartonomyPath,
@@ -15,6 +16,7 @@ import {
   fetchPublicEntityBundle,
   buildHeadTags,
   renderSsrBody,
+  fetchAndRenderSsrSearch,
 } from '../site/js/yew/ssr.js';
 
 const EDGE_TTL_SECONDS = 7 * 24 * 3600; // 7 days in edge cache, always revalidated via waitUntil
@@ -42,7 +44,8 @@ function makeServices() {
   });
   const sparql = createSparqlClient({ transport });
   const hierarchyService = createHierarchyService({ sparql, transport });
-  return { transport, sparql, hierarchyService };
+  const magicResolver = createMagicResolver({ sparql, transport });
+  return { transport, sparql, hierarchyService, magicResolver };
 }
 
 async function getBundleWithEdgeSwr(qid, context, { forceRefresh = false } = {}) {
@@ -134,9 +137,11 @@ export async function onRequest(context) {
     return context.next();
   }
 
+  const noJsPreview = url.searchParams.get('nojs') === '1';
+
   if (route.kind === 'home') {
     const res = await context.next();
-    return new HTMLRewriter()
+    let rw = new HTMLRewriter()
       .on('head', {
         element(el) {
           el.append(
@@ -150,18 +155,55 @@ export async function onRequest(context) {
             { html: true }
           );
         },
-      })
-      .transform(res);
+      });
+    if (noJsPreview) {
+      rw = rw
+        .on('#searchForm', { element(el) { el.append('<input type="hidden" name="nojs" value="1">', { html: true }); } })
+        .on('script', { element(el) { if (el.getAttribute('type') !== 'application/ld+json') el.remove(); } });
+    }
+    return rw.transform(res);
   }
 
-  // Search, magic, external, unknown -> 200 OK with noindex, follow
+  // SSR Search route: /?q=... (works natively in pure No-JS via <form action="/" method="GET">)
+  if (route.kind === 'search') {
+    const shell = await fetchIndexShell(context, url);
+    const offset = Math.max(0, Number(url.searchParams.get('offset')) || 0);
+    try {
+      const { transport, magicResolver } = makeServices();
+      const sr = await fetchAndRenderSsrSearch(route.query, {
+        offset,
+        noJs: noJsPreview,
+        transport,
+        magicResolver,
+      });
+      let rw = new HTMLRewriter()
+        .on('html', { element(el) { el.setAttribute('data-inline-ids', 'off'); el.setAttribute('data-sqid', 'off'); } })
+        .on('head', { element(el) { el.append('<meta name="robots" content="noindex, follow">', { html: true }); } })
+        .on('title', { element(el) { el.setInnerContent(`Search: ${route.query} — ueue`); } })
+        .on('#searchDetails', { element(el) { el.setAttribute('open', ''); } })
+        .on('#searchInput', { element(el) { el.setAttribute('value', route.query); } })
+        .on('#searchProviderBar', { element(el) { el.setInnerContent(sr.providerBarHtml, { html: true }); } })
+        .on('#paginationControls', { element(el) { el.setInnerContent(sr.paginationHtml, { html: true }); } })
+        .on('#pageInfo', { element(el) { el.setInnerContent(sr.pageInfoHtml, { html: true }); } })
+        .on('#searchResults', { element(el) { el.setInnerContent(sr.resultsHtml, { html: true }); } });
+      if (noJsPreview) {
+        rw = rw
+          .on('#searchForm', { element(el) { el.append('<input type="hidden" name="nojs" value="1">', { html: true }); } })
+          .on('script', { element(el) { if (el.getAttribute('type') !== 'application/ld+json') el.remove(); } });
+      }
+      return rw.transform(shell);
+    } catch {
+      return injectNoIndex(shell);
+    }
+  }
+
+  // Magic, external, unknown -> 200 OK with noindex, follow
   if (route.kind !== 'entity') {
     const res = await fetchIndexShell(context, url);
     return injectNoIndex(res);
   }
 
   const forceRefresh = url.searchParams.get('refresh') === '1';
-  const noJsPreview = url.searchParams.get('nojs') === '1';
   const rawExpand = url.searchParams.get('expand');
   const expandMode = (rawExpand === 'all' || rawExpand === 'none') ? rawExpand : '';
 
@@ -274,13 +316,19 @@ export async function onRequest(context) {
         },
       });
     if (noJsPreview) {
-      rewriter = rewriter.on('script', {
-        element(el) {
-          if (el.getAttribute('type') !== 'application/ld+json') {
-            el.remove();
-          }
-        },
-      });
+      rewriter = rewriter
+        .on('#searchForm', {
+          element(el) {
+            el.append('<input type="hidden" name="nojs" value="1">', { html: true });
+          },
+        })
+        .on('script', {
+          element(el) {
+            if (el.getAttribute('type') !== 'application/ld+json') {
+              el.remove();
+            }
+          },
+        });
     }
     const rewritten = rewriter.transform(shell);
 

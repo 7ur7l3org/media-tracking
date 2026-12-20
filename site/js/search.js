@@ -652,6 +652,18 @@ function performSearch(term, cont, { forceTextSearch = false, pushHistory = true
   }
 }
 
+document.getElementById('searchForm')?.addEventListener('submit', function(e) {
+  e.preventDefault();
+  e.stopPropagation();
+  const inp = document.getElementById('searchInput');
+  const q = inp ? inp.value.trim() : '';
+  if (!q) {
+    inp?.focus();
+    return;
+  }
+  performSearch(q, 0);
+});
+
 document.getElementById('searchButton').addEventListener('click', function(e) {
   e.preventDefault();
   e.stopPropagation();

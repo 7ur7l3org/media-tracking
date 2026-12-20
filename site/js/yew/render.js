@@ -36,6 +36,30 @@ function sortByPriority(arr, prio) {
   });
 }
 
+export function renderCoverArtSlotHtml(cover, label, qid, { isSsr = false } = {}) {
+  const thumbUrl = cover?.thumbUrl || cover?.url || '';
+  const fullUrl = cover?.fullUrl || thumbUrl;
+  if (thumbUrl) {
+    return `<div class="entity-hero-poster-wrap"><a href="${escHtml(fullUrl)}" target="_blank" rel="noopener" title="Cover art (${escHtml(cover?.source || 'cover')})"><img class="entity-hero-poster" src="${escHtml(thumbUrl)}" alt="${escHtml(label)}" loading="eager"></a></div>`;
+  }
+  return `<div class="poster-placeholder">${isSsr ? `<span>${escHtml(qid)}</span>` : '…'}</div>`;
+}
+
+export function renderArtBadgeHtml(cover) {
+  const rawSrc = String(cover?.source || '');
+  if (!rawSrc) return '';
+  const bgUrl = cover?.backgroundUrl || cover?.thumbUrl || cover?.url || '';
+  if (!bgUrl) return '';
+  const viaParent = /parent/i.test(rawSrc);
+  const prettySrc = rawSrc.startsWith('tvdb') ? 'tvdb'
+    : rawSrc.includes('wiki') ? 'wikipedia'
+    : rawSrc.includes('commons') ? 'wikimedia'
+    : rawSrc.replace(/\s*\(.*\)/, '');
+  if (!prettySrc) return '';
+  const text = viaParent ? `art: ${prettySrc} · parent ↗` : `art: ${prettySrc} ↗`;
+  return `<a class="hero-art-source" href="${escHtml(bgUrl)}" target="_blank" rel="noopener" title="Open raw cover art (${escHtml(rawSrc)})">${escHtml(text)}</a>`;
+}
+
 /**
  * Renders the top entity hero banner (#entityHero).
  * Shared 1:1 between browser (rendering.js) and Edge SSR (ssr.js).
@@ -49,18 +73,12 @@ export function renderEntityHeroHtml({
   cover = null,
   isSsr = false,
 } = {}) {
-  const coverUrl = cover?.url || '';
+  const coverUrl = cover?.thumbUrl || cover?.url || '';
   const bgUrl = cover?.backgroundUrl || coverUrl;
-  const hasCoverCls = coverUrl ? (cover?.backgroundUrl ? ' has-cover' : ' has-cover poster-only-bg') : '';
+  const hasCoverCls = bgUrl ? (cover?.backgroundUrl ? ' has-cover' : ' has-cover poster-only-bg') : '';
   const bgStyle = bgUrl ? ` style="background-image:url('${escHtml(bgUrl)}')"` : '';
-
-  const posterInner = coverUrl
-    ? `<div class="entity-hero-poster-wrap"><a href="${escHtml(cover.fullUrl || coverUrl)}" target="_blank" rel="noopener" title="Cover art (${escHtml(cover.source || 'cover')})"><img class="entity-hero-poster" src="${escHtml(coverUrl)}" alt="${escHtml(label)}" loading="eager"></a></div>`
-    : `<div class="poster-placeholder">${isSsr ? `<span>${escHtml(qid)}</span>` : '…'}</div>`;
-
-  const artBadge = cover?.source
-    ? `<a class="hero-art-source" href="${escHtml(bgUrl || coverUrl)}" target="_blank" rel="noopener" title="Open raw cover art (${escHtml(cover.source)})">art: ${escHtml(cover.source)} ↗</a>`
-    : '';
+  const posterInner = renderCoverArtSlotHtml(cover, label, qid, { isSsr });
+  const artBadge = renderArtBadgeHtml(cover);
 
   return `<div id="entityHero" class="entity-hero${hasCoverCls}"${isSsr ? ' data-ssr="1"' : ''}>
     <div id="entityHeroBg" class="entity-hero-bg"${bgStyle}></div>
@@ -258,102 +276,231 @@ export function renderStandalonePartonomyHtml(metaBarHtml = '') {
   const pLink = (pid, text) =>
     `<a href="https://www.wikidata.org/wiki/Property:${pid}" target="_blank" rel="noopener">${text}</a>`;
   return `<div id="seriesContainer" class="series-sections">
-    <div class="series-toolbar"><span class="section-label">Series / Sequencing / Parts</span></div>
+    <div class="properties-toolbar"><span class="section-label">Series / Sequencing / Parts${metaBarHtml}</span></div>
     <p class="small-id partonomy-empty-note">Standalone on Wikidata (no ${pLink('P527', 'parts')}, ${pLink('P361', 'part of')}/${pLink('P179', 'series')}, or ${pLink('P155', 'follows')}/${pLink('P156', 'followed by')})</p>
-    ${metaBarHtml}
   </div>`;
 }
 
-export function renderPartonomyHtml({ qid, hierarchy } = {}) {
+/**
+ * Unified Partonomy / Series / Sequencing renderer (#seriesSlot).
+ * Shared 1:1 between browser (rendering.js) and Edge SSR (ssr.js).
+ */
+export function renderPartonomyHtml({
+  qid,
+  hierarchy,
+  metaBarHtml = '',
+  interactive = false,
+  expandMode = '',
+  expandToggleHref = '',
+  statsByQid = null,
+  aggByQid = null,
+  rootLabels = null,
+} = {}) {
   const trees = Array.isArray(hierarchy?.structure?.trees) ? hierarchy.structure.trees : [];
-  const parts = [];
+  const seq = hierarchy?.sequence || {};
+  const hasSeq = Boolean(seq.previous?.id || seq.next?.id);
+
+  if (trees.length === 0 && !hasSeq) {
+    return renderStandalonePartonomyHtml(metaBarHtml);
+  }
+
+  // Build single deduplicated parent -> unique children Map across all hierarchy trees
+  const byParent = new Map();
+  const labelMap = new Map();
+  if (rootLabels && typeof rootLabels === 'object') {
+    for (const [k, v] of Object.entries(rootLabels)) {
+      if (k && v) labelMap.set(k, v);
+    }
+  }
   for (const tree of trees) {
-    if (tree.type === 'hierarchy' && Array.isArray(tree.edges) && tree.edges.length > 0) {
-      const byParent = new Map();
-      let rootLabel = tree.root;
+    if (tree.type === 'hierarchy' && Array.isArray(tree.edges)) {
       for (const e of tree.edges) {
-        if (e.parentId === tree.root && e.parent) rootLabel = e.parent;
-        if (!byParent.has(e.parentId)) byParent.set(e.parentId, []);
-        byParent.get(e.parentId).push(e);
-      }
-      const ordVal = (v) => (v == null || v === '' || isNaN(Number(v))) ? Infinity : Number(v);
-      let budget = 250;
-      const renderBranch = (pid, visited = new Set(), depth = 0) => {
-        if (depth > 4 || visited.has(pid) || budget <= 0) return '';
-        const kids = byParent.get(pid);
-        if (!kids || kids.length === 0) return '';
-        const nextVisited = new Set(visited);
-        nextVisited.add(pid);
-        const sorted = [...kids].sort((a, b) => ordVal(a.ordinal) - ordVal(b.ordinal));
-        let out = '<ul class="parts-tree">';
-        for (const c of sorted) {
-          if (budget <= 0) { out += '<li class="small-id">…</li>'; break; }
-          budget--;
-          const isCur = c.childId === qid;
-          const ord = c.ordinal ? `<span class="part-num">${escHtml(c.ordinal)}.</span>` : '';
-          const href = formatEntityPath(c.childId, { slug: buildEntitySlug(c.child || c.childId) });
-          const link = `<a href="${escHtml(href)}">${escHtml(c.child || c.childId)}</a>`;
-          const sub = renderBranch(c.childId, nextVisited, depth + 1);
-          if (sub) {
-            const open = isCur || sub.includes('current-entry') ? ' open' : '';
-            out += `<li><details class="parts-tree"${open}><summary><span class="tree-caret">▸</span><span class="parts-row-title">${ord}<span class="part-label">${isCur ? '<strong class="current-entry">' : ''}${link}${isCur ? '</strong>' : ''}</span></span></summary><div class="tree-children">${sub}</div></details></li>`;
-          } else {
-            out += `<li class="parts-row"><span class="parts-row-title">${ord}<span class="part-label">${isCur ? '<strong class="current-entry">' : ''}${link}${isCur ? '</strong>' : ''}</span></span></li>`;
-          }
+        if (e.parentId && e.parent && !labelMap.has(e.parentId)) labelMap.set(e.parentId, e.parent);
+        if (e.childId && e.child && !labelMap.has(e.childId)) labelMap.set(e.childId, e.child);
+        let childMap = byParent.get(e.parentId);
+        if (!childMap) { childMap = new Map(); byParent.set(e.parentId, childMap); }
+        const prev = childMap.get(e.childId);
+        if (!prev || (!prev.ordinal && e.ordinal)) {
+          childMap.set(e.childId, e);
         }
-        out += '</ul>';
-        return out;
-      };
-      const rootHref = formatEntityPath(tree.root, { slug: buildEntitySlug(rootLabel) });
-      const body = renderBranch(tree.root);
-      if (body) {
-        parts.push(`<div class="prop-section">
-          <details class="series-details" open>
-            <summary><span class="summary-left">Partonomy : <a href="${escHtml(rootHref)}">${escHtml(rootLabel)}</a></span><span class="chevron">▼</span></summary>
-            <div class="series-body">${body}</div>
-          </details>
-        </div>`);
       }
-    } else if (tree.type === 'flat-collection' && Array.isArray(tree.members) && tree.members.length > 0) {
-      const cHref = formatEntityPath(tree.container, { slug: buildEntitySlug(tree.containerLabel || tree.container) });
-      const lis = tree.members.slice(0, 120).map(m => {
-        const isCur = m.id === qid;
-        const ord = m.ordinal ? `${escHtml(m.ordinal)}. ` : '';
-        const href = formatEntityPath(m.id, { slug: buildEntitySlug(m.label || m.id) });
-        return `<li>${isCur ? '<strong class="current-entry">' : ''}${ord}<a href="${escHtml(href)}">${escHtml(m.label || m.id)}</a>${isCur ? '</strong>' : ''}</li>`;
-      }).join('');
-      parts.push(`<div class="prop-section">
-        <details class="series-details" open>
-          <summary><span class="summary-left">Part of : <a href="${escHtml(cHref)}">${escHtml(tree.containerLabel || tree.container)}</a></span><span class="chevron">▼</span></summary>
-          <div class="series-body"><div class="flat-collection"><ul>${lis}</ul></div></div>
+    } else if (tree.type === 'flat-collection' && tree.container && tree.containerLabel) {
+      if (!labelMap.has(tree.container)) labelMap.set(tree.container, tree.containerLabel);
+    }
+  }
+
+  const ordVal = (v) => (v == null || v === '' || isNaN(Number(v))) ? Infinity : Number(v);
+  const qSupHtml = (id) =>
+    `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/${escHtml(id)}" target="_blank" rel="noopener">${escHtml(id)}</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=${escHtml(id)}" target="_blank" rel="noopener">sqid</a></span></sup>`;
+
+  const renderGutter = () => interactive
+    ? `<button type="button" class="tree-gutter" title="Collapse" aria-label="Collapse branch" onclick="this.closest('details').open = false"></button>`
+    : `<span class="tree-gutter" aria-hidden="true"></span>`;
+
+  const renderAggBadge = (id, prefix = '') => {
+    const agg = aggByQid?.[id];
+    if (!agg || !agg.total) return '';
+    const pct = ((agg.consumed / agg.total) * 100).toFixed(1);
+    return `<span class="consumption-agg">${prefix}${agg.consumed}/${agg.total} (${pct}%)</span>`;
+  };
+
+  // Determine which enclosing roots to render
+  const parentRoots = [];
+  const seenRoots = new Set();
+  const addRoot = (id) => {
+    if (id && !seenRoots.has(id)) { seenRoots.add(id); parentRoots.push(id); }
+  };
+
+  for (const tree of trees) {
+    if (tree.type === 'hierarchy' && Array.isArray(tree.edges) && tree.edges.some(e => e.childId === qid)) {
+      addRoot(tree.root);
+    }
+  }
+  if (parentRoots.length === 0) {
+    for (const tree of trees) {
+      if (tree.type === 'hierarchy' && Array.isArray(tree.edges) && tree.edges.some(e => e.parentId === qid)) {
+        addRoot(qid);
+        break;
+      }
+    }
+  }
+  if (parentRoots.length === 0) {
+    for (const tree of trees) {
+      if (tree.type === 'flat-collection' && Array.isArray(tree.members) && (tree.container === qid || tree.members.some(m => m.id === qid))) {
+        addRoot(tree.container);
+        break;
+      }
+    }
+  }
+
+  const renderBranch = (pid, visited, budget, depth) => {
+    if (depth > 10 || visited.has(pid) || budget.remaining <= 0) return '';
+    const nextVisited = new Set(visited);
+    nextVisited.add(pid);
+    let html = '';
+
+    const childMap = byParent.get(pid);
+    if (childMap && childMap.size > 0 && budget.remaining > 0) {
+      const children = Array.from(childMap.values()).sort((a, b) => ordVal(a.ordinal) - ordVal(b.ordinal));
+      const anyOrdinal = children.some(c => c.ordinal);
+      let omittedHere = 0;
+      html += '<ul class="parts-tree">';
+      for (const child of children) {
+        if (nextVisited.has(child.childId)) continue;
+        if (budget.remaining <= 0) { omittedHere++; continue; }
+        budget.remaining--;
+
+        const isCurrent = child.childId === qid;
+        const ordinal = child.ordinal
+          ? `<span class="part-num">${escHtml(child.ordinal)}.</span>`
+          : (anyOrdinal ? '<span class="part-num">·</span>' : '');
+        const cLabel = child.child || child.childId;
+        const cHref = formatEntityPath(child.childId, { slug: buildEntitySlug(cLabel) });
+        const mainLink = `<a href="${escHtml(cHref)}">${escHtml(cLabel)}</a>${qSupHtml(child.childId)}`;
+        const titleHtml = `${ordinal}<span class="part-label">${isCurrent ? '<strong class="current-entry">' : ''}${mainLink}${isCurrent ? '</strong>' : ''}</span>`;
+        const statsHtml = statsByQid?.[child.childId] || '';
+
+        const childHtml = renderBranch(child.childId, nextVisited, budget, depth + 1);
+        if (childHtml) {
+          const openAttr = expandMode === 'all'
+            ? ' open'
+            : (expandMode === 'none' ? '' : ((isCurrent || childHtml.includes('current-entry')) ? ' open' : ''));
+          const aggText = renderAggBadge(child.childId);
+          const rightSide = (statsHtml || aggText) ? `<span class="parts-row-badges">${statsHtml}${aggText}</span>` : '';
+          html += `<details class="parts-tree"${openAttr}>
+            <summary><span class="tree-caret">▸</span><span class="parts-row-title">${titleHtml}</span>${rightSide}</summary>
+            <div class="tree-children">
+              ${renderGutter()}
+              ${childHtml}
+            </div>
+          </details>`;
+        } else {
+          const rightSide = statsHtml ? `<span class="parts-row-badges">${statsHtml}</span>` : '';
+          html += `<li class="parts-row"><span class="parts-row-title">${titleHtml}</span>${rightSide}</li>`;
+        }
+      }
+      if (omittedHere > 0) {
+        html += `<li class="parts-row"><span class="small-id">… ${omittedHere} more parts omitted for performance</span></li>`;
+      }
+      html += '</ul>';
+    }
+
+    for (const tree of trees) {
+      if (budget.remaining <= 0) break;
+      if (tree.type === 'flat-collection' && (tree.container === pid || (depth === 0 && tree.members?.some(m => m.id === pid)))) {
+        html += '<div class="flat-collection"><ul>';
+        let omittedFlat = 0;
+        for (const m of (tree.members || [])) {
+          if (budget.remaining <= 0) { omittedFlat++; continue; }
+          budget.remaining--;
+          const isCurrent = m.id === qid;
+          const mLabel = m.label || m.title || m.id;
+          const ord = m.ordinal ? `${escHtml(m.ordinal)}. ` : '';
+          const mHref = formatEntityPath(m.id, { slug: buildEntitySlug(mLabel) });
+          html += `<li>${isCurrent ? '<strong class="current-entry">' : ''}${ord}<a href="${escHtml(mHref)}">${escHtml(mLabel)}</a>${isCurrent ? '</strong>' : ''}</li>`;
+        }
+        if (omittedFlat > 0) {
+          html += `<li class="small-id">… ${omittedFlat} more items omitted for performance</li>`;
+        }
+        html += '</ul></div>';
+      }
+    }
+    return html;
+  };
+
+  let directSeqHtml = '';
+  if (seq.previous?.id) {
+    const pLabel = seq.previous.label || seq.previous.id;
+    const pHref = formatEntityPath(seq.previous.id, { slug: buildEntitySlug(pLabel) });
+    directSeqHtml += `<p>Follows: <a href="${escHtml(pHref)}">${escHtml(pLabel)}</a>${qSupHtml(seq.previous.id)}</p>`;
+  }
+  if (seq.next?.id) {
+    const nLabel = seq.next.label || seq.next.id;
+    const nHref = formatEntityPath(seq.next.id, { slug: buildEntitySlug(nLabel) });
+    directSeqHtml += `<p>Followed by: <a href="${escHtml(nHref)}">${escHtml(nLabel)}</a>${qSupHtml(seq.next.id)}</p>`;
+  }
+
+  const p179Sup = `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/Property:P179" target="_blank" rel="noopener">P179</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=P179" target="_blank" rel="noopener">sqid</a></span></sup>`;
+  const seriesOpenAttr = expandMode === 'none' ? '' : ' open';
+  const sections = [];
+
+  if (parentRoots.length > 0) {
+    for (const rootId of parentRoots) {
+      const rLabel = labelMap.get(rootId) || rootId;
+      const rHref = formatEntityPath(rootId, { slug: buildEntitySlug(rLabel) });
+      const leftText = `Part of the series${p179Sup}`;
+      const rightText = `<a href="${escHtml(rHref)}">${escHtml(rLabel)}</a>${qSupHtml(rootId)}`;
+      const aggText = renderAggBadge(rootId, 'consumed ');
+      const summaryText = `<span class="summary-left">${leftText} : ${rightText}</span>${aggText}`;
+      const budget = { remaining: 600 };
+      const bodyHtml = renderBranch(rootId, new Set(), budget, 0);
+      sections.push(`<div class="prop-section">
+        <details class="series-details"${seriesOpenAttr}>
+          <summary>${summaryText}<span class="chevron">▼</span></summary>
+          <div class="series-body">${bodyHtml}${directSeqHtml}</div>
         </details>
       </div>`);
     }
-  }
-  // Direct sequence links (P155 follows / P156 followed by)
-  const seq = hierarchy?.sequence || {};
-  const seqLines = [];
-  if (seq.previous?.id) {
-    const pHref = formatEntityPath(seq.previous.id, { slug: buildEntitySlug(seq.previous.label || seq.previous.id) });
-    seqLines.push(`<p class="seq-line"><strong>Follows:</strong> <a href="${escHtml(pHref)}">${escHtml(seq.previous.label || seq.previous.id)}</a></p>`);
-  }
-  if (seq.next?.id) {
-    const nHref = formatEntityPath(seq.next.id, { slug: buildEntitySlug(seq.next.label || seq.next.id) });
-    seqLines.push(`<p class="seq-line"><strong>Followed by:</strong> <a href="${escHtml(nHref)}">${escHtml(seq.next.label || seq.next.id)}</a></p>`);
-  }
-  if (seqLines.length > 0 && parts.length === 0) {
-    parts.push(`<div class="prop-section">
-      <details class="series-details" open>
-        <summary><span class="summary-left">Series &amp; Sequencing</span><span class="chevron">▼</span></summary>
-        <div class="series-body">${seqLines.join('')}</div>
+  } else if (directSeqHtml) {
+    sections.push(`<div class="prop-section">
+      <details class="series-details"${seriesOpenAttr}>
+        <summary><span class="summary-left">Sequencing</span><span class="chevron">▼</span></summary>
+        <div class="series-body">${directSeqHtml}</div>
       </details>
     </div>`);
-  } else if (seqLines.length > 0 && parts.length > 0) {
-    parts.push(`<div class="prop-section"><div class="series-body">${seqLines.join('')}</div></div>`);
   }
 
-  if (parts.length === 0) {
-    return renderStandalonePartonomyHtml();
-  }
-  return parts.join('');
+  const toggleBtn = interactive
+    ? `<button type="button" class="btn-ghost" onclick="toggleDetails('seriesContainer', this)">collapse all</button>`
+    : (expandToggleHref
+        ? `<a class="btn-ghost" href="${escHtml(expandToggleHref)}" rel="nofollow">${expandMode === 'none' ? 'expand all' : 'collapse all'}</a>`
+        : '');
+
+  return `<div id="seriesContainer" class="series-sections">
+    <div class="properties-toolbar">
+      <span class="section-label">Series / Sequencing / Parts${metaBarHtml}</span>
+      ${toggleBtn}
+    </div>
+    ${sections.join('')}
+  </div>`;
 }
