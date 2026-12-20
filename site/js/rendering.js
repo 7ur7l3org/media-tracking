@@ -660,26 +660,71 @@ async function renderEntity(entity, qid, updateHistory = true) {
           return;
         }
         // When upgrading an already-painted SSR poster, preload & decode the new artwork in memory first
-        // so the poster & backdrop swap cleanly in one frame with zero blank flash!
+        // and crossfade smoothly over the existing poster & backdrop (zero blank flash, zero harsh cut!).
         if (existingImg) {
           await Promise.all([
             preloadImg(cover.thumbUrl),
             bgUrl && bgUrl !== cover.thumbUrl ? preloadImg(bgUrl) : Promise.resolve(),
           ]);
           if (token !== activeRenderToken) return;
-        }
-        bg.style.backgroundImage = `url("${bgUrl.replace(/"/g, '\\"')}")`;
-        hero.classList.add('has-cover');
-        if (!cover.backgroundUrl) hero.classList.add('poster-only-bg');
-        else hero.classList.remove('poster-only-bg');
-        if (existingImg && cover.thumbUrl) {
-          existingImg.src = cover.thumbUrl;
-          const existingLink = existingImg.closest('a');
-          if (existingLink) {
-            existingLink.href = cover.fullUrl || cover.thumbUrl;
-            existingLink.title = `Cover art (${cover.source || 'cover'})`;
+
+          const posterWrap = existingImg.closest('.entity-hero-poster-wrap');
+          const bgOverlay = bgUrl ? document.createElement('div') : null;
+          if (bgOverlay) {
+            bgOverlay.className = 'entity-hero-bg';
+            bgOverlay.style.backgroundImage = `url("${bgUrl.replace(/"/g, '\\"')}")`;
+            if (cover.backgroundUrl) {
+              bgOverlay.style.inset = '0';
+              bgOverlay.style.filter = 'brightness(0.35) saturate(0.7)';
+            }
+            bgOverlay.style.opacity = '0';
+            bgOverlay.style.transition = 'opacity 0.24s ease';
+            bg.insertAdjacentElement('afterend', bgOverlay);
           }
+          const imgOverlay = (posterWrap && cover.thumbUrl) ? document.createElement('img') : null;
+          if (imgOverlay) {
+            posterWrap.style.position = 'relative';
+            imgOverlay.src = cover.thumbUrl;
+            imgOverlay.alt = '';
+            imgOverlay.setAttribute('aria-hidden', 'true');
+            imgOverlay.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity 0.24s ease;pointer-events:none;';
+            posterWrap.appendChild(imgOverlay);
+          }
+
+          await new Promise(resolve => {
+            requestAnimationFrame(() => {
+              requestAnimationFrame(() => {
+                if (bgOverlay) bgOverlay.style.opacity = '1';
+                if (imgOverlay) imgOverlay.style.opacity = '1';
+                setTimeout(resolve, 260);
+              });
+            });
+          });
+          if (token !== activeRenderToken) {
+            bgOverlay?.remove();
+            imgOverlay?.remove();
+            return;
+          }
+
+          bg.style.backgroundImage = `url("${bgUrl.replace(/"/g, '\\"')}")`;
+          hero.classList.add('has-cover');
+          if (!cover.backgroundUrl) hero.classList.add('poster-only-bg');
+          else hero.classList.remove('poster-only-bg');
+          if (cover.thumbUrl) {
+            existingImg.src = cover.thumbUrl;
+            const existingLink = existingImg.closest('a');
+            if (existingLink) {
+              existingLink.href = cover.fullUrl || cover.thumbUrl;
+              existingLink.title = `Cover art (${cover.source || 'cover'})`;
+            }
+          }
+          bgOverlay?.remove();
+          imgOverlay?.remove();
         } else {
+          bg.style.backgroundImage = `url("${bgUrl.replace(/"/g, '\\"')}")`;
+          hero.classList.add('has-cover');
+          if (!cover.backgroundUrl) hero.classList.add('poster-only-bg');
+          else hero.classList.remove('poster-only-bg');
           slot.innerHTML = cover.thumbUrl
             ? window.yew.render.renderCoverArtSlotHtml(cover, label, qid)
             : `<div class="poster-placeholder">no poster</div>`;
