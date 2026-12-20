@@ -18,6 +18,21 @@ import {
 } from '../site/js/yew/ssr.js';
 
 const EDGE_TTL_SECONDS = 7 * 24 * 3600; // 7 days in edge cache, always revalidated via waitUntil
+let _cachedBuildInfo = null;
+
+async function getBuildInfo(context, url) {
+  if (_cachedBuildInfo) return _cachedBuildInfo;
+  try {
+    if (context.env?.ASSETS?.fetch) {
+      const res = await context.env.ASSETS.fetch(new Request(new URL('/build-info.json', url.origin)));
+      if (res.ok) {
+        _cachedBuildInfo = await res.json();
+        return _cachedBuildInfo;
+      }
+    }
+  } catch {}
+  return null;
+}
 
 function makeServices() {
   const transport = createTransport({
@@ -205,6 +220,7 @@ export async function onRequest(context) {
       currentPath: activePath,
       noIndex: noJsPreview || Boolean(expandMode),
     });
+    const buildInfo = await getBuildInfo(context, url);
     const body = renderSsrBody(bundle, {
       origin: url.origin,
       currentPath: activePath,
@@ -212,6 +228,7 @@ export async function onRequest(context) {
       preserveParams: url.search,
       timeZone: request.cf?.timezone || 'UTC',
       expandMode,
+      buildInfo,
     });
 
     const shell = await fetchIndexShell(context, url);

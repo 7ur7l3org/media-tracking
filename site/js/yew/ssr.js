@@ -397,6 +397,7 @@ export function renderSsrBody(bundle, {
   preserveParams = null,
   timeZone = 'UTC',
   expandMode = '',
+  buildInfo = null,
 } = {}) {
   const activePath = currentPath || bundle.canonicalPath;
   const partRefs = bundle.hierarchy
@@ -452,7 +453,17 @@ export function renderSsrBody(bundle, {
     ${propsHtml ? `<div id="propertiesSlot">${propsHtml}</div>` : ''}
     ${partonomyHtml ? `<div id="seriesSlot">${partonomyHtml}</div>` : ''}
   </div>`;
-  const footerHtml = `<p class="small-id ssr-freshness-note">SSR · ${escHtml(freshness)} · <a href="${escHtml(refreshHref)}" rel="nofollow">refresh</a></p>`;
+  const buildBits = buildInfo
+    ? [
+        buildInfo.time ? `version: ${escHtml(buildInfo.time)}` : '',
+        buildInfo.fingerprint ? `sha: ${escHtml(buildInfo.fingerprint)}` : '',
+        buildInfo.commit ? `commit: ${escHtml(buildInfo.commit)}` : '',
+      ].filter(Boolean).join(' · ')
+    : '';
+  const footerHtml = `<div class="ssr-freshness-note">
+    ${buildBits ? `<div class="yew-version-colophon">${buildBits}</div>` : ''}
+    <div class="small-id">ssr · ${escHtml(freshness)} · <a href="${escHtml(refreshHref)}" rel="nofollow">refresh</a></div>
+  </div>`;
 
   return { heroHtml, infoHtml, footerHtml };
 }
