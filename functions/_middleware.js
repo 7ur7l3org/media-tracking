@@ -147,6 +147,7 @@ export async function onRequest(context) {
 
   const forceRefresh = url.searchParams.get('refresh') === '1';
   const noJsPreview = url.searchParams.get('nojs') === '1';
+  const expandAll = url.searchParams.get('expand') === 'all';
 
   try {
     let targetQid = route.rootQid;
@@ -201,7 +202,7 @@ export async function onRequest(context) {
     const head = buildHeadTags(bundle, {
       origin: url.origin,
       currentPath: activePath,
-      noIndex: noJsPreview,
+      noIndex: noJsPreview || expandAll,
     });
     const body = renderSsrBody(bundle, {
       origin: url.origin,
@@ -209,6 +210,7 @@ export async function onRequest(context) {
       cachedAgeMs: ageMs,
       preserveParams: url.search,
       timeZone: request.cf?.timezone || 'UTC',
+      expandAll,
     });
 
     const shell = await fetchIndexShell(context, url);

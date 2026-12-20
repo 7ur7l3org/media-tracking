@@ -396,6 +396,7 @@ export function renderSsrBody(bundle, {
   cachedAgeMs = null,
   preserveParams = null,
   timeZone = 'UTC',
+  expandAll = false,
 } = {}) {
   const activePath = currentPath || bundle.canonicalPath;
   const partRefs = bundle.hierarchy
@@ -421,6 +422,13 @@ export function renderSsrBody(bundle, {
     isSsr: true,
   }) + `<div id="entityRefsBar" class="entity-refs-bar">${renderRefsBarInnerHtml({ allRefs, origin, interactive: false })}</div>`;
 
+  const expandParams = new URLSearchParams(preserveParams || '');
+  expandParams.delete('refresh');
+  if (expandAll) expandParams.delete('expand');
+  else expandParams.set('expand', 'all');
+  const expandQs = expandParams.toString();
+  const expandToggleHref = `${activePath}${expandQs ? '?' + expandQs : ''}`;
+
   const propsHtml = (bundle.propertyRows?.length > 0)
     ? renderPropertySectionsHtml({
         propertyRows: bundle.propertyRows,
@@ -428,6 +436,8 @@ export function renderSsrBody(bundle, {
         closureMapping: bundle.closureMapping || {},
         itemLabels: bundle.itemLabels || {},
         interactive: false,
+        expandAll,
+        expandToggleHref,
       })
     : '';
 

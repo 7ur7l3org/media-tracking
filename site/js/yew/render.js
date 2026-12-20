@@ -133,6 +133,8 @@ export function renderPropertySectionsHtml({
   closureMapping = {},
   itemLabels = {},
   interactive = true,
+  expandAll = false,
+  expandToggleHref = '',
 } = {}) {
   const grouped = { creative: [], authority: [], misc: [] };
   for (const row of propertyRows) {
@@ -151,7 +153,9 @@ export function renderPropertySectionsHtml({
 
   const expandAllBtn = interactive
     ? `<button type="button" class="btn-ghost" onclick="toggleDetails('propertiesContainer', this)">expand all</button>`
-    : '';
+    : (expandToggleHref
+        ? `<a class="btn-ghost" href="${escHtml(expandToggleHref)}" rel="nofollow">${expandAll ? 'collapse all' : 'expand all'}</a>`
+        : '');
 
   let html = `<div id="propertiesContainer" class="properties-sections">
       <div class="properties-toolbar">
@@ -208,8 +212,9 @@ export function renderPropertySectionsHtml({
     const extraRows = hasMore ? rows.slice(previewLimit) : [];
     const hiddenCount = extraRows.length;
 
+    const isOpen = expandAll || defaultOpen;
     let sec = `<div class="prop-section prop-section-${groupId}">
-        <details class="group-details is-expanded"${defaultOpen ? ' open' : ''}>
+        <details class="group-details is-expanded"${isOpen ? ' open' : ''}>
           <summary>
             <span class="summary-left">
               <span class="section-label">${escHtml(groupTitle)}</span>
@@ -219,7 +224,7 @@ export function renderPropertySectionsHtml({
           </summary>
           <table>${headRows.map(renderRow).join('')}</table>`;
     if (hasMore) {
-      sec += `<details class="prop-more-details">
+      sec += `<details class="prop-more-details"${expandAll ? ' open' : ''}>
         <summary class="show-more-btn">Show all ${count} properties (+${hiddenCount}) ↓</summary>
         <table>${extraRows.map(renderRow).join('')}</table>
       </details>`;

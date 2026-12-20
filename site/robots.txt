@@ -9,3 +9,4 @@ Disallow: /magic/
 Disallow: /*?q=
 Disallow: /*?refresh=
 Disallow: /*?nojs=
+Disallow: /*?expand=
