@@ -18,8 +18,9 @@ async function syncOnPageLoad() {
     console.error("Sync failed:", error);
   }
 }
-function whenBodyReady(fn) {
-  if (document.getElementById('infoDisplay') || document.readyState !== 'loading') {
+// Boot immediately (don't wait for #infoDisplay or </html> during streamed SSR — #heroSlot / document.body is already in Packet 1!)
+function whenDocumentBodyReady(fn) {
+  if (document.body || document.readyState !== 'loading') {
     fn();
     return;
   }
@@ -31,13 +32,13 @@ function whenBodyReady(fn) {
     fn();
   };
   const obs = new MutationObserver(() => {
-    if (document.getElementById('infoDisplay')) run();
+    if (document.body) run();
   });
-  obs.observe(document.documentElement, { childList: true, subtree: true });
+  obs.observe(document.documentElement, { childList: true });
   document.addEventListener('DOMContentLoaded', run, { once: true });
 }
 
-whenBodyReady(() => queueMicrotask(syncOnPageLoad));
+whenDocumentBodyReady(() => queueMicrotask(syncOnPageLoad));
 
 function getParsedCurrentRoute() {
   if (window.yew?.router?.parseRoute) {
@@ -342,7 +343,7 @@ window.addEventListener('popstate', function(event) {
   navigateFromUrl();
 });
 
-whenBodyReady(navigateFromUrl);
+whenDocumentBodyReady(navigateFromUrl);
 
 // Listen for backend updates to refresh user tracking details without re-fetching Wikidata/SPARQL
 document.addEventListener('backendUpdated', () => {

@@ -560,13 +560,73 @@ async function renderEntity(entity, qid, updateHistory = true) {
   document.getElementById("searchDetails").removeAttribute("open");
 
   // Paint full-bleed hero at y=0 (in #heroSlot if present) + user tracking immediately!
-  // If Edge SSR already rendered this page, preserve its #heroSlot poster and #propertiesSlot/#seriesSlot
+  // If Edge SSR already rendered this page (or is mid-stream!), preserve its #heroSlot poster and #propertiesSlot/#seriesSlot
   // in-place until async client slots finish so page height never collapses (fixes Back-button scroll jumps & flicker!).
   const heroSlot = document.getElementById('heroSlot');
-  const infoDisplay = document.getElementById('infoDisplay');
+  let infoDisplay = document.getElementById('infoDisplay');
   const ssrHero = heroSlot?.querySelector('#entityHero[data-ssr="1"]');
+
+  // During streamed SSR, Flush 1 may buffer <section id="infoDisplay"> in Cloudflare's edge compressor
+  // while #heroSlot + <head> scripts are ALREADY live. Create #infoDisplay immediately so Tracking + JS/IDB
+  // paint right away, and watch document.body to reconcile the streamed SSR #infoDisplay when it arrives!
+  if (!infoDisplay && heroSlot && document.body) {
+    infoDisplay = document.createElement('section');
+    infoDisplay.id = 'infoDisplay';
+    infoDisplay.className = 'result';
+    infoDisplay.setAttribute('data-js-created', '1');
+    const anchor = document.getElementById('gitSyncStatus') || heroSlot;
+    anchor.insertAdjacentElement('afterend', infoDisplay);
+
+    if (!document.body._ssrInfoReconciler) {
+      const adoptFromStreamed = (streamedInfo) => {
+        if (!streamedInfo || streamedInfo === infoDisplay) return;
+        streamedInfo.style.display = 'none';
+        const syncSlot = (slotId) => {
+          const incoming = streamedInfo.querySelector(`#${slotId}`);
+          const active = infoDisplay.querySelector(`#${slotId}`);
+          if (!incoming || !active) return;
+          if (active.getAttribute('data-js-ready') === '1') {
+            incoming.remove();
+          } else if (incoming.children.length > 0 && active.children.length === 0) {
+            active.innerHTML = incoming.innerHTML;
+            incoming.remove();
+          }
+        };
+        syncSlot('propertiesSlot');
+        syncSlot('seriesSlot');
+        const innerObs = new MutationObserver(() => {
+          syncSlot('propertiesSlot');
+          syncSlot('seriesSlot');
+        });
+        innerObs.observe(streamedInfo, { childList: true, subtree: true });
+        document.addEventListener('DOMContentLoaded', () => {
+          innerObs.disconnect();
+          syncSlot('propertiesSlot');
+          syncSlot('seriesSlot');
+          streamedInfo.remove();
+        }, { once: true });
+      };
+
+      const bodyObs = new MutationObserver((mutations) => {
+        for (const m of mutations) {
+          for (const node of m.addedNodes) {
+            if (node && node.nodeType === 1 && node.id === 'infoDisplay' && node !== infoDisplay) {
+              adoptFromStreamed(node);
+            }
+          }
+        }
+      });
+      bodyObs.observe(document.body, { childList: true });
+      document.body._ssrInfoReconciler = bodyObs;
+      document.addEventListener('DOMContentLoaded', () => {
+        bodyObs.disconnect();
+        document.body._ssrInfoReconciler = null;
+      }, { once: true });
+    }
+  }
+
   const ssrContent = infoDisplay?.querySelector('.ssr-content[data-ssr="1"]');
-  const isHydratingSameSsr = Boolean(ssrHero && ssrContent && !updateHistory);
+  const isHydratingSameSsr = Boolean(ssrHero && !updateHistory && (ssrContent || infoDisplay?.getAttribute('data-js-created') === '1'));
 
   if (heroSlot) {
     if (!isHydratingSameSsr) {
@@ -575,7 +635,7 @@ async function renderEntity(entity, qid, updateHistory = true) {
       ssrHero.removeAttribute('data-ssr');
     }
     document.body.classList.add('has-entity');
-    if (isHydratingSameSsr) {
+    if (isHydratingSameSsr && ssrContent) {
       // Mount Tracking panel at the top of #infoDisplay WITHOUT wiping .ssr-content!
       // Keeping .ssr-content intact lets a still-open SSR HTTP stream (Flush 2/3) race cleanly against JS/IndexedDB.
       let backendEl = document.getElementById('backendDetailsContainer');
@@ -640,13 +700,13 @@ async function renderEntity(entity, qid, updateHistory = true) {
           }
         }
       } catch {}
-    } else {
+    } else if (infoDisplay) {
       infoDisplay.innerHTML =
         `<div id="backendDetailsContainer">${backendSection}</div>` +
         `<div id="propertiesSlot"></div>` +
         `<div id="seriesSlot"></div>`;
     }
-  } else {
+  } else if (infoDisplay) {
     infoDisplay.innerHTML =
       headerHtml +
       refsBarHtml +
