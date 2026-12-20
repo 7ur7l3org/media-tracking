@@ -8,3 +8,4 @@ Disallow: /test.html
 Disallow: /magic/
 Disallow: /*?q=
 Disallow: /*?refresh=
+Disallow: /*?nojs=

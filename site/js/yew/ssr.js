@@ -466,8 +466,8 @@ export function renderSsrBody(bundle, {
   const hasCoverCls = coverUrl ? ' has-cover poster-only-bg' : '';
   const bgStyle = coverUrl ? ` style="background-image:url('${escHtml(coverUrl)}')"` : '';
   const posterHtml = coverUrl
-    ? `<img src="${escHtml(coverUrl)}" alt="${escHtml(bundle.label)}" loading="eager">`
-    : `<div class="poster-placeholder"><span>${escHtml(bundle.qid)}</span></div>`;
+    ? `<div class="entity-hero-poster-slot"><div class="entity-hero-poster-wrap"><img class="entity-hero-poster" src="${escHtml(coverUrl)}" alt="${escHtml(bundle.label)}" loading="eager"></div></div>`
+    : `<div class="entity-hero-poster-slot"><div class="poster-placeholder"><span>${escHtml(bundle.qid)}</span></div></div>`;
   const artBadge = bundle.cover?.source
     ? `<a class="hero-art-source" href="${escHtml(bundle.cover.sourceUrl || '#')}" target="_blank" rel="noopener">art: ${escHtml(bundle.cover.source)} ↗</a>`
     : '';
@@ -484,7 +484,7 @@ export function renderSsrBody(bundle, {
   const heroHtml = `<div id="entityHero" class="entity-hero${hasCoverCls}" data-ssr="1">
     <div id="entityHeroBg" class="entity-hero-bg"${bgStyle}></div>
     <div class="entity-hero-inner">
-      <div class="entity-hero-poster-wrap">${posterHtml}</div>
+      ${posterHtml}
       <div class="entity-hero-text">
         <span class="qid-badge">
           <a href="https://www.wikidata.org/wiki/${escHtml(bundle.qid)}" target="_blank" rel="noopener">${escHtml(bundle.qid)}</a>

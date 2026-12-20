@@ -146,6 +146,7 @@ export async function onRequest(context) {
   }
 
   const forceRefresh = url.searchParams.get('refresh') === '1';
+  const noJsPreview = url.searchParams.get('nojs') === '1';
 
   try {
     let targetQid = route.rootQid;
@@ -200,7 +201,7 @@ export async function onRequest(context) {
     const head = buildHeadTags(bundle, {
       origin: url.origin,
       currentPath: activePath,
-      noIndex: false,
+      noIndex: noJsPreview,
     });
     const body = renderSsrBody(bundle, {
       currentPath: activePath,
@@ -208,7 +209,7 @@ export async function onRequest(context) {
     });
 
     const shell = await fetchIndexShell(context, url);
-    const rewritten = new HTMLRewriter()
+    let rewriter = new HTMLRewriter()
       .on('html', {
         element(el) {
           el.setAttribute('data-has-entity', '1');
@@ -233,8 +234,17 @@ export async function onRequest(context) {
         element(el) {
           el.setInnerContent(body.infoHtml, { html: true });
         },
-      })
-      .transform(shell);
+      });
+    if (noJsPreview) {
+      rewriter = rewriter.on('script', {
+        element(el) {
+          if (el.getAttribute('type') !== 'application/ld+json') {
+            el.remove();
+          }
+        },
+      });
+    }
+    const rewritten = rewriter.transform(shell);
 
     const headers = new Headers(rewritten.headers);
     headers.set('X-Yew-Ssr-Cache', cacheStatus);
