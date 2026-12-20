@@ -8,9 +8,13 @@
 const RESERVED_TOP_SEGMENTS = new Set([
   'index.html',
   'queues.html',
+  'queues',
   'consumptions.html',
+  'consumptions',
   'settings.html',
+  'settings',
   'test.html',
+  'test',
   'api',
   'js',
   'external',
@@ -18,6 +22,7 @@ const RESERVED_TOP_SEGMENTS = new Set([
   'build-info.json',
   'styles.css',
   'opensearch.xml',
+  'robots.txt',
 ]);
 
 export function slugify(text, maxLen = 60) {

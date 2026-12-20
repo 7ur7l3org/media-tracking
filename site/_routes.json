@@ -11,8 +11,12 @@
     "/robots.txt",
     "/favicon.ico",
     "/settings.html",
+    "/settings",
     "/queues.html",
+    "/queues",
     "/consumptions.html",
-    "/test.html"
+    "/consumptions",
+    "/test.html",
+    "/test"
   ]
 }
