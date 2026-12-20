@@ -564,12 +564,16 @@ async function renderEntity(entity, qid, updateHistory = true) {
       const backendEl = document.createElement('div');
       backendEl.id = 'backendDetailsContainer';
       backendEl.innerHTML = backendSection;
+      const wasScrolledDown = window.scrollY > 200;
       infoDisplay.innerHTML = '';
       infoDisplay.appendChild(backendEl);
       if (existingProps) infoDisplay.appendChild(existingProps);
       else { const p = document.createElement('div'); p.id = 'propertiesSlot'; infoDisplay.appendChild(p); }
       if (existingSeries) infoDisplay.appendChild(existingSeries);
       else { const s = document.createElement('div'); s.id = 'seriesSlot'; infoDisplay.appendChild(s); }
+      if (wasScrolledDown && backendEl.offsetHeight > 0) {
+        window.scrollBy(0, backendEl.offsetHeight);
+      }
     } else {
       infoDisplay.innerHTML =
         `<div id="backendDetailsContainer">${backendSection}</div>` +
