@@ -157,9 +157,25 @@ function extractSchemaTypeFromP1709(qids, entitiesMap) {
  * in a single SPARQL query (unlimited depth, zero hop cap, zero hardcoded QIDs), then runs a local
  * in-memory BFS from P31 to pick the nearest / most specific Schema.org class.
  */
-async function resolveSchemaAndOgType(p31Ids, { sparql = null, fetchJson = null } = {}) {
+async function resolveSchemaAndOgType(p31Ids, { sparql = null, fetchJson = null, schemaTypeCache = null } = {}) {
   const roots = (p31Ids || []).filter(q => /^Q\d+$/.test(q));
   if (!roots.length) return { schemaType: 'Thing', ogType: 'website' };
+
+  const cacheKey = roots.join(',');
+  if (schemaTypeCache?.get) {
+    try {
+      const hit = await schemaTypeCache.get(cacheKey);
+      if (hit?.schemaType) return hit;
+    } catch {}
+  }
+
+  const finish = (schemaType) => {
+    const out = { schemaType, ogType: ogTypeFromSchemaType(schemaType) };
+    if (schemaTypeCache?.set) {
+      Promise.resolve(schemaTypeCache.set(cacheKey, out)).catch(() => {});
+    }
+    return out;
+  };
 
   if (sparql?.select) {
     try {
@@ -197,8 +213,7 @@ SELECT DISTINCT ?node ?parent ?schema WHERE {
       while (queue.length > 0) {
         const cur = queue.shift();
         if (schemas.has(cur)) {
-          const schemaType = schemas.get(cur);
-          return { schemaType, ogType: ogTypeFromSchemaType(schemaType) };
+          return finish(schemas.get(cur));
         }
         for (const p of (parents.get(cur) || [])) {
           if (!visited.has(p)) {
@@ -207,7 +222,7 @@ SELECT DISTINCT ?node ?parent ?schema WHERE {
           }
         }
       }
-      return { schemaType: 'Thing', ogType: 'website' };
+      return finish('Thing');
     } catch {
       // Fall through to wbgetentities BFS if SPARQL is unavailable
     }
@@ -222,7 +237,7 @@ SELECT DISTINCT ?node ?parent ?schema WHERE {
       batch.forEach(q => visited.add(q));
       const ents = await fetchBatchedEntities(batch, 'claims', fetchJson).catch(() => ({}));
       const found = extractSchemaTypeFromP1709(batch, ents);
-      if (found) return { schemaType: found, ogType: ogTypeFromSchemaType(found) };
+      if (found) return finish(found);
       const next = [];
       for (const q of batch) {
         for (const c of (ents?.[q]?.claims?.P279 || [])) {
@@ -235,7 +250,7 @@ SELECT DISTINCT ?node ?parent ?schema WHERE {
       frontier = next;
     }
   }
-  return { schemaType: 'Thing', ogType: 'website' };
+  return finish('Thing');
 }
 
 export function formatSnapshotTimestamp(ts, timeZone = 'UTC') {
@@ -273,6 +288,7 @@ export async function fetchPublicEntityBundle(qid, {
   transport = null,
   sparql = null,
   hierarchyService = null,
+  schemaTypeCache = null,
 } = {}) {
   const cleanQid = String(qid || '').trim().toUpperCase();
   const fetchJson = async (url, timeoutMs = 10000) => {
@@ -335,7 +351,7 @@ export async function fetchPublicEntityBundle(qid, {
       ? hierarchyService.getPropertyClosure(allPids).catch(() => ({ data: {} }))
       : Promise.resolve({ data: {} }),
     fetchBatchedEntities(Array.from(refQids).slice(0, 200), 'labels', fetchJson),
-    resolveSchemaAndOgType(p31Ids, { sparql, fetchJson }).catch(() => ({ schemaType: 'Thing', ogType: 'website' })),
+    resolveSchemaAndOgType(p31Ids, { sparql, fetchJson, schemaTypeCache }).catch(() => ({ schemaType: 'Thing', ogType: 'website' })),
   ]);
 
   const closureMapping = closureRes?.data || closureRes || {};

@@ -52,9 +52,32 @@ async function getBundleWithEdgeSwr(qid, context, { forceRefresh = false } = {})
   const cache = typeof caches !== 'undefined' ? caches.default : null;
   const cacheKey = new Request(`https://yew-edge-cache.internal/ssr-bundle/v3/${qid}`, { method: 'GET' });
 
+  const schemaTypeCache = cache
+    ? {
+        async get(key) {
+          if (forceRefresh) return null;
+          const req = new Request(`https://yew-edge-cache.internal/schema-type/v1/${encodeURIComponent(key)}`, { method: 'GET' });
+          const hit = await cache.match(req);
+          return hit ? hit.json() : null;
+        },
+        async set(key, val) {
+          const req = new Request(`https://yew-edge-cache.internal/schema-type/v1/${encodeURIComponent(key)}`, { method: 'GET' });
+          const resp = new Response(JSON.stringify(val), {
+            headers: {
+              'Content-Type': 'application/json; charset=utf-8',
+              'Cache-Control': 'public, max-age=2592000', // 30 days
+            },
+          });
+          const p = cache.put(req, resp);
+          if (context?.waitUntil) context.waitUntil(p);
+          else await p;
+        },
+      }
+    : null;
+
   const fetchAndStore = async () => {
     const { transport, sparql, hierarchyService } = makeServices();
-    const bundle = await fetchPublicEntityBundle(qid, { transport, sparql, hierarchyService });
+    const bundle = await fetchPublicEntityBundle(qid, { transport, sparql, hierarchyService, schemaTypeCache });
     if (cache && bundle && bundle.status === 'ok') {
       const stored = { ...bundle, _edgeStoredAt: Date.now() };
       const resp = new Response(JSON.stringify(stored), {
