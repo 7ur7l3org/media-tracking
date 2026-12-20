@@ -285,3 +285,43 @@ Deno.test('magic resolver normalizes inputs, classifies URLs/IDs safely, and sco
   const rMagic = parseRoute('/magic/tt0168366', '');
   assert(rMagic.kind === 'magic' && rMagic.raw === 'tt0168366', `bad /magic route: ${JSON.stringify(rMagic)}`);
 });
+
+
+import { buildHeadTags, renderSsrBody, formatRelativeAge } from '../site/js/yew/ssr.js';
+
+Deno.test('ssr.js generates canonical, OpenGraph, JSON-LD, and No-JS HTML cleanly', () => {
+  const bundle = {
+    status: 'ok',
+    qid: 'Q107107865',
+    label: 'Drive My Car',
+    description: '2021 film directed by Ryusuke Hamaguchi',
+    aliases: ['Doraibu Mai Kā'],
+    year: '2021',
+    canonicalSlug: 'drive-my-car-2021',
+    canonicalPath: '/drive-my-car-2021.Q107107865',
+    cover: { url: 'https://upload.wikimedia.org/example.jpg', source: 'wikipedia', sourceUrl: 'https://en.wikipedia.org/wiki/Drive_My_Car_(film)' },
+    properties: [
+      { id: 'P57', label: 'director', values: [{ kind: 'qid', qid: 'Q11558301', label: 'Ryusuke Hamaguchi' }] },
+      { id: 'P136', label: 'genre', values: [{ kind: 'qid', qid: 'Q130232', label: 'drama film' }] },
+    ],
+    externalLinks: [
+      { id: 'P345', label: 'IMDb', value: 'tt14039582', url: 'https://www.imdb.com/title/tt14039582/' },
+    ],
+    sameAs: ['https://www.wikidata.org/entity/Q107107865', 'https://www.imdb.com/title/tt14039582/'],
+    schemaType: 'Movie',
+    ogType: 'video.movie',
+    hierarchy: null,
+  };
+
+  const head = buildHeadTags(bundle, { origin: 'https://ueue.7ur.it', currentPath: '/drive-my-car-2021.Q107107865' });
+  assert(head.title === 'Drive My Car (2021) — ueue', `bad title: ${head.title}`);
+  assert(head.canonicalUrl === 'https://ueue.7ur.it/drive-my-car-2021.Q107107865', `bad canonical: ${head.canonicalUrl}`);
+  assert(head.headHtml.includes('property="og:image"'), 'missing og:image');
+  assert(head.headHtml.includes('application/ld+json'), 'missing json-ld');
+  assert(head.jsonLd['@type'] === 'Movie' && head.jsonLd.director?.[0]?.name === 'Ryusuke Hamaguchi', 'bad json-ld director');
+
+  const body = renderSsrBody(bundle, { currentPath: '/drive-my-car-2021.Q107107865', cachedAgeMs: 120000 });
+  assert(body.heroHtml.includes('data-ssr="1"') && body.heroHtml.includes('Drive My Car'), 'missing SSR hero');
+  assert(body.infoHtml.includes('Ryusuke Hamaguchi') && body.infoHtml.includes('cached 2m ago') && body.infoHtml.includes('?refresh=1'), 'missing SSR info/freshness');
+  assert(formatRelativeAge(3 * 3600 * 1000) === '3h ago', 'bad relative age');
+});

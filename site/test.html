@@ -200,5 +200,92 @@
       statusText.textContent = `Caches cleared: ${res.join(', ')}`;
     });
   </script>
+
+  <section style="max-width:1100px;margin:1.5rem auto;padding:1rem;border:1px solid var(--border,#333);border-radius:8px;">
+    <h2 style="margin-top:0;">Embed &amp; SSR Inspector</h2>
+    <p style="font-size:0.85rem;color:var(--muted,#999);margin-top:0;">Fetches any path on this origin as raw HTML (no JS execution) to preview Discord/OpenGraph cards, Google Search snippets, JSON-LD, and edge SSR cache headers.</p>
+    <div style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;margin-bottom:0.75rem;">
+      <input id="ssrPathInput" type="text" value="/drive-my-car-2021.Q107107865" style="flex:1 1 280px;padding:0.4rem 0.6rem;font-family:monospace;">
+      <button type="button" id="ssrInspectBtn">Inspect SSR</button>
+      <button type="button" id="ssrRefreshBtn">Inspect (?refresh=1)</button>
+    </div>
+    <div id="ssrExternalLinks" style="display:flex;flex-wrap:wrap;gap:0.5rem;font-size:0.82rem;margin-bottom:0.75rem;"></div>
+    <div id="ssrPreviewOut" style="font-size:0.86rem;"></div>
+  </section>
+
+  <script type="module">
+    const pathInput = document.getElementById('ssrPathInput');
+    const outEl = document.getElementById('ssrPreviewOut');
+    const extEl = document.getElementById('ssrExternalLinks');
+    const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+    async function inspectPath(refresh = false) {
+      let p = (pathInput.value || '').trim() || '/drive-my-car-2021.Q107107865';
+      if (!p.startsWith('/')) p = '/' + p;
+      const fullUrl = `${location.origin}${p}`;
+      extEl.innerHTML = [
+        `<a href="https://www.opengraph.xyz/url/${encodeURIComponent(fullUrl)}" target="_blank" rel="noopener">OpenGraph.xyz ↗</a>`,
+        `<a href="https://metatags.io/?url=${encodeURIComponent(fullUrl)}" target="_blank" rel="noopener">MetaTags.io ↗</a>`,
+        `<a href="https://search.google.com/test/rich-results?url=${encodeURIComponent(fullUrl)}" target="_blank" rel="noopener">Google Rich Results Test ↗</a>`,
+      ].join(' · ');
+
+      outEl.innerHTML = `<p class="small-id">Fetching raw HTML for <code>${esc(p)}</code>…</p>`;
+      const fetchUrl = refresh ? `${p}${p.includes('?') ? '&' : '?'}refresh=1` : p;
+      const t0 = performance.now();
+      try {
+        const res = await fetch(fetchUrl, { redirect: 'follow' });
+        const ms = Math.round(performance.now() - t0);
+        const html = await res.text();
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const getMeta = (sel) => doc.querySelector(sel)?.getAttribute('content') || '';
+        const title = doc.querySelector('title')?.textContent || '';
+        const canonical = doc.querySelector('link[rel="canonical"]')?.getAttribute('href') || '';
+        const desc = getMeta('meta[name="description"]');
+        const ogTitle = getMeta('meta[property="og:title"]');
+        const ogDesc = getMeta('meta[property="og:description"]');
+        const ogImg = getMeta('meta[property="og:image"]');
+        const ogType = getMeta('meta[property="og:type"]');
+        const robots = getMeta('meta[name="robots"]');
+        const ldScripts = [...doc.querySelectorAll('script[type="application/ld+json"]')].map(s => s.textContent.trim());
+        const cacheHdr = res.headers.get('X-Yew-Ssr-Cache') || 'none';
+        const hasSsrHero = Boolean(doc.querySelector('#heroSlot [data-ssr="1"]'));
+        const hasSsrBody = Boolean(doc.querySelector('#infoDisplay [data-ssr="1"]'));
+
+        outEl.innerHTML = `
+          <div style="margin-bottom:0.75rem;font-family:monospace;font-size:0.8rem;">
+            HTTP <strong>${res.status}</strong> · final URL: <code>${esc(res.url)}</code> · X-Yew-Ssr-Cache: <strong>${esc(cacheHdr)}</strong> · ${ms}ms · SSR hero: ${hasSsrHero ? '✅' : '❌'} · SSR body: ${hasSsrBody ? '✅' : '❌'}${robots ? ` · robots: <code>${esc(robots)}</code>` : ''}
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:0.9rem;margin-bottom:0.9rem;">
+            <div style="padding:0.75rem;border:1px solid var(--border,#333);border-radius:6px;">
+              <div style="font-size:0.72rem;text-transform:uppercase;opacity:0.65;margin-bottom:0.35rem;">Google Search Preview</div>
+              <div style="font-size:0.75rem;color:#8ab4f8;">${esc(canonical || res.url)}</div>
+              <div style="font-size:1.05rem;font-weight:600;margin:0.15rem 0;">${esc(title)}</div>
+              <div style="font-size:0.82rem;opacity:0.85;">${esc(desc)}</div>
+            </div>
+            <div style="padding:0.75rem;border:1px solid var(--border,#333);border-left:3px solid #d4a853;border-radius:6px;">
+              <div style="font-size:0.72rem;text-transform:uppercase;opacity:0.65;margin-bottom:0.35rem;">Discord / OpenGraph Preview (${esc(ogType || 'none')})</div>
+              <div style="display:flex;gap:0.65rem;align-items:flex-start;">
+                <div style="flex:1;min-width:0;">
+                  <div style="font-size:0.72rem;opacity:0.7;">ueue</div>
+                  <div style="font-weight:600;margin:0.1rem 0;">${esc(ogTitle || title)}</div>
+                  <div style="font-size:0.8rem;opacity:0.85;">${esc(ogDesc || desc)}</div>
+                </div>
+                ${ogImg ? `<img src="${esc(ogImg)}" alt="" style="width:68px;height:96px;object-fit:cover;border-radius:4px;flex-shrink:0;">` : ''}
+              </div>
+            </div>
+          </div>
+          <details>
+            <summary style="cursor:pointer;font-size:0.82rem;">JSON-LD (${ldScripts.length})</summary>
+            <pre style="white-space:pre-wrap;font-size:0.75rem;max-height:260px;overflow:auto;">${esc(ldScripts.join('\n\n'))}</pre>
+          </details>
+        `;
+      } catch (err) {
+        outEl.innerHTML = `<p style="color:#f66;">Inspect failed: ${esc(err?.message || String(err))}</p>`;
+      }
+    }
+
+    document.getElementById('ssrInspectBtn')?.addEventListener('click', () => inspectPath(false));
+    document.getElementById('ssrRefreshBtn')?.addEventListener('click', () => inspectPath(true));
+  </script>
 </body>
 </html>

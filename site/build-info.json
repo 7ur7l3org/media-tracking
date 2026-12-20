@@ -1,8 +1,8 @@
 {
-  "commit": "8b07281",
-  "time": "2026-12-15 05:25",
-  "timestamp": 1797341111977,
-  "fingerprint": "09c290d4",
+  "commit": "4f4ddc4",
+  "time": "2026-12-19 21:23",
+  "timestamp": 1797740614058,
+  "fingerprint": "afcfe3fc",
   "files": [
     "js/auth.js",
     "js/backend.js",
@@ -26,6 +26,7 @@
     "js/yew/router.js",
     "js/yew/settings-sync.js",
     "js/yew/sparql.js",
+    "js/yew/ssr.js",
     "js/yew/transport.js",
     "js/yew/wisp-http.js",
     "styles.css"

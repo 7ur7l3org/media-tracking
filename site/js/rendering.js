@@ -720,8 +720,9 @@ function fetchEntity(qid, updateHistory = true) {
   // Only show a loading message if fetch takes >150ms (prevents ugly flash on cached ~10ms loads)
   let done = false;
   const loadTimer = setTimeout(() => {
-    if (!done) {
-      document.getElementById('infoDisplay').innerHTML =
+    const infoEl = document.getElementById('infoDisplay');
+    if (!done && infoEl && !infoEl.querySelector('[data-ssr="1"]')) {
+      infoEl.innerHTML =
         `<p class="small-id" style="max-width:1100px;margin:0 auto;padding:0 var(--page-gutter);">Loading…</p>`;
     }
   }, 150);

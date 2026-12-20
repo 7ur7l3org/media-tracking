@@ -2248,3 +2248,12 @@ footer.git-info {
   border: 1px solid var(--border);
   color: var(--muted);
 }
+
+/* ── SEO-1: SSR Freshness Note ── */
+.ssr-freshness-note {
+  max-width: 1100px;
+  margin: 1rem auto 0;
+  padding: 0 var(--page-gutter);
+  text-align: right;
+  opacity: 0.65;
+}

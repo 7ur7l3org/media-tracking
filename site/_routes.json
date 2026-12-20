@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "include": ["/*"],
+  "exclude": [
+    "/js/*",
+    "/external/*",
+    "/schemas/*",
+    "/styles.css",
+    "/build-info.json",
+    "/opensearch.xml",
+    "/robots.txt",
+    "/favicon.ico",
+    "/settings.html",
+    "/queues.html",
+    "/consumptions.html",
+    "/test.html"
+  ]
+}

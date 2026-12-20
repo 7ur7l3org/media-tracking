@@ -1,0 +1,10 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /settings.html
+Disallow: /queues.html
+Disallow: /consumptions.html
+Disallow: /test.html
+Disallow: /magic/
+Disallow: /*?q=
+Disallow: /*?refresh=
