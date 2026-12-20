@@ -819,11 +819,6 @@ function toggleDetails(containerId, btn) {
   });
   detailsElements.forEach(detail => {
     detail.open = shouldOpen;
-    if (shouldOpen && detail.classList.contains('group-details')) {
-      detail.classList.add('is-expanded');
-      const moreBtn = detail.querySelector('.show-more-btn');
-      if (moreBtn) moreBtn.textContent = 'Show fewer ↑';
-    }
   });
   btn.textContent = shouldOpen ? "collapse all" : "expand all";
 }
