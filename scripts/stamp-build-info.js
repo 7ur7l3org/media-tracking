@@ -1,6 +1,9 @@
 // Stamp site/build-info.json with the exact SHA-256 fingerprint formula used by site/js/yew/debug-hud.js
 const indexHtml = await Deno.readTextFile("site/index.html");
-const scriptSrcs = [...indexHtml.matchAll(/<script[^>]+src="\/?(js\/[^"]+)"/g)].map(m => m[1]);
+const scriptSrcs = [
+  ...[...indexHtml.matchAll(/<script[^>]+src="\/?(js\/[^"?]+)/g)].map(m => m[1]),
+  ...[...indexHtml.matchAll(/'\/?(js\/[^'?]+\.js)'/g)].map(m => m[1]),
+];
 
 const yewFiles = [];
 for await (const e of Deno.readDir("site/js/yew")) {
