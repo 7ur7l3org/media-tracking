@@ -164,14 +164,21 @@ export function initDebugHud({ sparql, onEvent = null }) {
         'js/yew/github-auth.js',
         'js/yew/settings-sync.js',
       ];
+      const liveUrlsByPath = new Map();
+      for (const el of document.querySelectorAll('script[src], link[rel="stylesheet"][href]')) {
+        const raw = el.getAttribute('src') || el.getAttribute('href') || '';
+        const clean = raw.replace(/^\//, '').replace(/\?.*$/, '');
+        if (clean) liveUrlsByPath.set(clean, raw.startsWith('/') ? raw : '/' + raw);
+      }
       const scriptSrcs = Array.from(document.querySelectorAll('script[src]'))
-        .map(s => (s.getAttribute('src') || '').replace(/^\//, ''))
+        .map(s => (s.getAttribute('src') || '').replace(/^\//, '').replace(/\?.*$/, ''))
         .filter(s => s && s.startsWith('js/'));
       const files = canonicalFiles
         ? [...canonicalFiles].sort()
         : Array.from(new Set([...scriptSrcs, ...yewFiles])).sort();
       const parts = await Promise.all(files.map(async (f) => {
-        const res = await fetch(f.startsWith('/') ? f : '/' + f, { cache: 'force-cache' });
+        const url = liveUrlsByPath.get(f) || (f.startsWith('/') ? f : '/' + f);
+        const res = await fetch(url, { cache: 'force-cache' });
         const txt = res.ok ? await res.text() : `ERR:${res.status}`;
         return `${f}\n${txt}\n`;
       }));
@@ -568,7 +575,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
         ];
         const scriptSrcs = Array.from(document.querySelectorAll('script[src]'))
           .map(s => s.getAttribute('src'))
-          .filter(s => s && s.startsWith('js/'));
+          .filter(s => s && (s.startsWith('/js/') || s.startsWith('js/')));
         const cssHrefs = Array.from(document.querySelectorAll('link[rel="stylesheet"][href]'))
           .map(l => l.getAttribute('href'))
           .filter(h => h && !h.startsWith('http'));

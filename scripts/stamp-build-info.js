@@ -29,4 +29,21 @@ const commit = new TextDecoder().decode((await proc.output()).stdout).trim();
 
 const info = { commit, time, timestamp: Date.now(), fingerprint, files };
 await Deno.writeTextFile("site/build-info.json", JSON.stringify(info, null, 2) + "\n");
-console.log("Stamped site/build-info.json:", { commit, time, fingerprint, fileCount: files.length });
+
+// Auto-stamp ?v=<fingerprint> on app assets across HTML pages so 1-year Browser Cache TTL never serves stale JS/CSS!
+const stampHtml = async (path) => {
+  let html = await Deno.readTextFile(path);
+  const next = html
+    .replace(/(styles\.css\?v=)[A-Za-z0-9_-]+/g, `$1${fingerprint}`)
+    .replace(/(js\/theme\.js\?v=)[A-Za-z0-9_-]+/g, `$1${fingerprint}`)
+    .replace(/(js\/yew\/bridge\.js\?v=)[A-Za-z0-9_-]+/g, `$1${fingerprint}`)
+    .replace(/(var v = '\?v=)[A-Za-z0-9_-]+(';)/g, `$1${fingerprint}$2`);
+  if (next !== html) {
+    await Deno.writeTextFile(path, next);
+  }
+};
+for (const page of ["site/index.html", "site/queues.html", "site/consumptions.html", "site/settings.html"]) {
+  await stampHtml(page);
+}
+
+console.log("Stamped site/build-info.json & HTML ?v=:", { commit, time, fingerprint, fileCount: files.length });
