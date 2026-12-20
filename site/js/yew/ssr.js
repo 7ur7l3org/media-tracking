@@ -396,7 +396,7 @@ export function renderSsrBody(bundle, {
   cachedAgeMs = null,
   preserveParams = null,
   timeZone = 'UTC',
-  expandAll = false,
+  expandMode = '',
 } = {}) {
   const activePath = currentPath || bundle.canonicalPath;
   const partRefs = bundle.hierarchy
@@ -424,8 +424,7 @@ export function renderSsrBody(bundle, {
 
   const expandParams = new URLSearchParams(preserveParams || '');
   expandParams.delete('refresh');
-  if (expandAll) expandParams.delete('expand');
-  else expandParams.set('expand', 'all');
+  expandParams.set('expand', expandMode === 'all' ? 'none' : 'all');
   const expandQs = expandParams.toString();
   const expandToggleHref = `${activePath}${expandQs ? '?' + expandQs : ''}`;
 
@@ -436,7 +435,7 @@ export function renderSsrBody(bundle, {
         closureMapping: bundle.closureMapping || {},
         itemLabels: bundle.itemLabels || {},
         interactive: false,
-        expandAll,
+        expandMode,
         expandToggleHref,
       })
     : '';
