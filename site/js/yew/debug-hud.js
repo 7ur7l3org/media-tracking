@@ -402,6 +402,14 @@ export function initDebugHud({ sparql, onEvent = null }) {
       return `<tr><td>${name}</td><td>${info}</td></tr>`;
     }).join('') || '<tr><td colspan="2">(no entity loaded yet)</td></tr>';
 
+    const navEntry = performance.getEntriesByType?.('navigation')?.[0];
+    const ttfbMs = navEntry ? Math.round(navEntry.responseStart) : null;
+    const bootMarks = Array.isArray(window.__ueueMarks) ? window.__ueueMarks : [];
+    const bootLine = [
+      ttfbMs != null ? `ttfb=${ttfbMs}ms` : '',
+      ...bootMarks.map(([k, ms, d]) => `${k}=${ms}ms${d ? `(${d})` : ''}`),
+    ].filter(Boolean).join(' → ');
+
     hudTop.innerHTML = `
       ${toolsBar}
       ${lastNotice ? `<div style="margin-top:6px;color:#0a0;">${lastNotice}</div>` : ''}
@@ -409,6 +417,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
       <div style="margin-top:8px;">
         <strong>Config:</strong> hierarchy=${ver} · online=${navigator.onLine}
       </div>
+      ${bootLine ? `<div style="margin-top:6px;"><strong>Boot Timeline:</strong> <span class="small-id">${bootLine}</span></div>` : ''}
       <div style="margin-top:6px;">
         <strong>Page Slots:</strong>
         <table style="width:100%;border-collapse:collapse;margin-top:2px;">${slotRows}</table>

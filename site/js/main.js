@@ -1,4 +1,5 @@
 /* js/main.js */
+window.__ueueMark?.('main', document.readyState);
 
 // Trigger a full sync on page load ONLY when logged in (keeps core yew 100% auth-free).
 async function syncOnPageLoad() {
@@ -236,6 +237,7 @@ async function resolveMagicRoute(rawInput) {
 }
 
 async function navigateFromUrl() {
+  window.__ueueMark?.('nav', document.readyState);
   // Wait briefly if bridge.js (type="module") hasn't attached window.yew.router yet
   for (let i = 0; i < 20 && !window.yew?.router; i++) {
     await new Promise(r => setTimeout(r, 20));

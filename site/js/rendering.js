@@ -521,7 +521,8 @@ function ensureInfoDisplayForStream() {
 async function mountEarlyEntityShell(qid) {
   try {
     const infoDisplay = ensureInfoDisplayForStream();
-    if (!infoDisplay) return;
+    if (!infoDisplay) { window.__ueueMark?.('earlySkip', 'no-infoDisplay'); return; }
+    window.__ueueMark?.('earlyShell', document.readyState);
 
     // Immediately show subtle loading placeholders BEFORE awaiting LightningFS so the area under the Hero is never blank!
     const container = infoDisplay.querySelector('.ssr-content[data-ssr="1"]') || infoDisplay;
@@ -558,6 +559,7 @@ async function mountEarlyEntityShell(qid) {
     }
     backendEl.innerHTML = backendSection;
     window.backendModule?.attachAddEntryHandlers?.(qid);
+    window.__ueueMark?.('earlyTrack', document.readyState);
   } catch {}
 }
 
@@ -566,6 +568,7 @@ async function mountEarlyEntityShell(qid) {
  * Header + local user tracking paint immediately; properties and series/hierarchy load asynchronously.
  */
 async function renderEntity(entity, qid, updateHistory = true) {
+  window.__ueueMark?.('render', document.readyState);
   const token = ++activeRenderToken;
   const backend = await loadBackendData();
   if (token !== activeRenderToken) return;

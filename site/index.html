@@ -16,6 +16,11 @@
   <script>
     // Ordered immediate script loader in <head> (first packet of streamed SSR! async=false executes in exact order WITHOUT waiting for </html>)
     (function () {
+      window.__ueueMark = function (k, d) {
+        (window.__ueueMarks = window.__ueueMarks || []).push([k, Math.round(performance.now()), d || '']);
+      };
+      window.__ueueMark('head');
+      document.addEventListener('DOMContentLoaded', function () { window.__ueueMark('dcl'); }, { once: true });
       var m = document.createElement('script');
       m.type = 'module';
       m.src = '/js/yew/bridge.js';
@@ -91,6 +96,7 @@
     // Synchronous pre-paint TVDB cover upgrade from localStorage mirror (zero-trust, eliminates SSR->TVDB flash on cached entities)
     (function () {
       try {
+        if (window.__ueueMark) window.__ueueMark('hero');
         var hero = document.getElementById('entityHero');
         if (!hero || hero.getAttribute('data-ssr') !== '1') return;
         var raw = localStorage.getItem('ueue.tvdbCovers.v1');
