@@ -52,10 +52,31 @@ function withSettingsLock(fn) {
   return next;
 }
 
+const TVDB_COVERS_LS_KEY = 'ueue.tvdbCovers.v1';
+
 let cachedConfig = null;
-let cachedTvdbCovers = {};
+let cachedTvdbCovers = (() => {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(TVDB_COVERS_LS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    }
+  } catch {}
+  return {};
+})();
 let tvdbCoversDirty = false;
 let lastSyncStatus = '';
+
+function mirrorTvdbCoversToLocalStorage() {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(TVDB_COVERS_LS_KEY, JSON.stringify(cachedTvdbCovers));
+    }
+  } catch {}
+}
 
 export function getCachedAccountConfig() {
   return cachedConfig;
@@ -89,6 +110,7 @@ export function recordTvdbCover(qid, cover) {
   }
   cachedTvdbCovers[qid] = entry;
   tvdbCoversDirty = true;
+  mirrorTvdbCoversToLocalStorage();
   // Persist quietly into local LightningFS /settings-repo so it's included on next Settings push
   const pfs = window.gitSync?.pfs;
   if (pfs) {
@@ -111,6 +133,7 @@ export async function loadLocalTvdbCovers() {
     if (parsed && typeof parsed === 'object') {
       // Merge (preserve any newly discovered local entries not yet pushed)
       cachedTvdbCovers = { ...parsed, ...cachedTvdbCovers };
+      mirrorTvdbCoversToLocalStorage();
       return cachedTvdbCovers;
     }
   } catch {}

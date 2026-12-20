@@ -73,6 +73,40 @@
 
   <!-- Full-bleed Entity Hero (starts at y=0 behind translucent header when an entity is loaded) -->
   <div id="heroSlot"></div>
+  <script>
+    // Synchronous pre-paint TVDB cover upgrade from localStorage mirror (zero-trust, eliminates SSR->TVDB flash on cached entities)
+    (function () {
+      try {
+        var hero = document.getElementById('entityHero');
+        if (!hero || hero.getAttribute('data-ssr') !== '1') return;
+        var raw = localStorage.getItem('ueue.tvdbCovers.v1');
+        if (!raw) return;
+        var qidEl = hero.querySelector('.qid-badge a');
+        var qid = qidEl && qidEl.textContent ? qidEl.textContent.trim().toUpperCase() : '';
+        if (!/^Q\d+$/.test(qid)) return;
+        var cov = JSON.parse(raw)[qid];
+        if (!cov || (!cov.thumbUrl && !cov.backgroundUrl)) return;
+        var bg = document.getElementById('entityHeroBg');
+        var bgUrl = cov.backgroundUrl || cov.thumbUrl;
+        if (bg && bgUrl) {
+          bg.style.backgroundImage = 'url("' + bgUrl.replace(/"/g, '\\"') + '")';
+          hero.classList.add('has-cover');
+          if (!cov.backgroundUrl) hero.classList.add('poster-only-bg');
+          else hero.classList.remove('poster-only-bg');
+        }
+        var img = hero.querySelector('#coverArtSlot img.entity-hero-poster');
+        if (img && cov.thumbUrl) {
+          img.src = cov.thumbUrl;
+          var a = img.closest('a');
+          if (a) a.href = cov.fullUrl || cov.thumbUrl;
+        }
+        var badge = hero.querySelector('.hero-art-source');
+        if (badge && cov.source) {
+          badge.textContent = 'art: ' + cov.source;
+        }
+      } catch (e) {}
+    })();
+  </script>
 
   <!-- Subtle centered git sync status whisper between search and tracking -->
   <div id="gitSyncStatus" class="git-sync-status"></div>

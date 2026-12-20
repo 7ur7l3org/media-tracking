@@ -654,6 +654,11 @@ async function renderEntity(entity, qid, updateHistory = true) {
           return;
         }
         const bgUrl = cover.backgroundUrl || cover.thumbUrl;
+        // Already upgraded synchronously pre-paint from localStorage mirror? Skip redundant preload/swap!
+        if (existingImg && cover.thumbUrl && existingImg.src === cover.thumbUrl && bgUrl && bg.style.backgroundImage.includes(bgUrl)) {
+          window.yew?.debug?.recordSlot('coverArt', { status: 'prepaint-hit', qid, source: cover.source, durationMs: Date.now() - artT0 });
+          return;
+        }
         // When upgrading an already-painted SSR poster, preload & decode the new artwork in memory first
         // so the poster & backdrop swap cleanly in one frame with zero blank flash!
         if (existingImg) {
