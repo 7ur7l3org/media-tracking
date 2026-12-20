@@ -2273,17 +2273,14 @@ footer.git-info {
   color: var(--muted);
 }
 
-/* ── SEO-1: SSR Freshness Note ── */
-.ssr-freshness-note {
+/* ── Shared Footer Colophon (1:1 across JS & SSR) ── */
+.yew-colophon {
   margin: 0.3rem 0 0;
   text-align: center;
   font-size: 10.5px;
   line-height: 1.5;
   color: var(--muted);
   opacity: 0.65;
-}
-.ssr-freshness-note .small-id {
-  font-size: inherit;
 }
 .refs-nojs-details > summary {
   list-style: none;

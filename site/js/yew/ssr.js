@@ -15,6 +15,7 @@ import {
   renderRefsBarInnerHtml,
   renderPropertySectionsHtml,
   renderPartonomyHtml,
+  renderVersionColophonHtml,
 } from './render.js';
 
 export { escHtml };
@@ -454,15 +455,15 @@ export function renderSsrBody(bundle, {
     ${partonomyHtml ? `<div id="seriesSlot">${partonomyHtml}</div>` : ''}
   </div>`;
   const buildBits = buildInfo
-    ? [
-        buildInfo.time ? `version: ${escHtml(buildInfo.time)}` : '',
-        buildInfo.fingerprint ? `sha: ${escHtml(buildInfo.fingerprint)}` : '',
-        buildInfo.commit ? `commit: ${escHtml(buildInfo.commit)}` : '',
-      ].filter(Boolean).join(' · ')
+    ? renderVersionColophonHtml({
+        time: buildInfo.time || '',
+        fingerprint: buildInfo.fingerprint || '',
+        commit: buildInfo.commit || '',
+      })
     : '';
-  const footerHtml = `<div class="ssr-freshness-note">
-    ${buildBits ? `<div class="yew-version-colophon">${buildBits}</div>` : ''}
-    <div class="small-id">ssr · ${escHtml(freshness)} · <a href="${escHtml(refreshHref)}" rel="nofollow">refresh</a></div>
+  const footerHtml = `<div class="yew-colophon ssr-freshness-note">
+    ${buildBits ? `<div>${buildBits}</div>` : ''}
+    <div>ssr · ${escHtml(freshness)} · <a href="${escHtml(refreshHref)}" rel="nofollow">refresh</a></div>
   </div>`;
 
   return { heroHtml, infoHtml, footerHtml };

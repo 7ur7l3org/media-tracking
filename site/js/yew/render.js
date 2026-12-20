@@ -243,6 +243,17 @@ export function renderPropertySectionsHtml({
 /**
  * Renders the Partonomy / Series section (#seriesSlot inner HTML) using pure native HTML <details>.
  */
+export function renderVersionColophonHtml({ time = '', fingerprint = '', commit = '' } = {}) {
+  const commitHtml = commit
+    ? `commit: <a href="https://github.com/7ur7l3org/media-tracking/tree/${escHtml(commit)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;text-underline-offset:2px;">${escHtml(commit)}</a>`
+    : '';
+  return [
+    time ? `version: ${escHtml(time)}` : '',
+    fingerprint ? `sha: ${escHtml(fingerprint)}` : '',
+    commitHtml,
+  ].filter(Boolean).join(' · ');
+}
+
 export function renderStandalonePartonomyHtml(metaBarHtml = '') {
   const pLink = (pid, text) =>
     `<a href="https://www.wikidata.org/wiki/Property:${pid}" target="_blank" rel="noopener">${text}</a>`;

@@ -1,6 +1,8 @@
 // site/js/yew/debug-hud.js
 // Lightweight mobile-friendly Debug HUD: slot timings, endpoint health, cache nuke, Eruda toggle.
 
+import { renderVersionColophonHtml } from './render.js';
+
 const DEBUG_KEY = 'ueue.debug';
 const INLINE_DEBUG_KEY = 'ueue.debug.inline';
 const EDGE_CACHE_KEY = 'ueue.edgeCache';
@@ -257,8 +259,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
 
   const colophonEl = document.createElement('div');
   colophonEl.id = 'yewVersionColophon';
-  colophonEl.className = 'small-id';
-  colophonEl.style.cssText = 'text-align:center;margin:0.3rem 0 0;opacity:0.65;font-size:10.5px;';
+  colophonEl.className = 'small-id yew-colophon';
 
   container.addEventListener('toggle', () => {
     open = container.open;
@@ -302,14 +303,11 @@ export function initDebugHud({ sparql, onEvent = null }) {
       `sha: ${codeFingerprint}`,
       buildCommit ? `commit: ${buildCommit}` : '',
     ].filter(Boolean).join(' · ');
-    const commitHtml = buildCommit
-      ? `commit: <a href="https://github.com/7ur7l3org/media-tracking/tree/${buildCommit}" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;text-underline-offset:2px;">${buildCommit}</a>`
-      : '';
-    const versionPartsHtml = [
-      buildTime ? `version: ${buildTime}` : '',
-      `sha: ${codeFingerprint}`,
-      commitHtml,
-    ].filter(Boolean).join(' · ');
+    const versionPartsHtml = renderVersionColophonHtml({
+      time: buildTime,
+      fingerprint: codeFingerprint,
+      commit: buildCommit,
+    });
     const staleWarn = isStale
       ? ` <span style="color:var(--git-sync-status-warning-color);font-weight:500;">(stale! expected ${expectedFingerprint})</span> <button type="button" data-act="reload-assets">↻ Reload</button>`
       : '';
