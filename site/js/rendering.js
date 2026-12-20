@@ -629,6 +629,12 @@ async function renderEntity(entity, qid, updateHistory = true) {
           window.yew?.debug?.recordSlot('coverArt', { status: 'empty', qid, durationMs: Date.now() - artT0 });
           return;
         }
+        // If Edge SSR already rendered a poster, only replace it for a higher-priority private client source (TVDB).
+        // Prevents blocked Wikipedia w/api.php on crawlers from downgrading an upload.wikimedia.org poster to Special:FilePath.
+        if (isHydratingSameSsr && slot.querySelector('img.entity-hero-poster') && cover.source !== 'tvdb') {
+          window.yew?.debug?.recordSlot('coverArt', { status: 'ssr-kept', qid, source: cover.source, durationMs: Date.now() - artT0 });
+          return;
+        }
         const bgUrl = cover.backgroundUrl || cover.thumbUrl;
         bg.style.backgroundImage = `url("${bgUrl.replace(/"/g, '\\"')}")`;
         hero.classList.add('has-cover');

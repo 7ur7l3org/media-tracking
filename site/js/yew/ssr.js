@@ -117,8 +117,17 @@ async function fetchPublicCover(entity, fetchJson) {
     const fname = extractClaimStrings(entity, pid, 1)[0];
     if (fname) {
       const clean = fname.replace(/ /g, '_');
+      let directUrl = '';
+      try {
+        const info = await fetchJson(
+          `https://commons.wikimedia.org/w/api.php?action=query&titles=${encodeURIComponent('File:' + clean)}&prop=imageinfo&iiprop=url&iiurlwidth=800&format=json&origin=*`
+        );
+        const pages = Object.values(info?.query?.pages || {});
+        const ii = pages[0]?.imageinfo?.[0];
+        directUrl = ii?.thumburl || ii?.url || '';
+      } catch {}
       return {
-        url: `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(clean)}?width=800`,
+        url: directUrl || `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(clean)}?width=800`,
         source: 'commons',
         sourceUrl: `https://commons.wikimedia.org/wiki/File:${encodeURIComponent(clean)}`,
       };
