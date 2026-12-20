@@ -323,7 +323,9 @@ async function loadSeriesSlot(entity, qid, token, opts = {}) {
     if (token !== activeRenderToken) return;
     const html = await buildSeriesTableHtml(entity, qid, hierarchy);
     if (token !== activeRenderToken) return;
-    slot.innerHTML = html;
+    const currentSlot = document.getElementById('seriesSlot') || slot;
+    currentSlot.innerHTML = html;
+    currentSlot.setAttribute('data-js-ready', '1');
     updateEntityRefsBar(entity, qid, hierarchy);
     window.yew?.debug?.recordSlot('hierarchy', {
       status: 'ok',
@@ -340,9 +342,10 @@ async function loadSeriesSlot(entity, qid, token, opts = {}) {
     if (token !== activeRenderToken) return;
     window.yew?.debug?.recordSlot('hierarchy', { status: 'error', durationMs: Date.now() - t0, detail: err.message || String(err) });
     // Preserve already-rendered SSR partonomy if client hierarchy fetch fails (e.g. offline / robots.txt)
-    if (slot.querySelector('#seriesContainer')) return;
+    const currentSlot = document.getElementById('seriesSlot') || slot;
+    if (currentSlot.querySelector('#seriesContainer')) return;
     const altVer = ver === 'v2' ? 'v1' : 'v2';
-    slot.innerHTML = `<p>Series/sequencing failed (${ver}): <span class="small-id">${err.message || err}</span> ` +
+    currentSlot.innerHTML = `<p>Series/sequencing failed (${ver}): <span class="small-id">${err.message || err}</span> ` +
       `<button type="button" onclick="window.reloadSeriesSlot('${qid}', true)">Retry</button> ` +
       `<button type="button" onclick="window.switchHierarchyVersion('${qid}', '${altVer}')">Try ${altVer}</button></p>`;
   }
@@ -573,17 +576,57 @@ async function renderEntity(entity, qid, updateHistory = true) {
     }
     document.body.classList.add('has-entity');
     if (isHydratingSameSsr) {
-      const existingProps = document.getElementById('propertiesSlot');
-      const existingSeries = document.getElementById('seriesSlot');
-      const backendEl = document.createElement('div');
-      backendEl.id = 'backendDetailsContainer';
+      // Mount Tracking panel at the top of #infoDisplay WITHOUT wiping .ssr-content!
+      // Keeping .ssr-content intact lets a still-open SSR HTTP stream (Flush 2/3) race cleanly against JS/IndexedDB.
+      let backendEl = document.getElementById('backendDetailsContainer');
+      if (!backendEl) {
+        backendEl = document.createElement('div');
+        backendEl.id = 'backendDetailsContainer';
+        infoDisplay.prepend(backendEl);
+      }
       backendEl.innerHTML = backendSection;
-      infoDisplay.innerHTML = '';
-      infoDisplay.appendChild(backendEl);
-      if (existingProps) infoDisplay.appendChild(existingProps);
-      else { const p = document.createElement('div'); p.id = 'propertiesSlot'; infoDisplay.appendChild(p); }
-      if (existingSeries) infoDisplay.appendChild(existingSeries);
-      else { const s = document.createElement('div'); s.id = 'seriesSlot'; infoDisplay.appendChild(s); }
+
+      if (!document.getElementById('propertiesSlot')) {
+        const p = document.createElement('div');
+        p.id = 'propertiesSlot';
+        ssrContent.appendChild(p);
+      }
+      if (!document.getElementById('seriesSlot')) {
+        const s = document.createElement('div');
+        s.id = 'seriesSlot';
+        ssrContent.appendChild(s);
+      }
+
+      // If the SSR HTTP stream is still open (readyState === 'loading'), watch .ssr-content for incoming Flush 2/3 slots:
+      // - If JS already won the race (data-js-ready="1"), drop the late duplicate SSR node.
+      // - If SSR won the race (JS placeholder still empty), adopt the streamed SSR node immediately!
+      if (document.readyState === 'loading' && !ssrContent._streamRaceObserver) {
+        const obs = new MutationObserver((mutations) => {
+          for (const m of mutations) {
+            for (const node of m.addedNodes) {
+              if (!node || node.nodeType !== 1) continue;
+              const nid = node.id;
+              if (nid !== 'propertiesSlot' && nid !== 'seriesSlot') continue;
+              const matches = ssrContent.querySelectorAll(`#${nid}`);
+              if (matches.length <= 1) continue;
+              const first = matches[0];
+              if (first.getAttribute('data-js-ready') === '1') {
+                // JS/IndexedDB won the race -> discard late SSR chunk
+                node.remove();
+              } else {
+                // SSR stream won the race -> replace empty JS placeholder with streamed SSR slot
+                first.replaceWith(node);
+              }
+            }
+          }
+        });
+        obs.observe(ssrContent, { childList: true });
+        ssrContent._streamRaceObserver = obs;
+        document.addEventListener('DOMContentLoaded', () => {
+          obs.disconnect();
+          ssrContent._streamRaceObserver = null;
+        }, { once: true });
+      }
       // Restore exact saved scrollY on Back/Forward navigation after Tracking panel mounts
       try {
         const navType = performance.getEntriesByType?.('navigation')?.[0]?.type;
@@ -771,6 +814,7 @@ async function renderEntity(entity, qid, updateHistory = true) {
           return;
         }
         slot.innerHTML = propertiesHtml;
+        slot.setAttribute('data-js-ready', '1');
         window.yew?.debug?.recordSlot('properties', { status: 'ok', durationMs: Date.now() - propsT0 });
       }
     })

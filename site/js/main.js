@@ -18,10 +18,10 @@ async function syncOnPageLoad() {
     console.error("Sync failed:", error);
   }
 }
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', () => queueMicrotask(syncOnPageLoad));
-} else {
+if (document.getElementById('infoDisplay') || document.readyState !== 'loading') {
   queueMicrotask(syncOnPageLoad);
+} else {
+  document.addEventListener('DOMContentLoaded', () => queueMicrotask(syncOnPageLoad), { once: true });
 }
 
 function getParsedCurrentRoute() {
@@ -217,8 +217,8 @@ async function resolveMagicRoute(rawInput) {
 
 async function navigateFromUrl() {
   // Wait briefly if bridge.js (type="module") hasn't attached window.yew.router yet
-  if (!window.yew?.router) {
-    await new Promise(r => setTimeout(r, 40));
+  for (let i = 0; i < 20 && !window.yew?.router; i++) {
+    await new Promise(r => setTimeout(r, 20));
   }
   clearRouteNoticeBanner();
   const route = getParsedCurrentRoute();
@@ -327,10 +327,10 @@ window.addEventListener('popstate', function(event) {
   navigateFromUrl();
 });
 
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', navigateFromUrl);
-} else {
+if (document.getElementById('infoDisplay') || document.readyState !== 'loading') {
   navigateFromUrl();
+} else {
+  document.addEventListener('DOMContentLoaded', navigateFromUrl, { once: true });
 }
 
 // Listen for backend updates to refresh user tracking details without re-fetching Wikidata/SPARQL
