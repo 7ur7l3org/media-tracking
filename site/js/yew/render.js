@@ -225,7 +225,7 @@ export function renderPropertySectionsHtml({
           <table>${headRows.map(renderRow).join('')}</table>`;
     if (hasMore) {
       sec += `<details class="prop-more-details"${expandAll ? ' open' : ''}>
-        <summary class="show-more-btn">Show all ${count} properties (+${hiddenCount}) ↓</summary>
+        <summary class="show-more-btn"><span class="show-more-open">Show all ${count} properties (+${hiddenCount}) ↓</span><span class="show-more-close">Show fewer ↑</span></summary>
         <table>${extraRows.map(renderRow).join('')}</table>
       </details>`;
     }

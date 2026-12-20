@@ -2321,7 +2321,13 @@ footer.git-info {
   display: none;
 }
 .prop-more-details[open] > summary.show-more-btn {
-  opacity: 0.65;
+  opacity: 0.78;
+}
+.prop-more-details:not([open]) > summary .show-more-close {
+  display: none;
+}
+.prop-more-details[open] > summary .show-more-open {
+  display: none;
 }
 .prop-more-details > table {
   border-top: 1px solid var(--border);
