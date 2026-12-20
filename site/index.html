@@ -22,8 +22,6 @@
       document.head.appendChild(m);
       [
         '/external/@isomorphic-git_lightning-fs@4.6.1_dist_lightning-fs.min.js',
-        '/external/isomorphic-git@1.30.1_index.umd.min.js',
-        '/external/isomorphic-git@1.30.1_http_web_index.umd.js',
         '/js/auth.js',
         '/js/git-sync.js',
         '/js/cache.js',
@@ -33,7 +31,9 @@
         '/js/rendering.js',
         '/js/backend.js',
         '/js/search.js',
-        '/js/main.js'
+        '/js/main.js',
+        '/external/isomorphic-git@1.30.1_index.umd.min.js',
+        '/external/isomorphic-git@1.30.1_http_web_index.umd.js'
       ].forEach(function (src) {
         var s = document.createElement('script');
         s.src = src;

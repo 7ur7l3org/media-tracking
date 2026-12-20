@@ -525,20 +525,7 @@ async function mountEarlyEntityShell(qid) {
     const infoDisplay = ensureInfoDisplayForStream();
     if (!infoDisplay) return;
 
-    await loadBackendData();
-    // If renderEntity already ran while we awaited loadBackendData, don't overwrite it
-    if (window.currentEntity?.id === qid && document.getElementById('backendDetailsContainer')) return;
-
-    const backendSection = renderBackendDetails(qid);
-    let backendEl = document.getElementById('backendDetailsContainer');
-    if (!backendEl) {
-      backendEl = document.createElement('div');
-      backendEl.id = 'backendDetailsContainer';
-      infoDisplay.prepend(backendEl);
-    }
-    backendEl.innerHTML = backendSection;
-    window.backendModule?.attachAddEntryHandlers?.(qid);
-
+    // Immediately show subtle loading placeholders BEFORE awaiting LightningFS so the area under the Hero is never blank!
     const container = infoDisplay.querySelector('.ssr-content[data-ssr="1"]') || infoDisplay;
     let propsSlot = document.getElementById('propertiesSlot');
     if (!propsSlot) {
@@ -559,6 +546,20 @@ async function mountEarlyEntityShell(qid) {
     if (!seriesSlot.querySelector('#seriesContainer') && !seriesSlot.innerHTML.trim()) {
       seriesSlot.innerHTML = `<p class="small-id" data-loading-placeholder="1">Loading series/sequencing…</p>`;
     }
+
+    await loadBackendData();
+    // If renderEntity already ran while we awaited loadBackendData, don't overwrite it
+    if (window.currentEntity?.id === qid && document.getElementById('backendDetailsContainer')) return;
+
+    const backendSection = renderBackendDetails(qid);
+    let backendEl = document.getElementById('backendDetailsContainer');
+    if (!backendEl) {
+      backendEl = document.createElement('div');
+      backendEl.id = 'backendDetailsContainer';
+      infoDisplay.prepend(backendEl);
+    }
+    backendEl.innerHTML = backendSection;
+    window.backendModule?.attachAddEntryHandlers?.(qid);
   } catch {}
 }
 
