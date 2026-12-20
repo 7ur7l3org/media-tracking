@@ -564,19 +564,25 @@ async function renderEntity(entity, qid, updateHistory = true) {
       const backendEl = document.createElement('div');
       backendEl.id = 'backendDetailsContainer';
       backendEl.innerHTML = backendSection;
-      const wasScrolledDown = window.scrollY > 200;
-      const anchorEl = existingProps || existingSeries;
-      const beforeTop = (wasScrolledDown && anchorEl) ? anchorEl.getBoundingClientRect().top : null;
       infoDisplay.innerHTML = '';
       infoDisplay.appendChild(backendEl);
       if (existingProps) infoDisplay.appendChild(existingProps);
       else { const p = document.createElement('div'); p.id = 'propertiesSlot'; infoDisplay.appendChild(p); }
       if (existingSeries) infoDisplay.appendChild(existingSeries);
       else { const s = document.createElement('div'); s.id = 'seriesSlot'; infoDisplay.appendChild(s); }
-      if (beforeTop !== null && anchorEl) {
-        const delta = anchorEl.getBoundingClientRect().top - beforeTop;
-        if (Math.abs(delta) > 1) window.scrollBy(0, delta);
-      }
+      // Restore exact saved scrollY on Back/Forward navigation after Tracking panel mounts
+      try {
+        const navType = performance.getEntriesByType?.('navigation')?.[0]?.type;
+        const scrollKey = `ueue.scroll:${window.location.pathname}${window.location.search}`;
+        const savedY = sessionStorage.getItem(scrollKey);
+        if (savedY !== null && navType === 'back_forward') {
+          sessionStorage.removeItem(scrollKey);
+          const y = Number(savedY);
+          if (!isNaN(y) && y > 0) {
+            requestAnimationFrame(() => window.scrollTo(0, y));
+          }
+        }
+      } catch {}
     } else {
       infoDisplay.innerHTML =
         `<div id="backendDetailsContainer">${backendSection}</div>` +
@@ -760,3 +766,10 @@ async function copyPropVal(btn) {
   }, 1200);
 }
 window.copyPropVal = copyPropVal;
+
+// Save scroll position per URL before leaving so Back/Forward restores the exact hydrated scrollY
+window.addEventListener('pagehide', () => {
+  try {
+    sessionStorage.setItem(`ueue.scroll:${window.location.pathname}${window.location.search}`, String(Math.round(window.scrollY)));
+  } catch {}
+});
