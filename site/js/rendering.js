@@ -811,12 +811,7 @@ function toggleDetails(containerId, btn) {
   const container = document.getElementById(containerId);
   if (!container) return;
   const detailsElements = container.querySelectorAll("details");
-  let shouldOpen = false;
-  detailsElements.forEach(detail => {
-    if (!detail.open) {
-      shouldOpen = true;
-    }
-  });
+  const shouldOpen = btn.textContent.trim().toLowerCase().startsWith("expand");
   detailsElements.forEach(detail => {
     detail.open = shouldOpen;
   });

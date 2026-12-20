@@ -1,8 +1,8 @@
 {
-  "commit": "ec8a492",
-  "time": "2026-12-19 22:17",
-  "timestamp": 1797743838844,
-  "fingerprint": "37cf1bd9",
+  "commit": "44a1744",
+  "time": "2026-12-19 22:19",
+  "timestamp": 1797743949802,
+  "fingerprint": "77be6fca",
   "files": [
     "js/auth.js",
     "js/backend.js",
