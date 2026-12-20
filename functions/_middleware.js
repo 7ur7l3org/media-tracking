@@ -53,8 +53,8 @@ async function getBundleWithEdgeSwr(qid, context, { forceRefresh = false } = {})
   const cacheKey = new Request(`https://yew-edge-cache.internal/ssr-bundle/v3/${qid}`, { method: 'GET' });
 
   const fetchAndStore = async () => {
-    const { transport, hierarchyService } = makeServices();
-    const bundle = await fetchPublicEntityBundle(qid, { transport, hierarchyService });
+    const { transport, sparql, hierarchyService } = makeServices();
+    const bundle = await fetchPublicEntityBundle(qid, { transport, sparql, hierarchyService });
     if (cache && bundle && bundle.status === 'ok') {
       const stored = { ...bundle, _edgeStoredAt: Date.now() };
       const resp = new Response(JSON.stringify(stored), {

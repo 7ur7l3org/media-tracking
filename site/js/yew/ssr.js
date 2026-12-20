@@ -153,34 +153,87 @@ function extractSchemaTypeFromP1709(qids, entitiesMap) {
 }
 
 /**
- * Pure ontology walk: BFS from P31 (instance of) upward via P279 (subclass of)
- * until we hit the nearest Wikidata P1709 (equivalent class) pointing to schema.org/*.
- * Zero hardcoded QIDs — handles Q5 (human -> Person at hop 2), Q482994 (album -> MusicAlbum at hop 1),
- * Q202866 (animated film -> Movie at hop 1), Q11424 (film -> Movie at hop 0), etc.
+ * Pure ontology resolution: fetches the entire P279* (subclass of) ancestor DAG + P1709 (schema.org/*)
+ * in a single SPARQL query (unlimited depth, zero hop cap, zero hardcoded QIDs), then runs a local
+ * in-memory BFS from P31 to pick the nearest / most specific Schema.org class.
  */
-async function resolveSchemaAndOgType(p31Ids, fetchJson, maxHops = 8) {
-  const visited = new Set();
-  let frontier = (p31Ids || []).slice(0, 8);
-  for (let hop = 0; hop <= maxHops && frontier.length > 0; hop++) {
-    const batch = frontier.filter(q => q && !visited.has(q)).slice(0, 50);
-    if (!batch.length) break;
-    batch.forEach(q => visited.add(q));
-    const ents = await fetchBatchedEntities(batch, 'claims', fetchJson).catch(() => ({}));
-    const found = extractSchemaTypeFromP1709(batch, ents);
-    if (found) {
-      return { schemaType: found, ogType: ogTypeFromSchemaType(found) };
-    }
-    if (hop === maxHops) break;
-    const next = [];
-    for (const q of batch) {
-      for (const c of (ents?.[q]?.claims?.P279 || [])) {
-        const parentQid = c?.mainsnak?.datavalue?.value?.id;
-        if (parentQid && !visited.has(parentQid) && !next.includes(parentQid)) {
-          next.push(parentQid);
+async function resolveSchemaAndOgType(p31Ids, { sparql = null, fetchJson = null } = {}) {
+  const roots = (p31Ids || []).filter(q => /^Q\d+$/.test(q));
+  if (!roots.length) return { schemaType: 'Thing', ogType: 'website' };
+
+  if (sparql?.select) {
+    try {
+      const vals = roots.map(q => `wd:${q}`).join(' ');
+      const query = `
+SELECT DISTINCT ?node ?parent ?schema WHERE {
+  VALUES ?root { ${vals} }
+  ?root wdt:P279* ?node .
+  OPTIONAL { ?node wdt:P279 ?parent . }
+  OPTIONAL {
+    ?node wdt:P1709 ?schema .
+    FILTER(STRSTARTS(STR(?schema), "https://schema.org/") || STRSTARTS(STR(?schema), "http://schema.org/"))
+  }
+}`;
+      const { bindings } = await sparql.select(query);
+      const parents = new Map();
+      const schemas = new Map();
+      for (const b of (bindings || [])) {
+        const node = b.node?.value?.split('/').pop();
+        if (!node) continue;
+        const parent = b.parent?.value?.split('/').pop();
+        if (parent) {
+          if (!parents.has(node)) parents.set(node, new Set());
+          parents.get(node).add(parent);
+        }
+        const rawSchema = b.schema?.value || '';
+        const m = rawSchema.match(/^https?:\/\/schema\.org\/([A-Z][A-Za-z0-9]+)$/);
+        if (m && !schemas.has(node)) {
+          schemas.set(node, m[1]);
         }
       }
+      // In-memory BFS over the full P279* DAG -> guaranteed shortest-path (most specific) schema.org type
+      const visited = new Set(roots);
+      const queue = [...roots];
+      while (queue.length > 0) {
+        const cur = queue.shift();
+        if (schemas.has(cur)) {
+          const schemaType = schemas.get(cur);
+          return { schemaType, ogType: ogTypeFromSchemaType(schemaType) };
+        }
+        for (const p of (parents.get(cur) || [])) {
+          if (!visited.has(p)) {
+            visited.add(p);
+            queue.push(p);
+          }
+        }
+      }
+      return { schemaType: 'Thing', ogType: 'website' };
+    } catch {
+      // Fall through to wbgetentities BFS if SPARQL is unavailable
     }
-    frontier = next;
+  }
+
+  if (fetchJson) {
+    const visited = new Set();
+    let frontier = [...roots];
+    while (frontier.length > 0) {
+      const batch = frontier.filter(q => q && !visited.has(q)).slice(0, 50);
+      if (!batch.length) break;
+      batch.forEach(q => visited.add(q));
+      const ents = await fetchBatchedEntities(batch, 'claims', fetchJson).catch(() => ({}));
+      const found = extractSchemaTypeFromP1709(batch, ents);
+      if (found) return { schemaType: found, ogType: ogTypeFromSchemaType(found) };
+      const next = [];
+      for (const q of batch) {
+        for (const c of (ents?.[q]?.claims?.P279 || [])) {
+          const parentQid = c?.mainsnak?.datavalue?.value?.id;
+          if (parentQid && !visited.has(parentQid) && !next.includes(parentQid)) {
+            next.push(parentQid);
+          }
+        }
+      }
+      frontier = next;
+    }
   }
   return { schemaType: 'Thing', ogType: 'website' };
 }
@@ -218,6 +271,7 @@ export function formatSnapshotTimestamp(ts, timeZone = 'UTC') {
 
 export async function fetchPublicEntityBundle(qid, {
   transport = null,
+  sparql = null,
   hierarchyService = null,
 } = {}) {
   const cleanQid = String(qid || '').trim().toUpperCase();
@@ -281,7 +335,7 @@ export async function fetchPublicEntityBundle(qid, {
       ? hierarchyService.getPropertyClosure(allPids).catch(() => ({ data: {} }))
       : Promise.resolve({ data: {} }),
     fetchBatchedEntities(Array.from(refQids).slice(0, 200), 'labels', fetchJson),
-    resolveSchemaAndOgType(p31Ids, fetchJson, 8).catch(() => ({ schemaType: 'Thing', ogType: 'website' })),
+    resolveSchemaAndOgType(p31Ids, { sparql, fetchJson }).catch(() => ({ schemaType: 'Thing', ogType: 'website' })),
   ]);
 
   const closureMapping = closureRes?.data || closureRes || {};
