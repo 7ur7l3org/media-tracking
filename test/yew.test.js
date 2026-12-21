@@ -380,7 +380,7 @@ Deno.test('home.js renders Recently Released, Trending (creative/all toggle), Ne
   };
   const hCreative = renderHomeHtml(bundle, { trendingScope: 'creative', timeZone: 'UTC' });
   assert(hCreative.mainHtml.includes('/random?scope=creative') && hCreative.mainHtml.includes('Dune: Part Three'), 'missing random or recent');
-  assert(hCreative.mainHtml.includes('87.6k views') && !hCreative.mainHtml.includes('200.0k views'), 'should render creative trending by default');
+  assert(hCreative.mainHtml.includes('data-toggle-pane="trending:creative">') && hCreative.mainHtml.includes('data-toggle-pane="trending:all" hidden>'), 'should show creative trending and hide all by default');
   const hAll = renderHomeHtml(bundle, { trendingScope: 'all', timeZone: 'UTC' });
-  assert(hAll.mainHtml.includes('200.0k views'), 'should render all trending when scope=all');
+  assert(hAll.mainHtml.includes('data-toggle-pane="trending:all">') && hAll.mainHtml.includes('data-toggle-pane="trending:creative" hidden>'), 'should show all trending when scope=all');
 });

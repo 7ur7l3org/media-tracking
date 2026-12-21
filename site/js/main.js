@@ -327,8 +327,41 @@ async function navigateFromUrl() {
   document.body.classList.remove('has-entity');
   document.documentElement.removeAttribute('data-has-entity');
   const info = document.getElementById('infoDisplay');
-  const hasSsrHome = Boolean(info?.querySelector('#homeContent[data-ssr="1"]'));
-  if (info && !hasSsrHome) {
+  const homeEl = info?.querySelector('#homeContent[data-ssr="1"]');
+  if (homeEl) {
+    // Dock #gitSyncStatus cleanly onto the right side of the Home utility bar so it never pushes results down
+    const syncEl = document.getElementById('gitSyncStatus');
+    const syncSlot = document.getElementById('homeSyncSlot');
+    if (syncEl && syncSlot && syncEl.parentNode !== syncSlot) {
+      syncSlot.appendChild(syncEl);
+    }
+    // Wire zero-reload JS toggles for "creative works / everything" (No-JS still uses the real hrefs!)
+    if (!homeEl._togglesBound) {
+      homeEl._togglesBound = true;
+      homeEl.addEventListener('click', (e) => {
+        const link = e.target.closest('a[data-toggle-group]');
+        if (!link) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const grp = link.getAttribute('data-toggle-group');
+        const val = link.getAttribute('data-toggle-val');
+        const section = homeEl.querySelector(`[data-home-toggle-group="${grp}"]`);
+        if (!section) return;
+        section.querySelectorAll(`a[data-toggle-group="${grp}"]`).forEach(a => {
+          a.classList.toggle('active', a.getAttribute('data-toggle-val') === val);
+        });
+        section.querySelectorAll(`[data-toggle-pane^="${grp}:"]`).forEach(pane => {
+          pane.hidden = pane.getAttribute('data-toggle-pane') !== `${grp}:${val}`;
+        });
+        try {
+          const u = new URL(location.href);
+          if (val === 'all') u.searchParams.set(grp, 'all');
+          else u.searchParams.delete(grp);
+          history.replaceState({}, '', u.pathname + (u.search || ''));
+        } catch {}
+      });
+    }
+  } else if (info) {
     info.innerHTML = '';
     document.getElementById('searchInput')?.focus();
   }

@@ -2377,10 +2377,33 @@ footer.git-info {
 .home-utility-bar {
   display: flex;
   flex-wrap: wrap;
+  justify-content: space-between;
   gap: 0.45rem;
   align-items: center;
   margin-bottom: 1.15rem;
   font-size: 0.8rem;
+}
+
+.home-utility-left {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.home-utility-right {
+  margin-left: auto;
+}
+
+.home-utility-right .git-sync-status {
+  margin: 0;
+  padding: 0;
+  text-align: right;
+  font-size: 0.74rem;
+}
+
+.home-card-grid[hidden] {
+  display: none;
 }
 
 .home-utility-bar a {

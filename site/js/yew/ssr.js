@@ -354,7 +354,7 @@ export async function startStagedEntityBundle(qid, {
   ).catch(() => null);
 
   const entData = await fetchJson(
-    `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${encodeURIComponent(cleanQid)}&props=labels|descriptions|aliases|claims|sitelinks&languages=en|mul&format=json&origin=*`
+    `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${encodeURIComponent(cleanQid)}&props=labels|descriptions|aliases|claims|sitelinks&format=json&origin=*`
   );
 
   const entitiesMap = entData?.entities || {};
@@ -366,8 +366,15 @@ export async function startStagedEntityBundle(qid, {
     return { status: 'redirect', qid: entity.id.toUpperCase(), fromQid: cleanQid };
   }
 
-  const label = entity.labels?.en?.value || entity.labels?.mul?.value || cleanQid;
-  const description = entity.descriptions?.en?.value || entity.descriptions?.mul?.value || '';
+  const pickAny = (obj, fb = '') => {
+    if (!obj || typeof obj !== 'object') return fb;
+    if (obj.en?.value) return obj.en.value;
+    if (obj.mul?.value) return obj.mul.value;
+    const first = Object.values(obj).find(v => v?.value);
+    return first?.value || fb;
+  };
+  const label = pickAny(entity.labels, cleanQid);
+  const description = pickAny(entity.descriptions, '');
   const aliases = (entity.aliases?.en || entity.aliases?.mul || [])
     .map(a => a?.value)
     .filter(v => v && v.toLowerCase() !== label.toLowerCase())

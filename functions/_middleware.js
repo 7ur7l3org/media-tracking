@@ -300,7 +300,7 @@ export async function onRequest(context) {
     const transformed = rw.transform(res);
     const headers = new Headers(transformed.headers);
     headers.set('X-Yew-Home-Cache', homeCacheStatus);
-    headers.set('Cache-Control', 'no-store');
+    headers.set('Cache-Control', 'private, no-cache');
     return new Response(transformed.body, { status: 200, headers });
   }
 
@@ -450,7 +450,7 @@ export async function onRequest(context) {
       const rewritten = rewriter.transform(shell);
       const headers = new Headers(rewritten.headers);
       headers.set('X-Yew-Ssr-Cache', 'HIT');
-      headers.set('Cache-Control', 'no-store');
+      headers.set('Cache-Control', 'private, no-cache');
       return new Response(rewritten.body, { status: 200, headers });
     }
 
@@ -601,7 +601,7 @@ export async function onRequest(context) {
 
     const headers = new Headers({
       'Content-Type': 'text/html; charset=utf-8',
-      'Cache-Control': 'no-store',
+      'Cache-Control': 'private, no-cache',
       'X-Yew-Ssr-Cache': forceRefresh ? 'REFRESH-STREAM' : 'MISS-STREAM',
     });
     return new Response(stream, { status: 200, headers });

@@ -436,12 +436,15 @@ export function renderHomeHtml(bundle, {
     return qs ? `/?${qs}` : '/';
   };
 
-  // Subtle HTML-y inline random links right under the search header
+  // Subtle HTML-y inline random links + right-aligned sync slot on the same row
   const utilityBar = `<div class="home-utility-bar">
-    <span class="small-id">random:</span>
-    <a href="/random?scope=creative${noJsQs}">creative work</a>
-    <span class="small-id">·</span>
-    <a href="/random${noJsFirst}">anything</a>
+    <span class="home-utility-left">
+      <span class="small-id">🎲 random:</span>
+      <a href="/random?scope=creative${noJsQs}">creative work</a>
+      <span class="small-id">·</span>
+      <a href="/random${noJsFirst}">anything</a>
+    </span>
+    <span id="homeSyncSlot" class="home-utility-right"></span>
   </div>`;
 
   // 1. Recently Released (collapsible <details open>)
@@ -464,54 +467,60 @@ export function renderHomeHtml(bundle, {
     </details>
   </section>` : '';
 
-  // 2. Trending on Wikipedia (collapsible <details open>)
-  const trendingList = tScope === 'all'
-    ? (bundle?.trending?.all || [])
-    : (bundle?.trending?.creative || []);
-  const trendingCards = trendingList.map(item =>
+  // 2. Trending on Wikipedia (collapsible <details open>, instant JS scope toggle + No-JS link fallback)
+  const trendingCreativeCards = (bundle?.trending?.creative || []).map(item =>
+    renderPosterCard(item, {
+      badgeText: `${item.viewsText} views`,
+      subText: item.type || item.qid,
+    })
+  ).join('');
+  const trendingAllCards = (bundle?.trending?.all || []).map(item =>
     renderPosterCard(item, {
       badgeText: `${item.viewsText} views`,
       subText: item.type || item.qid,
     })
   ).join('');
   const trendingDate = bundle?.trending?.date ? ` · ${bundle.trending.date}` : '';
-  const trendingSection = trendingCards ? `<section class="home-section">
+  const trendingSection = (trendingCreativeCards || trendingAllCards) ? `<section class="home-section" data-home-toggle-group="trending">
     <details class="home-details" open>
       <summary class="home-section-head">
         <span class="home-section-left">
           <span class="home-section-title">Trending on Wikipedia</span>
-          <span class="home-section-meta">daily pageviews${escHtml(trendingDate)} · <a href="${escHtml(buildHomeHref('creative', nScope))}" class="home-scope-link${tScope === 'creative' ? ' active' : ''}">creative works</a> / <a href="${escHtml(buildHomeHref('all', nScope))}" class="home-scope-link${tScope === 'all' ? ' active' : ''}">everything</a></span>
+          <span class="home-section-meta">daily pageviews${escHtml(trendingDate)} · <a href="${escHtml(buildHomeHref('creative', nScope))}" data-toggle-group="trending" data-toggle-val="creative" class="home-scope-link${tScope === 'creative' ? ' active' : ''}">creative works</a> / <a href="${escHtml(buildHomeHref('all', nScope))}" data-toggle-group="trending" data-toggle-val="all" class="home-scope-link${tScope === 'all' ? ' active' : ''}">everything</a></span>
         </span>
         <span class="chevron">▼</span>
       </summary>
-      <div class="home-card-grid">${trendingCards}</div>
+      <div class="home-card-grid" data-toggle-pane="trending:creative"${tScope !== 'creative' ? ' hidden' : ''}>${trendingCreativeCards}</div>
+      <div class="home-card-grid" data-toggle-pane="trending:all"${tScope !== 'all' ? ' hidden' : ''}>${trendingAllCards}</div>
     </details>
   </section>` : '';
 
-  // 3. Newly Added to Wikidata (collapsible <details open> + creative works / everything toggle + timestamps + standard poster cards!)
-  const newList = nScope === 'all'
-    ? (bundle?.newlyAdded?.all || [])
-    : ((bundle?.newlyAdded?.creative?.length ? bundle.newlyAdded.creative : bundle?.newlyAdded?.all) || []);
-  const newFallbackNote = (nScope === 'creative' && !(bundle?.newlyAdded?.creative?.length))
-    ? ' (no creative works in latest 200 — showing all)'
-    : '';
-  const newCards = newList.map(item => {
+  // 3. Newly Added to Wikidata (collapsible <details open> + instant creative/all toggle + timestamps + refresh)
+  const renderNewCards = (list) => (list || []).map(item => {
     const when = formatRelativeOrTime(item.timestamp, timeZone);
     return renderPosterCard(item, {
       badgeText: when || item.qid,
       subText: item.type || item.description || item.qid,
     });
   }).join('');
-  const newlyAddedSection = newCards ? `<section class="home-section">
+  const newCreativeList = bundle?.newlyAdded?.creative?.length ? bundle.newlyAdded.creative : (bundle?.newlyAdded?.all || []);
+  const newCreativeCards = renderNewCards(newCreativeList);
+  const newAllCards = renderNewCards(bundle?.newlyAdded?.all || []);
+  const newFallbackNote = (nScope === 'creative' && !(bundle?.newlyAdded?.creative?.length))
+    ? ' (no creative works in latest 200)'
+    : '';
+  const newRefreshHref = `/?${tScope === 'all' ? 'trending=all&' : ''}${nScope === 'all' ? 'new=all&' : ''}${noJs ? 'nojs=1&' : ''}refresh=1`;
+  const newlyAddedSection = (newCreativeCards || newAllCards) ? `<section class="home-section" data-home-toggle-group="new">
     <details class="home-details" open>
       <summary class="home-section-head">
         <span class="home-section-left">
           <span class="home-section-title">Newly added to Wikidata</span>
-          <span class="home-section-meta">live QID pulse${escHtml(newFallbackNote)} · <a href="${escHtml(buildHomeHref(tScope, 'creative'))}" class="home-scope-link${nScope === 'creative' ? ' active' : ''}">creative works</a> / <a href="${escHtml(buildHomeHref(tScope, 'all'))}" class="home-scope-link${nScope === 'all' ? ' active' : ''}">everything</a></span>
+          <span class="home-section-meta">live QID pulse${escHtml(newFallbackNote)} · <a href="${escHtml(buildHomeHref(tScope, 'creative'))}" data-toggle-group="new" data-toggle-val="creative" class="home-scope-link${nScope === 'creative' ? ' active' : ''}">creative works</a> / <a href="${escHtml(buildHomeHref(tScope, 'all'))}" data-toggle-group="new" data-toggle-val="all" class="home-scope-link${nScope === 'all' ? ' active' : ''}">everything</a> · <a href="${escHtml(newRefreshHref)}" rel="nofollow" title="Refresh live feed">↻ refresh</a></span>
         </span>
         <span class="chevron">▼</span>
       </summary>
-      <div class="home-card-grid">${newCards}</div>
+      <div class="home-card-grid" data-toggle-pane="new:creative"${nScope !== 'creative' ? ' hidden' : ''}>${newCreativeCards}</div>
+      <div class="home-card-grid" data-toggle-pane="new:all"${nScope !== 'all' ? ' hidden' : ''}>${newAllCards}</div>
     </details>
   </section>` : '';
 
