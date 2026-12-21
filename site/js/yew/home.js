@@ -515,7 +515,7 @@ export function renderHomeHtml(bundle, {
       <summary class="home-section-head">
         <span class="home-section-left">
           <span class="home-section-title">Newly added to Wikidata</span>
-          <span class="home-section-meta">live QID pulse${escHtml(newFallbackNote)} · <a href="${escHtml(buildHomeHref(tScope, 'creative'))}" data-toggle-group="new" data-toggle-val="creative" class="home-scope-link${nScope === 'creative' ? ' active' : ''}">creative works</a> / <a href="${escHtml(buildHomeHref(tScope, 'all'))}" data-toggle-group="new" data-toggle-val="all" class="home-scope-link${nScope === 'all' ? ' active' : ''}">everything</a> · <a href="${escHtml(newRefreshHref)}" rel="nofollow" title="Refresh live feed">↻ refresh</a></span>
+          <span class="home-section-meta">live QID pulse${escHtml(newFallbackNote)} · <a href="${escHtml(buildHomeHref(tScope, 'creative'))}" data-toggle-group="new" data-toggle-val="creative" class="home-scope-link${nScope === 'creative' ? ' active' : ''}">creative works</a> / <a href="${escHtml(buildHomeHref(tScope, 'all'))}" data-toggle-group="new" data-toggle-val="all" class="home-scope-link${nScope === 'all' ? ' active' : ''}">everything</a> · <a href="${escHtml(newRefreshHref)}" data-home-refresh="new" rel="nofollow" title="Refresh live feed">↻ refresh</a></span>
         </span>
         <span class="chevron">▼</span>
       </summary>

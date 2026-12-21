@@ -338,7 +338,34 @@ async function navigateFromUrl() {
     // Wire zero-reload JS toggles for "creative works / everything" (No-JS still uses the real hrefs!)
     if (!homeEl._togglesBound) {
       homeEl._togglesBound = true;
-      homeEl.addEventListener('click', (e) => {
+      homeEl.addEventListener('click', async (e) => {
+        const refreshLink = e.target.closest('a[data-home-refresh="new"]');
+        if (refreshLink) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (refreshLink.getAttribute('data-busy') === '1') return;
+          refreshLink.setAttribute('data-busy', '1');
+          const origText = refreshLink.textContent;
+          refreshLink.textContent = '↻ refreshing…';
+          try {
+            const res = await fetch(refreshLink.href, { cache: 'no-store' });
+            if (res.ok) {
+              const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
+              const curSec = homeEl.querySelector('[data-home-toggle-group="new"]');
+              const nextSec = doc.querySelector('[data-home-toggle-group="new"]');
+              if (curSec && nextSec) {
+                for (const paneKey of ['new:creative', 'new:all']) {
+                  const curPane = curSec.querySelector(`[data-toggle-pane="${paneKey}"]`);
+                  const nextPane = nextSec.querySelector(`[data-toggle-pane="${paneKey}"]`);
+                  if (curPane && nextPane) curPane.innerHTML = nextPane.innerHTML;
+                }
+              }
+            }
+          } catch {}
+          refreshLink.textContent = origText;
+          refreshLink.removeAttribute('data-busy');
+          return;
+        }
         const link = e.target.closest('a[data-toggle-group]');
         if (!link) return;
         e.preventDefault();
