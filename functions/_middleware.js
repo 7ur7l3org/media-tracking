@@ -225,7 +225,7 @@ export async function onRequest(context) {
     const isDefaultHome = !trendingDate && relPeriod === 'week' && !relVal && relType === 'all' && !newBefore;
 
     const cache = typeof caches !== 'undefined' ? caches.default : null;
-    const homeCacheKey = new Request('https://yew-edge-cache.internal/home-bundle/v5', { method: 'GET' });
+    const homeCacheKey = new Request('https://yew-edge-cache.internal/home-bundle/v6', { method: 'GET' });
 
     const storeHome = async (bundle) => {
       if (!cache || !bundle || !isDefaultHome) return bundle;

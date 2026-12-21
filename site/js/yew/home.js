@@ -355,6 +355,11 @@ OFFSET ${off}
 LIMIT ${cap + 1}`;
 
   const { bindings } = await sparql.select(query);
+  // On Monday morning / Sunday night UTC rollover, the brand-new week may have 0 releases yet —
+  // automatically step back to last week on default load so first page load is never empty!
+  if ((!bindings || bindings.length === 0) && win.period === 'week' && !val && off === 0 && win.prevVal) {
+    return fetchRecentlyReleased({ sparql, fetchJson, period: 'week', val: win.prevVal, typeKey, offset: 0, limit: cap });
+  }
   const rows = (bindings || []).slice(0, cap);
   const hasMore = (bindings || []).length > cap;
   const list = rows
