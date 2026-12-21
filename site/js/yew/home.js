@@ -300,78 +300,75 @@ SELECT DISTINCT ?item ?p31Label ?isExcl WHERE {
 }
 
 async function fetchNewlyAdded({ sparql, fetchJson }) {
-  // 1. Live pulse of brand-new QIDs from Wikidata recentchanges
+  // Fast (~250ms total): pull latest 200 brand-new QIDs from Wikidata recentchanges (gives exact creation timestamps!)
+  // then filter those 200 via VALUES + P31/P279* wd:Q17537576 (never scans all 10M creative works!).
   const rc = await fetchJson(
-    'https://www.wikidata.org/w/api.php?action=query&list=recentchanges&rctype=new&rcnamespace=0&rclimit=40&format=json&origin=*',
+    'https://www.wikidata.org/w/api.php?action=query&list=recentchanges&rctype=new&rcnamespace=0&rclimit=200&format=json&origin=*',
     8000
   );
   const recentItems = (rc?.query?.recentchanges || [])
     .filter(x => x?.title && /^Q\d+$/.test(x.title));
-  const recentQids = Array.from(new Set(recentItems.map(x => x.title)));
+  const tsByQid = new Map();
+  const orderedQids = [];
+  for (const x of recentItems) {
+    if (!tsByQid.has(x.title)) {
+      tsByQid.set(x.title, x.timestamp || '');
+      orderedQids.push(x.title);
+    }
+  }
 
-  // 2. Also fetch highest-QID newly created creative works via QLever (so the Creative Works column is always rich!)
-  const [recentEnts, newestCwRes] = await Promise.all([
-    fetchEntitiesBatch(recentQids.slice(0, 20), 'labels|descriptions|claims', fetchJson),
-    sparql?.select
-      ? sparql.select(`
-SELECT ?item ?p31Label WHERE {
+  // Filter all 200 brand-new QIDs for creative works in one tiny fast VALUES query
+  const cwTypeByQid = new Map();
+  if (sparql?.select && orderedQids.length) {
+    try {
+      const vals = orderedQids.map(q => `wd:${q}`).join(' ');
+      const { bindings } = await sparql.select(`
+SELECT DISTINCT ?item ?p31Label WHERE {
+  VALUES ?item { ${vals} }
   ?item wdt:P31 ?p31 .
   ?p31 wdt:P279* wd:Q17537576 .
   FILTER NOT EXISTS { ?item wdt:P31/wdt:P279* wd:Q14204246 . }
   FILTER NOT EXISTS { ?item wdt:P31/wdt:P279* wd:Q13406463 . }
   FILTER NOT EXISTS { ?item wdt:P31/wdt:P279* wd:Q13442814 . }
   OPTIONAL { ?p31 rdfs:label ?p31Label . FILTER(LANG(?p31Label) = "en") }
-}
-ORDER BY DESC(xsd:integer(SUBSTR(STR(?item), 33)))
-LIMIT 20`).catch(() => ({ bindings: [] }))
-      : Promise.resolve({ bindings: [] }),
-  ]);
+}`);
+      for (const b of (bindings || [])) {
+        const q = b.item?.value?.split('/').pop();
+        if (q && !cwTypeByQid.has(q)) {
+          cwTypeByQid.set(q, b.p31Label?.value || '');
+        }
+      }
+    } catch {}
+  }
 
-  const all = [];
-  for (const x of recentItems) {
-    const qid = x.title;
-    const e = recentEnts[qid];
-    if (!e || e.missing !== undefined) continue;
+  const cwQids = orderedQids.filter(q => cwTypeByQid.has(q)).slice(0, 14);
+  const allCandidateQids = orderedQids.slice(0, 24);
+  const needQids = Array.from(new Set([...cwQids, ...allCandidateQids]));
+  const ents = await fetchEntitiesBatch(needQids, 'labels|descriptions|claims|sitelinks', fetchJson);
+  const enTitles = needQids.map(q => ents[q]?.sitelinks?.enwiki?.title).filter(Boolean);
+  const thumbs = enTitles.length ? await fetchWikiThumbsBatch(enTitles, fetchJson) : {};
+
+  const buildItem = (qid) => {
+    const e = ents[qid];
+    if (!e || e.missing !== undefined) return null;
     const label = pickAnyLabel(e.labels, '');
-    if (!label) continue; // skip completely unlabeled bot stubs in display
+    if (!label) return null;
     const description = pickAnyLabel(e.descriptions, '');
     const year = extractEntityYear(e);
-    all.push({
-      qid,
-      label,
-      description,
-      path: formatEntityPath(qid, { slug: buildEntitySlug(label, year) }),
-      timestamp: x.timestamp || '',
-    });
-    if (all.length >= 10) break;
-  }
-
-  const cwTypeByQid = new Map();
-  for (const b of (newestCwRes?.bindings || [])) {
-    const q = b.item?.value?.split('/').pop();
-    if (!q || !/^Q\d+$/.test(q)) continue;
-    if (!cwTypeByQid.has(q)) cwTypeByQid.set(q, b.p31Label?.value || '');
-    if (cwTypeByQid.size >= 14) break;
-  }
-  const cwQids = Array.from(cwTypeByQid.keys());
-  const cwEnts = await fetchEntitiesBatch(cwQids, 'labels|descriptions|claims', fetchJson);
-  const creative = [];
-  for (const qid of cwQids) {
-    const e = cwEnts[qid];
-    if (!e || e.missing !== undefined) continue;
-    const label = pickAnyLabel(e.labels, qid);
-    const description = pickAnyLabel(e.descriptions, '');
-    const year = extractEntityYear(e);
-    creative.push({
+    const enTitle = e.sitelinks?.enwiki?.title || '';
+    return {
       qid,
       label,
       description,
       type: cwTypeByQid.get(qid) || '',
+      timestamp: tsByQid.get(qid) || '',
+      thumbUrl: thumbs[enTitle] || '',
       path: formatEntityPath(qid, { slug: buildEntitySlug(label, year) }),
-    });
-    if (creative.length >= 10) break;
-  }
+    };
+  };
 
+  const creative = cwQids.map(buildItem).filter(Boolean).slice(0, 12);
+  const all = allCandidateQids.map(buildItem).filter(Boolean).slice(0, 12);
   return { creative, all };
 }
 
@@ -407,24 +404,47 @@ function renderPosterCard(item, { badgeText = '', subText = '' } = {}) {
   </a>`;
 }
 
+function formatRelativeOrTime(iso, timeZone = 'UTC') {
+  if (!iso) return '';
+  const ts = Date.parse(iso);
+  if (isNaN(ts)) return '';
+  const diffMin = Math.max(0, Math.round((Date.now() - ts) / 60_000));
+  if (diffMin < 1) return 'just now';
+  if (diffMin < 60) return `${diffMin}m ago`;
+  if (diffMin < 24 * 60) return `${Math.round(diffMin / 60)}h ago`;
+  return formatSnapshotTimestamp(ts, timeZone);
+}
+
 export function renderHomeHtml(bundle, {
   trendingScope = 'creative',
+  newScope = 'creative',
   noJs = false,
   timeZone = 'UTC',
   buildInfo = null,
 } = {}) {
   const noJsQs = noJs ? '&nojs=1' : '';
   const noJsFirst = noJs ? '?nojs=1' : '';
-  const scope = trendingScope === 'all' ? 'all' : 'creative';
+  const tScope = trendingScope === 'all' ? 'all' : 'creative';
+  const nScope = newScope === 'all' ? 'all' : 'creative';
 
-  // Subtle utility bar right under search header
+  const buildHomeHref = (nextT, nextN) => {
+    const p = new URLSearchParams();
+    if (nextT === 'all') p.set('trending', 'all');
+    if (nextN === 'all') p.set('new', 'all');
+    if (noJs) p.set('nojs', '1');
+    const qs = p.toString();
+    return qs ? `/?${qs}` : '/';
+  };
+
+  // Subtle HTML-y inline random links right under the search header
   const utilityBar = `<div class="home-utility-bar">
-    <a class="home-chip" href="/random?scope=creative${noJsQs}">🎲 random creative work</a>
-    <a class="home-chip" href="/random${noJsFirst}">🎲 random anything</a>
-    <a class="home-chip" href="/creative-work.Q17537576${noJsFirst}">creative work <span class="small-id">Q17537576</span></a>
+    <span class="small-id">random:</span>
+    <a href="/random?scope=creative${noJsQs}">creative work</a>
+    <span class="small-id">·</span>
+    <a href="/random${noJsFirst}">anything</a>
   </div>`;
 
-  // 1. Recently Released
+  // 1. Recently Released (collapsible <details open>)
   const recentCards = (bundle?.recentlyReleased || []).map(item =>
     renderPosterCard(item, {
       badgeText: item.date || '',
@@ -432,15 +452,20 @@ export function renderHomeHtml(bundle, {
     })
   ).join('');
   const recentSection = recentCards ? `<section class="home-section">
-    <div class="home-section-head">
-      <h2 class="home-section-title">Recently released</h2>
-      <span class="home-section-meta">by Wikidata publication date (<a href="https://www.wikidata.org/wiki/Property:P577" target="_blank" rel="noopener">P577</a>)</span>
-    </div>
-    <div class="home-card-grid">${recentCards}</div>
+    <details class="home-details" open>
+      <summary class="home-section-head">
+        <span class="home-section-left">
+          <span class="home-section-title">Recently released</span>
+          <span class="home-section-meta">by publication date (P577)</span>
+        </span>
+        <span class="chevron">▼</span>
+      </summary>
+      <div class="home-card-grid">${recentCards}</div>
+    </details>
   </section>` : '';
 
-  // 2. Trending on Wikipedia
-  const trendingList = scope === 'all'
+  // 2. Trending on Wikipedia (collapsible <details open>)
+  const trendingList = tScope === 'all'
     ? (bundle?.trending?.all || [])
     : (bundle?.trending?.creative || []);
   const trendingCards = trendingList.map(item =>
@@ -450,39 +475,54 @@ export function renderHomeHtml(bundle, {
     })
   ).join('');
   const trendingDate = bundle?.trending?.date ? ` · ${bundle.trending.date}` : '';
-  const toggleCreativeHref = `/${noJs ? '?nojs=1' : ''}`;
-  const toggleAllHref = `/?trending=all${noJsQs}`;
   const trendingSection = trendingCards ? `<section class="home-section">
-    <div class="home-section-head">
-      <h2 class="home-section-title">Trending on Wikipedia</h2>
-      <span class="home-section-meta">daily pageviews${escHtml(trendingDate)} · <a href="${escHtml(toggleCreativeHref)}" class="home-scope-link${scope === 'creative' ? ' active' : ''}">creative works</a> / <a href="${escHtml(toggleAllHref)}" class="home-scope-link${scope === 'all' ? ' active' : ''}">everything</a></span>
-    </div>
-    <div class="home-card-grid">${trendingCards}</div>
+    <details class="home-details" open>
+      <summary class="home-section-head">
+        <span class="home-section-left">
+          <span class="home-section-title">Trending on Wikipedia</span>
+          <span class="home-section-meta">daily pageviews${escHtml(trendingDate)} · <a href="${escHtml(buildHomeHref('creative', nScope))}" class="home-scope-link${tScope === 'creative' ? ' active' : ''}">creative works</a> / <a href="${escHtml(buildHomeHref('all', nScope))}" class="home-scope-link${tScope === 'all' ? ' active' : ''}">everything</a></span>
+        </span>
+        <span class="chevron">▼</span>
+      </summary>
+      <div class="home-card-grid">${trendingCards}</div>
+    </details>
   </section>` : '';
 
-  // 3. Newly Added to Wikidata (2 compact columns: Creative Works | All Entities)
-  const renderNewList = (items) => (items || []).map(item => `<li>
-    <a href="${escHtml(item.path)}">${escHtml(item.label)}</a>
-    <span class="small-id">${escHtml(item.qid)}${item.type ? ` · ${escHtml(item.type)}` : ''}</span>
-    ${item.description ? `<div class="home-new-desc">${escHtml(item.description)}</div>` : ''}
-  </li>`).join('');
-
-  const newCwHtml = renderNewList(bundle?.newlyAdded?.creative);
-  const newAllHtml = renderNewList(bundle?.newlyAdded?.all);
-  const newlyAddedSection = (newCwHtml || newAllHtml) ? `<section class="home-section">
-    <div class="home-section-head">
-      <h2 class="home-section-title">Newly added to Wikidata</h2>
-      <span class="home-section-meta">live QID pulse</span>
-    </div>
-    <div class="home-new-cols">
-      ${newCwHtml ? `<div class="home-new-col"><div class="home-col-label">Creative works</div><ul class="home-new-list">${newCwHtml}</ul></div>` : ''}
-      ${newAllHtml ? `<div class="home-new-col"><div class="home-col-label">All entities</div><ul class="home-new-list">${newAllHtml}</ul></div>` : ''}
-    </div>
+  // 3. Newly Added to Wikidata (collapsible <details open> + creative works / everything toggle + timestamps + standard poster cards!)
+  const newList = nScope === 'all'
+    ? (bundle?.newlyAdded?.all || [])
+    : ((bundle?.newlyAdded?.creative?.length ? bundle.newlyAdded.creative : bundle?.newlyAdded?.all) || []);
+  const newFallbackNote = (nScope === 'creative' && !(bundle?.newlyAdded?.creative?.length))
+    ? ' (no creative works in latest 200 — showing all)'
+    : '';
+  const newCards = newList.map(item => {
+    const when = formatRelativeOrTime(item.timestamp, timeZone);
+    return renderPosterCard(item, {
+      badgeText: when || item.qid,
+      subText: item.type || item.description || item.qid,
+    });
+  }).join('');
+  const newlyAddedSection = newCards ? `<section class="home-section">
+    <details class="home-details" open>
+      <summary class="home-section-head">
+        <span class="home-section-left">
+          <span class="home-section-title">Newly added to Wikidata</span>
+          <span class="home-section-meta">live QID pulse${escHtml(newFallbackNote)} · <a href="${escHtml(buildHomeHref(tScope, 'creative'))}" class="home-scope-link${nScope === 'creative' ? ' active' : ''}">creative works</a> / <a href="${escHtml(buildHomeHref(tScope, 'all'))}" class="home-scope-link${nScope === 'all' ? ' active' : ''}">everything</a></span>
+        </span>
+        <span class="chevron">▼</span>
+      </summary>
+      <div class="home-card-grid">${newCards}</div>
+    </details>
   </section>` : '';
 
   const snapTs = bundle?._edgeStoredAt || bundle?.fetchedAt || Date.now();
   const freshness = `fetched ${formatSnapshotTimestamp(snapTs, timeZone)}`;
-  const refreshHref = `/?${scope === 'all' ? 'trending=all&' : ''}${noJs ? 'nojs=1&' : ''}refresh=1`;
+  const refreshParams = new URLSearchParams();
+  if (tScope === 'all') refreshParams.set('trending', 'all');
+  if (nScope === 'all') refreshParams.set('new', 'all');
+  if (noJs) refreshParams.set('nojs', '1');
+  refreshParams.set('refresh', '1');
+  const refreshHref = `/?${refreshParams.toString()}`;
   const buildBits = buildInfo
     ? renderVersionColophonHtml({
         time: buildInfo.time || '',

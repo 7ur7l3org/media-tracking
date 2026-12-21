@@ -2379,30 +2379,41 @@ footer.git-info {
   flex-wrap: wrap;
   gap: 0.45rem;
   align-items: center;
-  margin-bottom: 1.25rem;
+  margin-bottom: 1.15rem;
+  font-size: 0.8rem;
 }
 
-.home-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  padding: 0.28rem 0.6rem;
-  font-size: 0.76rem;
+.home-utility-bar a {
   color: var(--muted);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 999px;
   text-decoration: none;
-  transition: border-color 0.15s ease, color 0.15s ease;
 }
 
-.home-chip:hover {
-  color: var(--text);
-  border-color: var(--accent);
+.home-utility-bar a:hover {
+  color: var(--accent);
+  text-decoration: underline;
 }
 
 .home-section {
   margin-bottom: 1.85rem;
+}
+
+.home-details > summary.home-section-head {
+  list-style: none;
+  cursor: pointer;
+}
+
+.home-details > summary.home-section-head::-webkit-details-marker {
+  display: none;
+}
+
+.home-details:not([open]) > summary.home-section-head .chevron {
+  transform: rotate(-90deg);
+}
+
+.home-details > summary.home-section-head .chevron {
+  font-size: 0.72rem;
+  color: var(--muted);
+  transition: transform 0.15s ease;
 }
 
 .home-section-head {
@@ -2414,6 +2425,13 @@ footer.git-info {
   margin-bottom: 0.75rem;
   padding-bottom: 0.35rem;
   border-bottom: 1px solid var(--border);
+}
+
+.home-section-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.65rem;
 }
 
 .home-section-title {

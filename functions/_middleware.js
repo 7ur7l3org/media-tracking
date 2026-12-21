@@ -210,8 +210,9 @@ export async function onRequest(context) {
   if (route.kind === 'home') {
     const forceRefresh = url.searchParams.get('refresh') === '1';
     const trendingScope = url.searchParams.get('trending') === 'all' ? 'all' : 'creative';
+    const newScope = url.searchParams.get('new') === 'all' ? 'all' : 'creative';
     const cache = typeof caches !== 'undefined' ? caches.default : null;
-    const homeCacheKey = new Request('https://yew-edge-cache.internal/home-bundle/v1', { method: 'GET' });
+    const homeCacheKey = new Request('https://yew-edge-cache.internal/home-bundle/v2', { method: 'GET' });
 
     const fetchAndStoreHome = async () => {
       const { transport, sparql } = makeServices();
@@ -258,6 +259,7 @@ export async function onRequest(context) {
     const homeRendered = homeBundle
       ? renderHomeHtml(homeBundle, {
           trendingScope,
+          newScope,
           noJs: noJsPreview,
           timeZone: request.cf?.timezone || 'UTC',
           buildInfo,
