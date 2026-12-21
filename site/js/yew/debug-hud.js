@@ -300,6 +300,8 @@ export function initDebugHud({ sparql, onEvent = null }) {
     if (showDrawer && open) refreshCacheStats();
   }
 
+  let verifiedReposCheck = null; // { ok, verified, blockers, checkedAt }
+
   function render() {
     syncContainerChrome();
     const ver = window.yew?.getConfig?.().versions?.hierarchy || 'v2';
@@ -367,7 +369,8 @@ export function initDebugHud({ sparql, onEvent = null }) {
         <label style="cursor:pointer;"><input type="checkbox" data-act="inline-debug" ${inlineDebug ? 'checked' : ''}> Show inline debug info</label>
         <label style="cursor:pointer;"><input type="checkbox" data-act="eruda" ${erudaOn ? 'checked' : ''}> Eruda on load</label>
         <button type="button" data-act="reload-assets" title="Force browser to re-fetch all JS/HTML assets">↻ Reload Assets</button>
-        <button type="button" data-act="reset-local-repos" title="Verifies every local branch exists on GitHub first (refuses if any unpushed/dirty changes), then wipes local clones and re-clones fresh">✓ Verify &amp; Re-clone Local Repos</button>
+        <button type="button" data-act="verify-local-repos" title="Read-only check: verifies every local branch exists on GitHub and working trees are clean">✓ Verify Local Repos</button>
+        ${verifiedReposCheck?.ok ? `<button type="button" data-act="reclone-local-repos" title="Verified safe: wipe local LightningFS clones and re-clone fresh from GitHub">↻ Re-clone Local Repos</button>` : ''}
         <a href="/settings.html" style="margin-left:auto;">Account &amp; Settings ↗</a>
         <a href="/test.html">[test.html]</a>
       </div>
@@ -452,36 +455,42 @@ export function initDebugHud({ sparql, onEvent = null }) {
       opsLog.length = 0;
       render();
     });
-    container.querySelector('[data-act="reset-local-repos"]')?.addEventListener('click', async () => {
-      if (!window.gitSync?.clearLocalRepo || !window.gitSync?.verifyAllBranchesOnRemote) {
+    container.querySelector('[data-act="verify-local-repos"]')?.addEventListener('click', async () => {
+      if (!window.gitSync?.verifyAllBranchesOnRemote) {
         lastNotice = 'gitSync not loaded on this page';
         render();
         return;
       }
-      lastNotice = 'Verifying all local branches exist on GitHub before deleting anything…';
+      verifiedReposCheck = null;
+      lastNotice = 'Verifying all local branches against GitHub (read-only)…';
       render();
       try {
         const check = await window.gitSync.verifyAllBranchesOnRemote();
-        if (!check.ok) {
-          lastNotice = `Refused to reset — unpushed or unverifiable local data: ${check.blockers.join(' | ')}`;
-          render();
-          return;
+        verifiedReposCheck = { ...check, checkedAt: Date.now() };
+        if (check.ok) {
+          const summary = check.verified.length ? check.verified.join(', ') : 'none';
+          lastNotice = `Verified safe on GitHub (${check.verified.length} branch(es): ${summary}; 0 uncommitted changes). You can now click "↻ Re-clone Local Repos".`;
+        } else {
+          lastNotice = `NOT safe to re-clone — ${check.blockers.join(' | ')}`;
         }
-        const summary = check.verified.length ? check.verified.join(', ') : 'none';
-        if (!confirm(`Verified on GitHub (${check.verified.length} branch(es): ${summary}; 0 uncommitted changes). Wipe local LightningFS clones and re-clone fresh?`)) {
-          lastNotice = 'Reset cancelled (no local data deleted).';
-          render();
-          return;
-        }
-        lastNotice = 'Wiping local LightningFS clones & re-cloning from GitHub…';
-        render();
+      } catch (err) {
+        lastNotice = `Verify failed: ${err?.message || err}`;
+      }
+      render();
+    });
+    container.querySelector('[data-act="reclone-local-repos"]')?.addEventListener('click', async () => {
+      if (!verifiedReposCheck?.ok || !window.gitSync?.clearLocalRepo) return;
+      verifiedReposCheck = null;
+      lastNotice = 'Wiping local LightningFS clones & re-cloning fresh from GitHub…';
+      render();
+      try {
         await window.gitSync.clearLocalRepo();
         if (window.gitSync.syncAllRepos) await window.gitSync.syncAllRepos();
         if (window.loadBackendData) await window.loadBackendData();
         document.dispatchEvent(new Event('backendUpdated'));
         lastNotice = 'Local repos wiped and freshly re-cloned from GitHub!';
       } catch (err) {
-        lastNotice = `Reset failed: ${err?.message || err}`;
+        lastNotice = `Re-clone failed: ${err?.message || err}`;
       }
       render();
     });
