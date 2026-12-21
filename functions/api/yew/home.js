@@ -38,12 +38,17 @@ export async function onRequestGet(context) {
   try {
     if (section === 'released') {
       const before = url.searchParams.get('before') || '';
-      const res = await fetchRecentlyReleased({ sparql, fetchJson, beforeDate: before, limit });
+      const offset = Number(url.searchParams.get('offset')) || 0;
+      const res = await fetchRecentlyReleased({ sparql, fetchJson, beforeDate: before, offset, limit });
       const html = (res.items || []).map(item => renderHomeCardHtml(item, { badgeText: item.date || '', timeZone })).join('');
       return Response.json({
         section: 'released',
         count: res.items.length,
-        nextBefore: res.nextBefore,
+        anchorDate: res.anchorDate,
+        firstDate: res.items[0]?.date || '',
+        lastDate: res.lastDate,
+        nextOffset: res.nextOffset,
+        hasMore: res.hasMore,
         html,
       }, { headers: { 'Cache-Control': 'public, max-age=1800' } });
     }

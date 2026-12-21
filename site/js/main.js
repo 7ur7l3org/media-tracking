@@ -400,10 +400,46 @@ async function navigateFromUrl() {
         } catch {}
       };
 
-      // Date picker input change
+      const loadReleasedForDate = async (dateStr) => {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return;
+        const sec = homeEl.querySelector('[data-home-section="released"]');
+        if (!sec) return;
+        const spanEl = sec.querySelector('[data-released-span]');
+        if (spanEl) spanEl.textContent = `≤ ${dateStr}…`;
+        try {
+          const res = await fetch(`/api/yew/home?section=released&before=${encodeURIComponent(dateStr)}&offset=0`);
+          if (!res.ok) return;
+          const data = await res.json();
+          const grid = sec.querySelector('[data-grid="released"]');
+          if (grid && data.html != null) grid.innerHTML = data.html;
+          const firstD = data.firstDate || dateStr;
+          const lastD = data.lastDate || dateStr;
+          if (spanEl) {
+            spanEl.setAttribute('data-released-span', firstD);
+            spanEl.textContent = firstD === lastD ? firstD : `${firstD} → ${lastD}`;
+          }
+          const moreBtn = sec.querySelector('[data-home-more="released"]');
+          if (moreBtn) {
+            moreBtn.setAttribute('data-anchor', data.anchorDate || dateStr);
+            moreBtn.setAttribute('data-offset', String(data.nextOffset || 0));
+            moreBtn.setAttribute('data-last-date', lastD);
+            moreBtn.textContent = `Load older (≤ ${lastD}) ↓`;
+            moreBtn.hidden = !data.hasMore;
+          }
+          try {
+            const u = new URL(location.href);
+            u.searchParams.set('releasedBefore', dateStr);
+            history.replaceState({}, '', u.pathname + u.search);
+          } catch {}
+        } catch {}
+      };
+
+      // Date picker input change (Trending or Recently Released)
       homeEl.addEventListener('change', (e) => {
-        const picker = e.target.closest('[data-trending-date-input]');
-        if (picker && picker.value) loadTrendingForDate(picker.value);
+        const tPicker = e.target.closest('[data-trending-date-input]');
+        if (tPicker && tPicker.value) { loadTrendingForDate(tPicker.value); return; }
+        const rPicker = e.target.closest('[data-released-date-input]');
+        if (rPicker && rPicker.value) { loadReleasedForDate(rPicker.value); return; }
       });
 
       // Live Wikimedia EventStreams SSE firehose for Newly Added to Wikidata (ON by default!)
@@ -564,14 +600,28 @@ SELECT DISTINCT ?item WHERE {
           const secName = moreBtn.getAttribute('data-home-more');
           try {
             if (secName === 'released') {
-              const cursor = moreBtn.getAttribute('data-cursor') || '';
-              const res = await fetch(`/api/yew/home?section=released&before=${encodeURIComponent(cursor)}`);
+              const anchor = moreBtn.getAttribute('data-anchor') || '';
+              const offset = Number(moreBtn.getAttribute('data-offset')) || 0;
+              const res = await fetch(`/api/yew/home?section=released&before=${encodeURIComponent(anchor)}&offset=${offset}`);
               if (res.ok) {
                 const data = await res.json();
                 const grid = homeEl.querySelector('[data-grid="released"]');
                 if (grid && data.html) grid.insertAdjacentHTML('beforeend', data.html);
-                if (data.nextBefore && data.count > 0) moreBtn.setAttribute('data-cursor', data.nextBefore);
-                else moreBtn.hidden = true;
+                const lastD = data.lastDate || moreBtn.getAttribute('data-last-date') || anchor;
+                const spanEl = homeEl.querySelector('[data-released-span]');
+                if (spanEl && lastD) {
+                  const firstD = spanEl.getAttribute('data-released-span') || data.firstDate || anchor;
+                  spanEl.textContent = firstD === lastD ? firstD : `${firstD} → ${lastD}`;
+                }
+                if (data.hasMore && data.count > 0) {
+                  moreBtn.setAttribute('data-offset', String(data.nextOffset || offset + data.count));
+                  moreBtn.setAttribute('data-last-date', lastD);
+                  moreBtn.textContent = `Load older (≤ ${lastD}) ↓`;
+                  moreBtn.removeAttribute('data-busy');
+                  return;
+                } else {
+                  moreBtn.hidden = true;
+                }
               }
             } else if (secName === 'trending') {
               const offset = Number(moreBtn.getAttribute('data-offset')) || 120;

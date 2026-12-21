@@ -190,21 +190,23 @@ SELECT DISTINCT ?item WHERE {
   return rnd?.query?.random?.[0]?.title || 'Q17537576';
 }
 
-export async function fetchRecentlyReleased({ sparql, fetchJson, beforeDate = '', limit = 14 } = {}) {
-  if (!sparql?.select) return { items: [], nextBefore: '' };
+export async function fetchRecentlyReleased({ sparql, fetchJson, beforeDate = '', offset = 0, limit = 14 } = {}) {
+  if (!sparql?.select) return { items: [], anchorDate: '', nextOffset: 0, hasMore: false };
   const cap = Math.max(6, Math.min(36, Number(limit) || 14));
-  const endDt = /^\d{4}-\d{2}-\d{2}$/.test(beforeDate)
-    ? new Date(`${beforeDate}T00:00:00Z`)
-    : new Date(Date.now() + 86400_000);
-  const toIso = endDt.toISOString().slice(0, 10) + 'T00:00:00Z';
-  const fromIso = new Date(endDt.getTime() - 120 * 86400_000).toISOString().slice(0, 10) + 'T00:00:00Z';
-  const cmp = /^\d{4}-\d{2}-\d{2}$/.test(beforeDate) ? '<' : '<=';
+  const off = Math.max(0, Number(offset) || 0);
+  const anchorDate = /^\d{4}-\d{2}-\d{2}$/.test(beforeDate)
+    ? beforeDate
+    : new Date().toISOString().slice(0, 10);
+  const endDt = new Date(`${anchorDate}T23:59:59Z`);
+  const toIso = endDt.toISOString().slice(0, 19) + 'Z';
+  const fromIso = new Date(endDt.getTime() - 180 * 86400_000).toISOString().slice(0, 10) + 'T00:00:00Z';
 
+  // Deterministic ordering by DESC(?date) DESC(?item) with OFFSET so zero same-day releases are ever skipped!
   const query = `
 PREFIX schema: <http://schema.org/>
-SELECT ?item ?date ?p31Label WHERE {
+SELECT ?item (MAX(?date) AS ?maxDate) (SAMPLE(?p31Label) AS ?typeLabel) WHERE {
   ?item wdt:P577 ?date .
-  FILTER(?date >= "${fromIso}"^^xsd:dateTime && ?date ${cmp} "${toIso}"^^xsd:dateTime)
+  FILTER(?date >= "${fromIso}"^^xsd:dateTime && ?date <= "${toIso}"^^xsd:dateTime)
   ?article schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> .
   ?item wdt:P31 ?p31 .
   ?p31 wdt:P279* wd:Q17537576 .
@@ -213,25 +215,22 @@ SELECT ?item ?date ?p31Label WHERE {
   FILTER NOT EXISTS { ?item wdt:P31/wdt:P279* wd:Q13442814 . }
   OPTIONAL { ?p31 rdfs:label ?p31Label . FILTER(LANG(?p31Label) = "en") }
 }
-ORDER BY DESC(?date)
-LIMIT ${cap * 2 + 10}`;
+GROUP BY ?item
+ORDER BY DESC(?maxDate) DESC(?item)
+OFFSET ${off}
+LIMIT ${cap + 1}`;
 
   const { bindings } = await sparql.select(query);
-  const byQid = new Map();
-  for (const b of (bindings || [])) {
-    const qid = b.item?.value?.split('/').pop();
-    if (!qid || !/^Q\d+$/.test(qid)) continue;
-    const date = (b.date?.value || '').slice(0, 10);
-    const tp = b.p31Label?.value || '';
-    if (!byQid.has(qid)) {
-      byQid.set(qid, { qid, date, types: tp ? [tp] : [] });
-    } else if (tp && !byQid.get(qid).types.includes(tp)) {
-      byQid.get(qid).types.push(tp);
-    }
-    if (byQid.size >= cap) break;
-  }
+  const rows = (bindings || []).slice(0, cap);
+  const hasMore = (bindings || []).length > cap;
+  const list = rows
+    .map(b => ({
+      qid: b.item?.value?.split('/').pop() || '',
+      date: (b.maxDate?.value || '').slice(0, 10),
+      type: b.typeLabel?.value || '',
+    }))
+    .filter(x => /^Q\d+$/.test(x.qid));
 
-  const list = Array.from(byQid.values());
   const ents = await fetchEntitiesBatch(list.map(x => x.qid), 'labels|descriptions|claims|sitelinks', fetchJson);
   const enTitles = list.map(x => ents[x.qid]?.sitelinks?.enwiki?.title).filter(Boolean);
   const thumbs = await fetchWikiThumbsBatch(enTitles, fetchJson);
@@ -250,7 +249,7 @@ LIMIT ${cap * 2 + 10}`;
       description,
       path,
       date: x.date,
-      type: x.types[0] || '',
+      type: x.type || '',
       extent: extractExtentText(e),
       genres: [],
       thumbUrl: thumbs[enTitle] || '',
@@ -259,7 +258,7 @@ LIMIT ${cap * 2 + 10}`;
 
   await hydrateGenresOnItems(items, ents, fetchJson);
   const lastDate = items.length ? items[items.length - 1].date : '';
-  return { items, nextBefore: lastDate };
+  return { items, anchorDate, lastDate, nextOffset: off + items.length, hasMore };
 }
 
 export async function fetchWikipediaTrending({ sparql, fetchJson, dateStr = '', limit = 16, offset = 0 } = {}) {
@@ -490,14 +489,17 @@ export async function fetchHomeBundle({
   };
 
   const [releasedRes, trending, newlyAdded] = await Promise.all([
-    fetchRecentlyReleased({ sparql, fetchJson, beforeDate: releasedBefore }).catch(() => ({ items: [], nextBefore: '' })),
+    fetchRecentlyReleased({ sparql, fetchJson, beforeDate: releasedBefore }).catch(() => ({ items: [], anchorDate: '', lastDate: '', nextOffset: 0, hasMore: false })),
     fetchWikipediaTrending({ sparql, fetchJson, dateStr: trendingDate }).catch(() => ({ date: '', creative: [], all: [], hasMore: false, nextOffset: 0 })),
     fetchNewlyAdded({ sparql, fetchJson, beforeTs: newBefore }).catch(() => ({ creative: [], all: [], nextBeforeTs: '' })),
   ]);
 
   return {
     recentlyReleased: releasedRes.items || [],
-    recentlyReleasedNextBefore: releasedRes.nextBefore || '',
+    recentlyReleasedAnchor: releasedRes.anchorDate || '',
+    recentlyReleasedLastDate: releasedRes.lastDate || '',
+    recentlyReleasedNextOffset: releasedRes.nextOffset || 0,
+    recentlyReleasedHasMore: Boolean(releasedRes.hasMore),
     trending,
     newlyAdded,
     fetchedAt: Date.now(),
@@ -614,22 +616,31 @@ export function renderHomeHtml(bundle, {
     <span id="homeSyncSlot" class="home-utility-right"></span>
   </div>`;
 
-  // 1. Recently Released
-  const recentCards = (bundle?.recentlyReleased || []).map(item =>
+  // 1. Recently Released (explicit date span + jump-to-date picker + zero-skip OFFSET pagination)
+  const relItems = bundle?.recentlyReleased || [];
+  const recentCards = relItems.map(item =>
     renderHomeCardHtml(item, { badgeText: item.date || '', timeZone })
   ).join('');
-  const nextReleasedBefore = bundle?.recentlyReleasedNextBefore || '';
+  const relFirstDate = relItems[0]?.date || '';
+  const relLastDate = bundle?.recentlyReleasedLastDate || relItems[relItems.length - 1]?.date || '';
+  const relAnchor = bundle?.recentlyReleasedAnchor || relFirstDate || new Date().toISOString().slice(0, 10);
+  const relNextOffset = bundle?.recentlyReleasedNextOffset || relItems.length;
+  const relHasMore = bundle?.recentlyReleasedHasMore !== false && relItems.length > 0;
+  const relSpanText = relFirstDate && relLastDate
+    ? (relFirstDate === relLastDate ? relFirstDate : `${relFirstDate} → ${relLastDate}`)
+    : 'P577';
+  const relTodayIso = new Date().toISOString().slice(0, 10);
   const recentSection = recentCards ? `<section class="home-section" data-home-section="released">
     <details class="home-details" open>
       <summary class="home-section-head">
         <span class="home-section-left">
           <span class="home-section-title">Recently released</span>
-          <span class="home-section-meta">by publication date (P577)</span>
+          <span class="home-section-meta">P577 · <span data-released-span="${escHtml(relFirstDate)}">${escHtml(relSpanText)}</span> <input type="date" class="home-date-picker" value="${escHtml(relAnchor)}" max="${escHtml(relTodayIso)}" aria-label="Jump to releases on or before date" title="Jump to releases on or before date" data-released-date-input></span>
         </span>
         <span class="chevron">▼</span>
       </summary>
       <div class="home-card-grid" data-grid="released">${recentCards}</div>
-      ${nextReleasedBefore ? `<div class="home-load-more-row"><a href="${escHtml(buildHomeHref({ releasedBefore: nextReleasedBefore }))}" class="home-load-more-btn" data-home-more="released" data-cursor="${escHtml(nextReleasedBefore)}">Load older releases ↓</a></div>` : ''}
+      ${relHasMore ? `<div class="home-load-more-row"><a href="${escHtml(buildHomeHref({ releasedBefore: relLastDate }))}" class="home-load-more-btn" data-home-more="released" data-anchor="${escHtml(relAnchor)}" data-offset="${escHtml(String(relNextOffset))}" data-last-date="${escHtml(relLastDate)}">Load older (≤ ${escHtml(relLastDate || relAnchor)}) ↓</a></div>` : ''}
     </details>
   </section>` : '';
 
