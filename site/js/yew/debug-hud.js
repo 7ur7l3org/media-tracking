@@ -367,7 +367,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
         <label style="cursor:pointer;"><input type="checkbox" data-act="inline-debug" ${inlineDebug ? 'checked' : ''}> Show inline debug info</label>
         <label style="cursor:pointer;"><input type="checkbox" data-act="eruda" ${erudaOn ? 'checked' : ''}> Eruda on load</label>
         <button type="button" data-act="reload-assets" title="Force browser to re-fetch all JS/HTML assets">↻ Reload Assets</button>
-        <button type="button" data-act="reset-local-repos" title="Wipe local LightningFS git clones and re-clone fresh from GitHub (keeps login &amp; GitHub branches intact)">↻ Reset Local Repos</button>
+        <button type="button" data-act="reset-local-repos" title="Verifies every local branch exists on GitHub first (refuses if any unpushed/dirty changes), then wipes local clones and re-clones fresh">✓ Verify &amp; Re-clone Local Repos</button>
         <a href="/settings.html" style="margin-left:auto;">Account &amp; Settings ↗</a>
         <a href="/test.html">[test.html]</a>
       </div>
