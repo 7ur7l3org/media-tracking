@@ -336,7 +336,7 @@ export async function onRequest(context) {
           .replace(/<form([^>]*id="searchForm"[^>]*)>/i, '<form$1><input type="hidden" name="nojs" value="1">')
           .replace(/<script\b(?![^>]*application\/ld\+json)[^>]*>[\s\S]*?<\/script>/gi, '');
       }
-      const infoMarker = '<div id="infoDisplay">';
+      const infoMarker = '<section id="infoDisplay" class="result">';
       const footerMarker = '<footer class="git-info">';
       const infoIdx = shell.indexOf(infoMarker);
       const footerIdx = shell.indexOf(footerMarker);

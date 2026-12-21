@@ -457,14 +457,14 @@ async function fetchTopArticlesForPeriod(win, fetchJson) {
         return { articles: [], window: win };
       }
     }
-    // Current incomplete month: sample up to 7 evenly-spaced days from day 1..endIso in parallel!
+    // Current incomplete month: sample up to 5 evenly-spaced days from day 1..endIso in parallel!
     const lastDay = Math.max(1, Number(win.endIso.slice(8, 10)) || 1);
     const days = [];
-    if (lastDay <= 7) {
+    if (lastDay <= 5) {
       for (let d = 1; d <= lastDay; d++) days.push(d);
     } else {
-      for (let i = 0; i < 7; i++) {
-        const d = Math.max(1, Math.min(lastDay, Math.round(1 + (i * (lastDay - 1)) / 6)));
+      for (let i = 0; i < 5; i++) {
+        const d = Math.max(1, Math.min(lastDay, Math.round(1 + (i * (lastDay - 1)) / 4)));
         if (!days.includes(d)) days.push(d);
       }
     }
