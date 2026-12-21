@@ -361,3 +361,26 @@ Deno.test('ssr.js generates canonical, OpenGraph, JSON-LD, and No-JS HTML cleanl
   assert(body.footerHtml.includes('fetched 2026-12-19 9:48:00 PM UTC') && body.footerHtml.includes('nojs=1&amp;refresh=1'), 'missing SSR footer freshness/preserved nojs');
   assert(formatSnapshotTimestamp(Date.UTC(2026, 11, 19, 21, 48, 15), 'UTC') === '2026-12-19 9:48:15 PM UTC', 'bad UTC timestamp');
 });
+
+import { renderHomeHtml } from '../site/js/yew/home.js';
+
+Deno.test('home.js renders Recently Released, Trending (creative/all toggle), Newly Added, and Random links', () => {
+  const bundle = {
+    recentlyReleased: [{ qid: 'Q124714245', label: 'Dune: Part Three', path: '/dune-part-three-2026.Q124714245', date: '2026-12-18', type: 'film', thumbUrl: '' }],
+    trending: {
+      date: '2026-12-19',
+      creative: [{ qid: 'Q60834962', label: 'Dune', path: '/dune.Q60834962', views: 87598, viewsText: '87.6k', type: 'film', thumbUrl: '' }],
+      all: [{ qid: 'Q5', label: 'Human', path: '/human.Q5', views: 200000, viewsText: '200.0k', type: '', thumbUrl: '' }],
+    },
+    newlyAdded: {
+      creative: [{ qid: 'Q142850001', label: 'Brand New Film', description: '2026 film', type: 'film', path: '/brand-new-film.Q142850001' }],
+      all: [{ qid: 'Q142850624', label: 'New Item', description: 'test', path: '/new-item.Q142850624' }],
+    },
+    fetchedAt: Date.UTC(2026, 11, 20, 12, 0, 0),
+  };
+  const hCreative = renderHomeHtml(bundle, { trendingScope: 'creative', timeZone: 'UTC' });
+  assert(hCreative.mainHtml.includes('/random?scope=creative') && hCreative.mainHtml.includes('Dune: Part Three'), 'missing random or recent');
+  assert(hCreative.mainHtml.includes('87.6k views') && !hCreative.mainHtml.includes('200.0k views'), 'should render creative trending by default');
+  const hAll = renderHomeHtml(bundle, { trendingScope: 'all', timeZone: 'UTC' });
+  assert(hAll.mainHtml.includes('200.0k views'), 'should render all trending when scope=all');
+});

@@ -15,6 +15,7 @@ const RESERVED_TOP_SEGMENTS = new Set([
   'settings',
   'test.html',
   'test',
+  'random',
   'api',
   'js',
   'external',

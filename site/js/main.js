@@ -319,7 +319,7 @@ async function navigateFromUrl() {
     return;
   }
 
-  // Home page
+  // Home page — preserve Edge-SSR #homeContent when already rendered!
   window._activeRouteRef = null;
   if (details) details.removeAttribute('open');
   const heroSlot = document.getElementById('heroSlot');
@@ -327,8 +327,11 @@ async function navigateFromUrl() {
   document.body.classList.remove('has-entity');
   document.documentElement.removeAttribute('data-has-entity');
   const info = document.getElementById('infoDisplay');
-  if (info) info.innerHTML = '';
-  document.getElementById('searchInput')?.focus();
+  const hasSsrHome = Boolean(info?.querySelector('#homeContent[data-ssr="1"]'));
+  if (info && !hasSsrHome) {
+    info.innerHTML = '';
+    document.getElementById('searchInput')?.focus();
+  }
 }
 
 // Listen for history changes (Back button collapses expanded search results first).

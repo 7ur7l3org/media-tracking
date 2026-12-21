@@ -22,6 +22,11 @@ import {
   renderSsrFooterHtml,
   fetchAndRenderSsrSearch,
 } from '../site/js/yew/ssr.js';
+import {
+  fetchHomeBundle,
+  pickRandomQid,
+  renderHomeHtml,
+} from '../site/js/yew/home.js';
 
 const EDGE_TTL_SECONDS = 7 * 24 * 3600; // 7 days in edge cache, always revalidated via waitUntil
 let _cachedBuildInfo = null;
@@ -172,7 +177,30 @@ export async function onRequest(context) {
 
   const route = parseRoute(url.pathname, url.search);
 
-  // Reserved static pages & home page
+  // Random / "I'm Feeling Lucky" route: /random (unscoped) or /random?scope=creative
+  if (url.pathname === '/random') {
+    const scope = url.searchParams.get('scope') === 'creative' ? 'creative' : 'any';
+    const noJs = url.searchParams.get('nojs') === '1';
+    try {
+      const { transport, sparql } = makeServices();
+      const qid = await pickRandomQid({ scope, transport, sparql });
+      const target = `${url.origin}/${qid}${noJs ? '?nojs=1' : ''}`;
+      return new Response(null, {
+        status: 302,
+        headers: {
+          Location: target,
+          'Cache-Control': 'no-store',
+        },
+      });
+    } catch {
+      return new Response(null, {
+        status: 302,
+        headers: { Location: `${url.origin}/Q17537576${noJs ? '?nojs=1' : ''}`, 'Cache-Control': 'no-store' },
+      });
+    }
+  }
+
+  // Reserved static pages
   if (route.kind === 'reserved') {
     return context.next();
   }
@@ -180,28 +208,98 @@ export async function onRequest(context) {
   const noJsPreview = url.searchParams.get('nojs') === '1';
 
   if (route.kind === 'home') {
-    const res = await context.next();
+    const forceRefresh = url.searchParams.get('refresh') === '1';
+    const trendingScope = url.searchParams.get('trending') === 'all' ? 'all' : 'creative';
+    const cache = typeof caches !== 'undefined' ? caches.default : null;
+    const homeCacheKey = new Request('https://yew-edge-cache.internal/home-bundle/v1', { method: 'GET' });
+
+    const fetchAndStoreHome = async () => {
+      const { transport, sparql } = makeServices();
+      const bundle = await fetchHomeBundle({ transport, sparql });
+      if (cache && bundle) {
+        const stored = { ...bundle, _edgeStoredAt: Date.now() };
+        await cache.put(homeCacheKey, new Response(JSON.stringify(stored), {
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'public, max-age=3600',
+          },
+        }));
+        return stored;
+      }
+      return bundle;
+    };
+
+    let homeBundle = null;
+    let homeCacheStatus = 'MISS';
+    if (cache && !forceRefresh) {
+      const hit = await cache.match(homeCacheKey);
+      if (hit) {
+        try {
+          homeBundle = await hit.json();
+          homeCacheStatus = 'HIT';
+          const ageMs = homeBundle._edgeStoredAt ? Date.now() - homeBundle._edgeStoredAt : 0;
+          if (ageMs > 5 * 60_000) {
+            context.waitUntil(fetchAndStoreHome().catch(() => {}));
+          }
+        } catch {}
+      }
+    }
+    if (!homeBundle) {
+      try {
+        homeBundle = await fetchAndStoreHome();
+        homeCacheStatus = forceRefresh ? 'REFRESH' : 'MISS';
+      } catch {}
+    }
+
+    const [res, buildInfo] = await Promise.all([
+      context.next(),
+      getBuildInfo(context, url),
+    ]);
+    const homeRendered = homeBundle
+      ? renderHomeHtml(homeBundle, {
+          trendingScope,
+          noJs: noJsPreview,
+          timeZone: request.cf?.timezone || 'UTC',
+          buildInfo,
+        })
+      : null;
+
     let rw = new HTMLRewriter()
+      .on('html', {
+        element(el) {
+          el.setAttribute('data-inline-ids', 'off');
+          el.setAttribute('data-sqid', 'off');
+        },
+      })
       .on('head', {
         element(el) {
           el.append(
-            `<meta name="description" content="ueue — Wikidata-powered media tracker for movies, TV shows, anime, books, and more.">
+            `<meta name="description" content="ueue — Wikidata-powered media tracker and discovery feed for movies, TV shows, anime, books, games, and more.">
   <link rel="canonical" href="${url.origin}/">
   <meta property="og:site_name" content="ueue🫵">
   <meta property="og:type" content="website">
   <meta property="og:title" content="ueue🫵 — Wikidata Media Tracker">
-  <meta property="og:description" content="Wikidata-powered media tracker for movies, TV shows, anime, books, and more.">
+  <meta property="og:description" content="Wikidata-powered media tracker and live discovery feed for movies, TV shows, anime, books, and more.">
   <meta property="og:url" content="${url.origin}/">`,
             { html: true }
           );
         },
       });
+    if (homeRendered) {
+      rw = rw
+        .on('#infoDisplay', { element(el) { el.setInnerContent(homeRendered.mainHtml, { html: true }); } })
+        .on('footer.git-info', { element(el) { el.prepend(homeRendered.footerHtml, { html: true }); } });
+    }
     if (noJsPreview) {
       rw = rw
         .on('#searchForm', { element(el) { el.append('<input type="hidden" name="nojs" value="1">', { html: true }); } })
         .on('script', { element(el) { if (el.getAttribute('type') !== 'application/ld+json') el.remove(); } });
     }
-    return rw.transform(res);
+    const transformed = rw.transform(res);
+    const headers = new Headers(transformed.headers);
+    headers.set('X-Yew-Home-Cache', homeCacheStatus);
+    headers.set('Cache-Control', 'no-store');
+    return new Response(transformed.body, { status: 200, headers });
   }
 
   // SSR Search route: /?q=... (works natively in pure No-JS via <form action="/" method="GET">)
