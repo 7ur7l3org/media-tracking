@@ -453,17 +453,28 @@ export function initDebugHud({ sparql, onEvent = null }) {
       render();
     });
     container.querySelector('[data-act="reset-local-repos"]')?.addEventListener('click', async () => {
-      if (!window.gitSync?.clearLocalRepo) {
+      if (!window.gitSync?.clearLocalRepo || !window.gitSync?.verifyAllBranchesOnRemote) {
         lastNotice = 'gitSync not loaded on this page';
         render();
         return;
       }
-      if (!confirm('Wipe local browser git clones (LightningFS) and re-clone fresh from GitHub? Any unpushed local commits will be discarded; your login and GitHub branches are untouched.')) {
-        return;
-      }
-      lastNotice = 'Wiping local LightningFS clones & re-cloning from GitHub…';
+      lastNotice = 'Verifying all local branches exist on GitHub before deleting anything…';
       render();
       try {
+        const check = await window.gitSync.verifyAllBranchesOnRemote();
+        if (!check.ok) {
+          lastNotice = `Refused to reset — unpushed or unverifiable local data: ${check.blockers.join(' | ')}`;
+          render();
+          return;
+        }
+        const summary = check.verified.length ? check.verified.join(', ') : 'none';
+        if (!confirm(`Verified on GitHub (${check.verified.length} branch(es): ${summary}; 0 uncommitted changes). Wipe local LightningFS clones and re-clone fresh?`)) {
+          lastNotice = 'Reset cancelled (no local data deleted).';
+          render();
+          return;
+        }
+        lastNotice = 'Wiping local LightningFS clones & re-cloning from GitHub…';
+        render();
         await window.gitSync.clearLocalRepo();
         if (window.gitSync.syncAllRepos) await window.gitSync.syncAllRepos();
         if (window.loadBackendData) await window.loadBackendData();

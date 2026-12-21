@@ -818,6 +818,86 @@ async function rmRecursive(dirPath) {
   }
 }
 
+async function verifyAllBranchesOnRemote(login = null) {
+  const resolvedLogin = login || (typeof getLogin === 'function' ? await getLogin() : window.currentLogin);
+  const authObj = getAuthObj(resolvedLogin);
+  const onAuth = authObj ? () => authObj : undefined;
+  const blockers = [];
+  const verified = [];
+
+  for (const repoDesc of getMountedRepos()) {
+    if (repoDesc.mode === 'ro') continue;
+    const repoName = repoDesc.label || repoDesc.repo || repoDesc.slug;
+    const dir = getRepoDir(repoDesc);
+    try { await pfs.stat(dir + '/.git'); } catch { continue; }
+
+    // 1. Check for uncommitted working-tree changes
+    try {
+      const matrix = await git.statusMatrix({ fs: pfs, dir });
+      const dirtyFiles = matrix.filter(row => !(row[1] === row[2] && row[2] === row[3])).map(row => row[0]);
+      if (dirtyFiles.length) {
+        blockers.push(`${repoName}: uncommitted changes in ${dirtyFiles.join(', ')}`);
+      }
+    } catch (err) {
+      blockers.push(`${repoName}: could not inspect working tree (${err?.message || err})`);
+    }
+
+    // 2. Fetch live remote branch refs directly from GitHub
+    let serverRefs = [];
+    try {
+      serverRefs = await git.listServerRefs({
+        ...getGitHttpOptions(resolvedLogin),
+        url: repoDesc.url,
+        prefix: 'refs/heads/',
+        ...(onAuth ? { onAuth } : {}),
+      });
+    } catch (err) {
+      blockers.push(`${repoName}: could not verify remote refs on GitHub (${err?.message || err})`);
+      continue;
+    }
+
+    const remoteByBranch = new Map();
+    const allRemoteOids = new Set();
+    for (const r of (serverRefs || [])) {
+      if (!r?.ref || !r?.oid) continue;
+      const bName = r.ref.replace(/^refs\/heads\//, '');
+      remoteByBranch.set(bName, r.oid);
+      allRemoteOids.add(r.oid);
+    }
+
+    // 3. Verify every local branch tip exists on remote (exact tip match or ancestor of remote tip)
+    let localBranches = [];
+    try {
+      localBranches = await git.listBranches({ fs: pfs, dir });
+    } catch (err) {
+      blockers.push(`${repoName}: could not list local branches (${err?.message || err})`);
+      continue;
+    }
+
+    for (const br of localBranches) {
+      let localOid = '';
+      try {
+        localOid = await git.resolveRef({ fs: pfs, dir, ref: br });
+      } catch {
+        // Unborn / dangling ref with no commit
+        continue;
+      }
+      let onRemote = allRemoteOids.has(localOid);
+      if (!onRemote && remoteByBranch.has(br)) {
+        const remoteTip = remoteByBranch.get(br);
+        onRemote = await git.isDescendent({ fs: pfs, dir, oid: remoteTip, ancestor: localOid }).catch(() => false);
+      }
+      if (onRemote) {
+        verified.push(`${repoName}/${br}@${localOid.slice(0, 7)}`);
+      } else {
+        blockers.push(`${repoName}/${br}@${localOid.slice(0, 7)} is NOT on GitHub`);
+      }
+    }
+  }
+
+  return { ok: blockers.length === 0, blockers, verified };
+}
+
 async function clearLocalRepo() {
   clonePromises.clear();
   mountedRepos = [];
@@ -848,6 +928,7 @@ window.gitSync = {
   getRepoStatuses: () => ({ ...repoStatuses }),
   getLastDag: () => lastDag,
   broadcastRepoUpdated,
+  verifyAllBranchesOnRemote,
   clearLocalRepo,
   logOp: logGitOperation,
   fs,
