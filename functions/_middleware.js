@@ -24,6 +24,7 @@ import {
 } from '../site/js/yew/ssr.js';
 import {
   fetchHomeBundle,
+  fetchNewlyAdded,
   pickRandomQid,
   renderHomeHtml,
 } from '../site/js/yew/home.js';
@@ -208,26 +209,30 @@ export async function onRequest(context) {
   const noJsPreview = url.searchParams.get('nojs') === '1';
 
   if (route.kind === 'home') {
-    const forceRefresh = url.searchParams.get('refresh') === '1';
+    const refreshParam = url.searchParams.get('refresh') || '';
+    const forceRefresh = refreshParam === '1';
+    const refreshNewOnly = refreshParam === 'new';
     const trendingScope = url.searchParams.get('trending') === 'all' ? 'all' : 'creative';
     const newScope = url.searchParams.get('new') === 'all' ? 'all' : 'creative';
     const cache = typeof caches !== 'undefined' ? caches.default : null;
     const homeCacheKey = new Request('https://yew-edge-cache.internal/home-bundle/v2', { method: 'GET' });
 
+    const storeHome = async (bundle) => {
+      if (!cache || !bundle) return bundle;
+      const stored = { ...bundle, _edgeStoredAt: Date.now() };
+      await cache.put(homeCacheKey, new Response(JSON.stringify(stored), {
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'public, max-age=3600',
+        },
+      }));
+      return stored;
+    };
+
     const fetchAndStoreHome = async () => {
       const { transport, sparql } = makeServices();
       const bundle = await fetchHomeBundle({ transport, sparql });
-      if (cache && bundle) {
-        const stored = { ...bundle, _edgeStoredAt: Date.now() };
-        await cache.put(homeCacheKey, new Response(JSON.stringify(stored), {
-          headers: {
-            'Content-Type': 'application/json; charset=utf-8',
-            'Cache-Control': 'public, max-age=3600',
-          },
-        }));
-        return stored;
-      }
-      return bundle;
+      return storeHome(bundle);
     };
 
     let homeBundle = null;
@@ -238,9 +243,23 @@ export async function onRequest(context) {
         try {
           homeBundle = await hit.json();
           homeCacheStatus = 'HIT';
-          const ageMs = homeBundle._edgeStoredAt ? Date.now() - homeBundle._edgeStoredAt : 0;
-          if (ageMs > 5 * 60_000) {
-            context.waitUntil(fetchAndStoreHome().catch(() => {}));
+          if (refreshNewOnly) {
+            const { transport, sparql } = makeServices();
+            const fetchJson = async (u, timeoutMs = 10000) => {
+              const r = await transport(u, { timeoutMs });
+              if (!r.ok) throw new Error(`HTTP ${r.status}`);
+              return r.json();
+            };
+            const freshNew = await fetchNewlyAdded({ sparql, fetchJson }).catch(() => null);
+            if (freshNew) {
+              homeBundle = await storeHome({ ...homeBundle, newlyAdded: freshNew });
+              homeCacheStatus = 'REFRESH-NEW';
+            }
+          } else {
+            const ageMs = homeBundle._edgeStoredAt ? Date.now() - homeBundle._edgeStoredAt : 0;
+            if (ageMs > 5 * 60_000) {
+              context.waitUntil(fetchAndStoreHome().catch(() => {}));
+            }
           }
         } catch {}
       }

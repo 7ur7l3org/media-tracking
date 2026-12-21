@@ -299,7 +299,7 @@ SELECT DISTINCT ?item ?p31Label ?isExcl WHERE {
   return { date: dateStr, creative, all };
 }
 
-async function fetchNewlyAdded({ sparql, fetchJson }) {
+export async function fetchNewlyAdded({ sparql, fetchJson }) {
   // Fast (~250ms total): pull latest 200 brand-new QIDs from Wikidata recentchanges (gives exact creation timestamps!)
   // then filter those 200 via VALUES + P31/P279* wd:Q17537576 (never scans all 10M creative works!).
   const rc = await fetchJson(
@@ -509,7 +509,7 @@ export function renderHomeHtml(bundle, {
   const newFallbackNote = (nScope === 'creative' && !(bundle?.newlyAdded?.creative?.length))
     ? ' (no creative works in latest 200)'
     : '';
-  const newRefreshHref = `/?${tScope === 'all' ? 'trending=all&' : ''}${nScope === 'all' ? 'new=all&' : ''}${noJs ? 'nojs=1&' : ''}refresh=1`;
+  const newRefreshHref = `/?${tScope === 'all' ? 'trending=all&' : ''}${nScope === 'all' ? 'new=all&' : ''}${noJs ? 'nojs=1&' : ''}refresh=new`;
   const newlyAddedSection = (newCreativeCards || newAllCards) ? `<section class="home-section" data-home-toggle-group="new">
     <details class="home-details" open>
       <summary class="home-section-head">
