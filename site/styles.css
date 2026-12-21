@@ -2381,30 +2381,40 @@ footer.git-info {
 
 .home-utility-bar {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   justify-content: space-between;
-  gap: 0.45rem;
+  gap: 0.5rem;
   align-items: center;
   margin-bottom: 1.15rem;
   font-size: 0.8rem;
+  min-height: 1.4rem;
 }
 
 .home-utility-left {
   display: inline-flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+  white-space: nowrap;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.35rem;
 }
 
 .home-utility-right {
-  margin-left: auto;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-align: right;
 }
 
 .home-utility-right .git-sync-status {
+  display: block;
   margin: 0;
   padding: 0;
   text-align: right;
   font-size: 0.74rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .home-card-grid[hidden] {
