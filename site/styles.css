@@ -2646,6 +2646,35 @@ footer.git-info {
   white-space: nowrap;
 }
 
+.home-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin: -0.25rem 0 0.7rem;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.home-filter-bar a {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.home-filter-bar a:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.home-filter-bar a.active {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.home-rel-count {
+  margin-left: auto;
+}
+
 .home-load-more-row {
   margin-top: 0.8rem;
   text-align: center;

@@ -218,12 +218,14 @@ export async function onRequest(context) {
     const rawSize = url.searchParams.get('size') || 'm';
     const cardSize = (rawSize === 's' || rawSize === 'l') ? rawSize : 'm';
     const trendingDate = url.searchParams.get('trendingDate') || '';
-    const releasedBefore = url.searchParams.get('releasedBefore') || '';
+    const relPeriod = url.searchParams.get('relPeriod') || 'week';
+    const relVal = url.searchParams.get('relVal') || '';
+    const relType = url.searchParams.get('relType') || 'all';
     const newBefore = url.searchParams.get('newBefore') || '';
-    const isDefaultHome = !trendingDate && !releasedBefore && !newBefore;
+    const isDefaultHome = !trendingDate && relPeriod === 'week' && !relVal && relType === 'all' && !newBefore;
 
     const cache = typeof caches !== 'undefined' ? caches.default : null;
-    const homeCacheKey = new Request('https://yew-edge-cache.internal/home-bundle/v4', { method: 'GET' });
+    const homeCacheKey = new Request('https://yew-edge-cache.internal/home-bundle/v5', { method: 'GET' });
 
     const storeHome = async (bundle) => {
       if (!cache || !bundle || !isDefaultHome) return bundle;
@@ -239,7 +241,7 @@ export async function onRequest(context) {
 
     const fetchAndStoreHome = async () => {
       const { transport, sparql } = makeServices();
-      const bundle = await fetchHomeBundle({ transport, sparql, trendingDate, releasedBefore, newBefore });
+      const bundle = await fetchHomeBundle({ transport, sparql, trendingDate, relPeriod, relVal, relType, newBefore });
       return storeHome(bundle);
     };
 

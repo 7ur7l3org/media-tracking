@@ -37,20 +37,30 @@ export async function onRequestGet(context) {
 
   try {
     if (section === 'released') {
-      const before = url.searchParams.get('before') || '';
+      const period = url.searchParams.get('period') || 'week';
+      const val = url.searchParams.get('val') || '';
+      const typeKey = url.searchParams.get('type') || 'all';
       const offset = Number(url.searchParams.get('offset')) || 0;
-      const res = await fetchRecentlyReleased({ sparql, fetchJson, beforeDate: before, offset, limit });
+      const cap = Number(url.searchParams.get('limit')) || 24;
+      const cacheKey = new Request(`https://yew-edge-cache.internal/home-released/v1/${period}/${val || 'current'}/${typeKey}/${offset}/${cap}`, { method: 'GET' });
+      if (cache) {
+        const hit = await cache.match(cacheKey);
+        if (hit) return hit;
+      }
+      const res = await fetchRecentlyReleased({ sparql, fetchJson, period, val, typeKey, offset, limit: cap });
       const html = (res.items || []).map(item => renderHomeCardHtml(item, { badgeText: item.date || '', timeZone })).join('');
-      return Response.json({
+      const ttl = res.window?.isCurrent ? 1800 : 21600; // 30m for current window, 6h for past windows
+      const resp = Response.json({
         section: 'released',
         count: res.items.length,
-        anchorDate: res.anchorDate,
-        firstDate: res.items[0]?.date || '',
-        lastDate: res.lastDate,
+        window: res.window,
+        typeKey: res.typeKey,
         nextOffset: res.nextOffset,
         hasMore: res.hasMore,
         html,
-      }, { headers: { 'Cache-Control': 'public, max-age=1800' } });
+      }, { headers: { 'Cache-Control': `public, max-age=${ttl}` } });
+      if (cache) context.waitUntil(cache.put(cacheKey, resp.clone()));
+      return resp;
     }
 
     if (section === 'trending') {

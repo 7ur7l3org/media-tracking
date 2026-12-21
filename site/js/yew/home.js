@@ -192,18 +192,152 @@ SELECT DISTINCT ?item WHERE {
   return rnd?.query?.random?.[0]?.title || 'Q17537576';
 }
 
-export async function fetchRecentlyReleased({ sparql, fetchJson, beforeDate = '', offset = 0, limit = 14 } = {}) {
-  if (!sparql?.select) return { items: [], anchorDate: '', nextOffset: 0, hasMore: false };
-  const cap = Math.max(6, Math.min(36, Number(limit) || 14));
-  const off = Math.max(0, Number(offset) || 0);
-  const anchorDate = /^\d{4}-\d{2}-\d{2}$/.test(beforeDate)
-    ? beforeDate
-    : new Date().toISOString().slice(0, 10);
-  const endDt = new Date(`${anchorDate}T23:59:59Z`);
-  const toIso = endDt.toISOString().slice(0, 19) + 'Z';
-  const fromIso = new Date(endDt.getTime() - 180 * 86400_000).toISOString().slice(0, 10) + 'T00:00:00Z';
+export const RELEASE_TYPE_FILTERS = [
+  { key: 'all', label: 'all', qid: 'Q17537576' },
+  { key: 'film', label: 'film', qid: 'Q11424' },
+  { key: 'tv', label: 'tv', qid: 'Q5398426' },
+  { key: 'book', label: 'books', qid: 'Q7725634' },
+  { key: 'game', label: 'games', qid: 'Q7889' },
+  { key: 'music', label: 'music', qid: 'Q482994' },
+];
 
-  // Deterministic ordering by DESC(?date) DESC(?item) with OFFSET so zero same-day releases are ever skipped!
+const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/**
+ * Computes deterministic [startIso, endIso, label, val, prevVal, nextVal] for
+ * week (YYYY-MM-DD Monday), month (YYYY-MM), quarter (YYYY-QN), or year (YYYY).
+ */
+export function resolveCalendarWindow(period = 'week', val = '') {
+  const p = (period === 'month' || period === 'quarter' || period === 'year') ? period : 'week';
+  const now = new Date();
+  const todayIso = now.toISOString().slice(0, 10);
+
+  if (p === 'year') {
+    const curY = now.getUTCFullYear();
+    const y = /^\d{4}$/.test(val) ? Math.min(curY, Math.max(1800, Number(val))) : curY;
+    const endIso = y === curY ? todayIso : `${y}-12-31`;
+    return {
+      period: 'year',
+      val: String(y),
+      label: String(y),
+      startIso: `${y}-01-01`,
+      endIso,
+      prevVal: String(y - 1),
+      nextVal: y < curY ? String(y + 1) : '',
+      isCurrent: y === curY,
+    };
+  }
+
+  if (p === 'quarter') {
+    const curY = now.getUTCFullYear();
+    const curQ = Math.floor(now.getUTCMonth() / 3) + 1;
+    let y = curY, q = curQ;
+    const m = String(val || '').match(/^(\d{4})-Q([1-4])$/i);
+    if (m) {
+      y = Number(m[1]);
+      q = Number(m[2]);
+      if (y > curY || (y === curY && q > curQ)) { y = curY; q = curQ; }
+    }
+    const startMonth = (q - 1) * 3; // 0-based
+    const startDate = new Date(Date.UTC(y, startMonth, 1));
+    const endDate = new Date(Date.UTC(y, startMonth + 3, 0));
+    const isCurrent = y === curY && q === curQ;
+    const prevQ = q === 1 ? `${y - 1}-Q4` : `${y}-Q${q - 1}`;
+    const nextQ = isCurrent ? '' : (q === 4 ? `${y + 1}-Q1` : `${y}-Q${q + 1}`);
+    return {
+      period: 'quarter',
+      val: `${y}-Q${q}`,
+      label: `Q${q} ${y}`,
+      startIso: startDate.toISOString().slice(0, 10),
+      endIso: isCurrent ? todayIso : endDate.toISOString().slice(0, 10),
+      prevVal: prevQ,
+      nextVal: nextQ,
+      isCurrent,
+    };
+  }
+
+  if (p === 'month') {
+    const curY = now.getUTCFullYear();
+    const curM = now.getUTCMonth() + 1;
+    let y = curY, mo = curM;
+    const m = String(val || '').match(/^(\d{4})-(\d{2})$/);
+    if (m) {
+      y = Number(m[1]);
+      mo = Math.max(1, Math.min(12, Number(m[2])));
+      if (y > curY || (y === curY && mo > curM)) { y = curY; mo = curM; }
+    }
+    const startDate = new Date(Date.UTC(y, mo - 1, 1));
+    const endDate = new Date(Date.UTC(y, mo, 0));
+    const isCurrent = y === curY && mo === curM;
+    const prevDt = new Date(Date.UTC(y, mo - 2, 1));
+    const nextDt = new Date(Date.UTC(y, mo, 1));
+    const fmtYM = (d) => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+    return {
+      period: 'month',
+      val: fmtYM(startDate),
+      label: `${MONTHS_SHORT[mo - 1]} ${y}`,
+      startIso: startDate.toISOString().slice(0, 10),
+      endIso: isCurrent ? todayIso : endDate.toISOString().slice(0, 10),
+      prevVal: fmtYM(prevDt),
+      nextVal: isCurrent ? '' : fmtYM(nextDt),
+      isCurrent,
+    };
+  }
+
+  // Default: 'week' (Monday–Sunday calendar week)
+  const toMonday = (dt) => {
+    const d = new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate()));
+    const day = d.getUTCDay(); // 0=Sun..6=Sat
+    const diff = day === 0 ? -6 : 1 - day;
+    d.setUTCDate(d.getUTCDate() + diff);
+    return d;
+  };
+  const curMon = toMonday(now);
+  let mon = curMon;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(val)) {
+    const parsed = toMonday(new Date(`${val}T12:00:00Z`));
+    if (parsed.getTime() <= curMon.getTime()) mon = parsed;
+  }
+  const sun = new Date(mon.getTime() + 6 * 86400_000);
+  const isCurrent = mon.getTime() === curMon.getTime();
+  const prevMon = new Date(mon.getTime() - 7 * 86400_000);
+  const nextMon = new Date(mon.getTime() + 7 * 86400_000);
+  const m1 = MONTHS_SHORT[mon.getUTCMonth()];
+  const m2 = MONTHS_SHORT[sun.getUTCMonth()];
+  const label = mon.getUTCMonth() === sun.getUTCMonth()
+    ? `${m1} ${mon.getUTCDate()}–${sun.getUTCDate()}, ${sun.getUTCFullYear()}`
+    : `${m1} ${mon.getUTCDate()} – ${m2} ${sun.getUTCDate()}, ${sun.getUTCFullYear()}`;
+  return {
+    period: 'week',
+    val: mon.toISOString().slice(0, 10),
+    label,
+    startIso: mon.toISOString().slice(0, 10),
+    endIso: isCurrent ? todayIso : sun.toISOString().slice(0, 10),
+    prevVal: prevMon.toISOString().slice(0, 10),
+    nextVal: isCurrent ? '' : nextMon.toISOString().slice(0, 10),
+    isCurrent,
+  };
+}
+
+export async function fetchRecentlyReleased({
+  sparql,
+  fetchJson,
+  period = 'week',
+  val = '',
+  typeKey = 'all',
+  offset = 0,
+  limit = 24,
+} = {}) {
+  const win = resolveCalendarWindow(period, val);
+  const typeObj = RELEASE_TYPE_FILTERS.find(t => t.key === typeKey) || RELEASE_TYPE_FILTERS[0];
+  if (!sparql?.select) return { items: [], window: win, typeKey: typeObj.key, nextOffset: 0, hasMore: false };
+
+  const cap = Math.max(8, Math.min(48, Number(limit) || 24));
+  const off = Math.max(0, Number(offset) || 0);
+  const fromIso = `${win.startIso}T00:00:00Z`;
+  const toIso = `${win.endIso}T23:59:59Z`;
+
+  // Deterministic ordering by DESC(?maxDate) DESC(?item) within the exact calendar window!
   const query = `
 PREFIX schema: <http://schema.org/>
 SELECT ?item (MAX(?date) AS ?maxDate) (SAMPLE(?p31Label) AS ?typeLabel) WHERE {
@@ -211,10 +345,8 @@ SELECT ?item (MAX(?date) AS ?maxDate) (SAMPLE(?p31Label) AS ?typeLabel) WHERE {
   FILTER(?date >= "${fromIso}"^^xsd:dateTime && ?date <= "${toIso}"^^xsd:dateTime)
   ?article schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> .
   ?item wdt:P31 ?p31 .
-  ?p31 wdt:P279* wd:Q17537576 .
-  FILTER NOT EXISTS { ?item wdt:P31/wdt:P279* wd:Q14204246 . }
-  FILTER NOT EXISTS { ?item wdt:P31/wdt:P279* wd:Q13406463 . }
-  FILTER NOT EXISTS { ?item wdt:P31/wdt:P279* wd:Q13442814 . }
+  ?p31 wdt:P279* wd:${typeObj.qid} .
+  FILTER(?p31 NOT IN (wd:Q13442814, wd:Q13406463, wd:Q4167410, wd:Q4167836))
   OPTIONAL { ?p31 rdfs:label ?p31Label . FILTER(LANG(?p31Label) = "en") }
 }
 GROUP BY ?item
@@ -259,8 +391,7 @@ LIMIT ${cap + 1}`;
   });
 
   await hydrateGenresOnItems(items, ents, fetchJson);
-  const lastDate = items.length ? items[items.length - 1].date : '';
-  return { items, anchorDate, lastDate, nextOffset: off + items.length, hasMore };
+  return { items, window: win, typeKey: typeObj.key, nextOffset: off + items.length, hasMore };
 }
 
 export async function fetchWikipediaTrending({ sparql, fetchJson, dateStr = '', limit = 16, offset = 0 } = {}) {
@@ -481,7 +612,9 @@ export async function fetchHomeBundle({
   transport = null,
   sparql = null,
   trendingDate = '',
-  releasedBefore = '',
+  relPeriod = 'week',
+  relVal = '',
+  relType = 'all',
   newBefore = '',
 } = {}) {
   const fetchJson = async (url, timeoutMs = 10000) => {
@@ -491,15 +624,21 @@ export async function fetchHomeBundle({
   };
 
   const [releasedRes, trending, newlyAdded] = await Promise.all([
-    fetchRecentlyReleased({ sparql, fetchJson, beforeDate: releasedBefore }).catch(() => ({ items: [], anchorDate: '', lastDate: '', nextOffset: 0, hasMore: false })),
+    fetchRecentlyReleased({ sparql, fetchJson, period: relPeriod, val: relVal, typeKey: relType }).catch(() => ({
+      items: [],
+      window: resolveCalendarWindow(relPeriod, relVal),
+      typeKey: relType || 'all',
+      nextOffset: 0,
+      hasMore: false,
+    })),
     fetchWikipediaTrending({ sparql, fetchJson, dateStr: trendingDate }).catch(() => ({ date: '', creative: [], all: [], hasMore: false, nextOffset: 0 })),
     fetchNewlyAdded({ sparql, fetchJson, beforeTs: newBefore }).catch(() => ({ creative: [], all: [], nextBeforeTs: '' })),
   ]);
 
   return {
     recentlyReleased: releasedRes.items || [],
-    recentlyReleasedAnchor: releasedRes.anchorDate || '',
-    recentlyReleasedLastDate: releasedRes.lastDate || '',
+    releasedWindow: releasedRes.window || resolveCalendarWindow(relPeriod, relVal),
+    releasedType: releasedRes.typeKey || 'all',
     recentlyReleasedNextOffset: releasedRes.nextOffset || 0,
     recentlyReleasedHasMore: Boolean(releasedRes.hasMore),
     trending,
@@ -618,33 +757,58 @@ export function renderHomeHtml(bundle, {
     <span id="homeSyncSlot" class="home-utility-right"></span>
   </div>`;
 
-  // 1. Recently Released (explicit date span + jump-to-date picker + zero-skip OFFSET pagination)
+  // 1. Releases Calendar (week / month / quarter / year + prev/next + P279* type filter)
   const relItems = bundle?.recentlyReleased || [];
+  const relWin = bundle?.releasedWindow || resolveCalendarWindow('week', '');
+  const relType = bundle?.releasedType || 'all';
+  const relNextOffset = bundle?.recentlyReleasedNextOffset || relItems.length;
+  const relHasMore = Boolean(bundle?.recentlyReleasedHasMore);
   const recentCards = relItems.map(item =>
     renderHomeCardHtml(item, { badgeText: item.date || '', timeZone })
   ).join('');
-  const relFirstDate = relItems[0]?.date || '';
-  const relLastDate = bundle?.recentlyReleasedLastDate || relItems[relItems.length - 1]?.date || '';
-  const relAnchor = bundle?.recentlyReleasedAnchor || relFirstDate || new Date().toISOString().slice(0, 10);
-  const relNextOffset = bundle?.recentlyReleasedNextOffset || relItems.length;
-  const relHasMore = bundle?.recentlyReleasedHasMore !== false && relItems.length > 0;
-  const relSpanText = relFirstDate && relLastDate
-    ? (relFirstDate === relLastDate ? relFirstDate : `${relFirstDate} → ${relLastDate}`)
-    : 'P577';
-  const relTodayIso = new Date().toISOString().slice(0, 10);
-  const recentSection = recentCards ? `<section class="home-section" data-home-section="released">
+
+  const buildRelHref = (p, v, t) => {
+    const params = new URLSearchParams();
+    if (p && p !== 'week') params.set('relPeriod', p);
+    if (v) params.set('relVal', v);
+    if (t && t !== 'all') params.set('relType', t);
+    if (tScope === 'all') params.set('trending', 'all');
+    if (nScope === 'all') params.set('new', 'all');
+    if (vMode === 'list') params.set('view', 'list');
+    if (cSize !== 'm') params.set('size', cSize);
+    if (noJs) params.set('nojs', '1');
+    const qs = params.toString();
+    return qs ? `/?${qs}` : '/';
+  };
+
+  const periodLinks = ['week', 'month', 'quarter', 'year'].map(p =>
+    `<a href="${escHtml(buildRelHref(p, '', relType))}" data-rel-period="${p}" class="home-scope-link${relWin.period === p ? ' active' : ''}">${p}</a>`
+  ).join(' / ');
+
+  const typeLinks = RELEASE_TYPE_FILTERS.map(t =>
+    `<a href="${escHtml(buildRelHref(relWin.period, relWin.val, t.key))}" data-rel-type="${t.key}" class="home-scope-link${relType === t.key ? ' active' : ''}">${t.label}</a>`
+  ).join(' · ');
+
+  const relNavHtml = `<span class="home-date-nav">
+    ${relWin.prevVal ? `<a href="${escHtml(buildRelHref(relWin.period, relWin.prevVal, relType))}" data-rel-nav="${escHtml(relWin.prevVal)}" title="Previous ${escHtml(relWin.period)}">‹</a>` : ''}
+    <span class="home-date-label" data-rel-label>${escHtml(relWin.label)}</span>
+    ${relWin.nextVal ? `<a href="${escHtml(buildRelHref(relWin.period, relWin.nextVal, relType))}" data-rel-nav="${escHtml(relWin.nextVal)}" title="Next ${escHtml(relWin.period)}">›</a>` : ''}
+  </span>`;
+
+  const recentSection = `<section class="home-section" data-home-section="released" data-rel-period="${escHtml(relWin.period)}" data-rel-val="${escHtml(relWin.val)}" data-rel-type="${escHtml(relType)}">
     <details class="home-details" open>
       <summary class="home-section-head">
         <span class="home-section-left">
-          <span class="home-section-title">Recently released</span>
-          <span class="home-section-meta">P577 · <span data-released-span="${escHtml(relFirstDate)}">${escHtml(relSpanText)}</span> <input type="date" class="home-date-picker" value="${escHtml(relAnchor)}" max="${escHtml(relTodayIso)}" aria-label="Jump to releases on or before date" title="Jump to releases on or before date" data-released-date-input></span>
+          <span class="home-section-title">Releases</span>
+          <span class="home-section-meta">${relNavHtml} · ${periodLinks}</span>
         </span>
         <span class="chevron">▼</span>
       </summary>
-      <div class="home-card-grid" data-grid="released">${recentCards}</div>
-      ${relHasMore ? `<div class="home-load-more-row"><a href="${escHtml(buildHomeHref({ releasedBefore: relLastDate }))}" class="home-load-more-btn" data-home-more="released" data-anchor="${escHtml(relAnchor)}" data-offset="${escHtml(String(relNextOffset))}" data-last-date="${escHtml(relLastDate)}">Load older (≤ ${escHtml(relLastDate || relAnchor)}) ↓</a></div>` : ''}
+      <div class="home-filter-bar"><span class="small-id">type:</span> ${typeLinks} <span class="small-id home-rel-count" data-rel-count>(${relItems.length}${relHasMore ? '+' : ''})</span></div>
+      <div class="home-card-grid" data-grid="released">${recentCards || '<p class="small-id" style="grid-column:1/-1;opacity:0.65;">No matching releases recorded for this window yet.</p>'}</div>
+      <div class="home-load-more-row"${!relHasMore ? ' hidden' : ''}><button type="button" class="home-load-more-btn" data-home-more="released" data-offset="${escHtml(String(relNextOffset))}">Load more in ${escHtml(relWin.label)} ↓</button></div>
     </details>
-  </section>` : '';
+  </section>`;
 
   // 2. Trending on Wikipedia (date stepper + Load more)
   const trendingCreativeCards = (bundle?.trending?.creative || []).map(item =>

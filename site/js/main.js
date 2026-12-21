@@ -400,46 +400,64 @@ async function navigateFromUrl() {
         } catch {}
       };
 
-      const loadReleasedForDate = async (dateStr) => {
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return;
+      const loadReleasedWindow = async (period, val, typeKey, { append = false, offset = 0 } = {}) => {
         const sec = homeEl.querySelector('[data-home-section="released"]');
         if (!sec) return;
-        const spanEl = sec.querySelector('[data-released-span]');
-        if (spanEl) spanEl.textContent = `≤ ${dateStr}…`;
+        const lbl = sec.querySelector('[data-rel-label]');
+        if (!append && lbl) lbl.textContent = 'loading…';
         try {
-          const res = await fetch(`/api/yew/home?section=released&before=${encodeURIComponent(dateStr)}&offset=0`);
+          const qs = new URLSearchParams({ section: 'released', period, type: typeKey || 'all', offset: String(offset) });
+          if (val) qs.set('val', val);
+          const res = await fetch(`/api/yew/home?${qs.toString()}`);
           if (!res.ok) return;
           const data = await res.json();
+          const win = data.window || { period, val, label: val || period, prevVal: '', nextVal: '' };
           const grid = sec.querySelector('[data-grid="released"]');
-          if (grid && data.html != null) grid.innerHTML = data.html;
-          const firstD = data.firstDate || dateStr;
-          const lastD = data.lastDate || dateStr;
-          if (spanEl) {
-            spanEl.setAttribute('data-released-span', firstD);
-            spanEl.textContent = firstD === lastD ? firstD : `${firstD} → ${lastD}`;
+          if (grid) {
+            if (append) {
+              if (data.html) grid.insertAdjacentHTML('beforeend', data.html);
+            } else {
+              grid.innerHTML = data.html || '<p class="small-id" style="grid-column:1/-1;opacity:0.65;">No matching releases recorded for this window yet.</p>';
+            }
           }
+          sec.setAttribute('data-rel-period', win.period);
+          sec.setAttribute('data-rel-val', win.val || '');
+          sec.setAttribute('data-rel-type', data.typeKey || typeKey || 'all');
+          sec.querySelectorAll('a[data-rel-period]').forEach(a => a.classList.toggle('active', a.getAttribute('data-rel-period') === win.period));
+          sec.querySelectorAll('a[data-rel-type]').forEach(a => a.classList.toggle('active', a.getAttribute('data-rel-type') === (data.typeKey || typeKey || 'all')));
+          const navWrap = sec.querySelector('.home-date-nav');
+          if (navWrap) {
+            navWrap.innerHTML =
+              (win.prevVal ? `<a href="/?relPeriod=${win.period}&relVal=${win.prevVal}" data-rel-nav="${win.prevVal}" title="Previous ${win.period}">‹</a>` : '') +
+              `<span class="home-date-label" data-rel-label>${win.label}</span>` +
+              (win.nextVal ? `<a href="/?relPeriod=${win.period}&relVal=${win.nextVal}" data-rel-nav="${win.nextVal}" title="Next ${win.period}">›</a>` : '');
+          }
+          const countEl = sec.querySelector('[data-rel-count]');
+          const shownCount = grid ? grid.querySelectorAll('a.home-card').length : (data.count || 0);
+          if (countEl) countEl.textContent = `(${shownCount}${data.hasMore ? '+' : ''})`;
+          const moreRow = sec.querySelector('.home-load-more-row');
           const moreBtn = sec.querySelector('[data-home-more="released"]');
+          if (moreRow) moreRow.hidden = !data.hasMore;
           if (moreBtn) {
-            moreBtn.setAttribute('data-anchor', data.anchorDate || dateStr);
-            moreBtn.setAttribute('data-offset', String(data.nextOffset || 0));
-            moreBtn.setAttribute('data-last-date', lastD);
-            moreBtn.textContent = `Load older (≤ ${lastD}) ↓`;
-            moreBtn.hidden = !data.hasMore;
+            moreBtn.setAttribute('data-offset', String(data.nextOffset || shownCount));
+            moreBtn.textContent = `Load more in ${win.label} ↓`;
           }
-          try {
-            const u = new URL(location.href);
-            u.searchParams.set('releasedBefore', dateStr);
-            history.replaceState({}, '', u.pathname + u.search);
-          } catch {}
+          if (!append) {
+            try {
+              const u = new URL(location.href);
+              if (win.period !== 'week') u.searchParams.set('relPeriod', win.period); else u.searchParams.delete('relPeriod');
+              if (!win.isCurrent && win.val) u.searchParams.set('relVal', win.val); else u.searchParams.delete('relVal');
+              if ((data.typeKey || 'all') !== 'all') u.searchParams.set('relType', data.typeKey); else u.searchParams.delete('relType');
+              history.replaceState({}, '', u.pathname + (u.search || ''));
+            } catch {}
+          }
         } catch {}
       };
 
-      // Date picker input change (Trending or Recently Released)
+      // Date picker input change (Trending)
       homeEl.addEventListener('change', (e) => {
         const tPicker = e.target.closest('[data-trending-date-input]');
         if (tPicker && tPicker.value) { loadTrendingForDate(tPicker.value); return; }
-        const rPicker = e.target.closest('[data-released-date-input]');
-        if (rPicker && rPicker.value) { loadReleasedForDate(rPicker.value); return; }
       });
 
       // Live Wikimedia EventStreams SSE firehose for Newly Added to Wikidata (ON by default!)
@@ -581,6 +599,31 @@ SELECT DISTINCT ?item WHERE {
           setLiveUi();
           return;
         }
+        // Releases calendar period / prev-next / type filter
+        const relPeriodLink = e.target.closest('a[data-rel-period]');
+        if (relPeriodLink) {
+          e.preventDefault();
+          e.stopPropagation();
+          const sec = homeEl.querySelector('[data-home-section="released"]');
+          loadReleasedWindow(relPeriodLink.getAttribute('data-rel-period'), '', sec?.getAttribute('data-rel-type') || 'all');
+          return;
+        }
+        const relNavLink = e.target.closest('a[data-rel-nav]');
+        if (relNavLink) {
+          e.preventDefault();
+          e.stopPropagation();
+          const sec = homeEl.querySelector('[data-home-section="released"]');
+          loadReleasedWindow(sec?.getAttribute('data-rel-period') || 'week', relNavLink.getAttribute('data-rel-nav'), sec?.getAttribute('data-rel-type') || 'all');
+          return;
+        }
+        const relTypeLink = e.target.closest('a[data-rel-type]');
+        if (relTypeLink) {
+          e.preventDefault();
+          e.stopPropagation();
+          const sec = homeEl.querySelector('[data-home-section="released"]');
+          loadReleasedWindow(sec?.getAttribute('data-rel-period') || 'week', sec?.getAttribute('data-rel-val') || '', relTypeLink.getAttribute('data-rel-type'));
+          return;
+        }
         // Trending date prev/next stepper
         const dateLink = e.target.closest('a[data-trending-date]');
         if (dateLink) {
@@ -600,29 +643,16 @@ SELECT DISTINCT ?item WHERE {
           const secName = moreBtn.getAttribute('data-home-more');
           try {
             if (secName === 'released') {
-              const anchor = moreBtn.getAttribute('data-anchor') || '';
+              const sec = homeEl.querySelector('[data-home-section="released"]');
               const offset = Number(moreBtn.getAttribute('data-offset')) || 0;
-              const res = await fetch(`/api/yew/home?section=released&before=${encodeURIComponent(anchor)}&offset=${offset}`);
-              if (res.ok) {
-                const data = await res.json();
-                const grid = homeEl.querySelector('[data-grid="released"]');
-                if (grid && data.html) grid.insertAdjacentHTML('beforeend', data.html);
-                const lastD = data.lastDate || moreBtn.getAttribute('data-last-date') || anchor;
-                const spanEl = homeEl.querySelector('[data-released-span]');
-                if (spanEl && lastD) {
-                  const firstD = spanEl.getAttribute('data-released-span') || data.firstDate || anchor;
-                  spanEl.textContent = firstD === lastD ? firstD : `${firstD} → ${lastD}`;
-                }
-                if (data.hasMore && data.count > 0) {
-                  moreBtn.setAttribute('data-offset', String(data.nextOffset || offset + data.count));
-                  moreBtn.setAttribute('data-last-date', lastD);
-                  moreBtn.textContent = `Load older (≤ ${lastD}) ↓`;
-                  moreBtn.removeAttribute('data-busy');
-                  return;
-                } else {
-                  moreBtn.hidden = true;
-                }
-              }
+              await loadReleasedWindow(
+                sec?.getAttribute('data-rel-period') || 'week',
+                sec?.getAttribute('data-rel-val') || '',
+                sec?.getAttribute('data-rel-type') || 'all',
+                { append: true, offset }
+              );
+              moreBtn.removeAttribute('data-busy');
+              return;
             } else if (secName === 'trending') {
               const offset = Number(moreBtn.getAttribute('data-offset')) || 120;
               const dateStr = moreBtn.getAttribute('data-date') || '';

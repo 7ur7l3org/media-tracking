@@ -362,9 +362,15 @@ Deno.test('ssr.js generates canonical, OpenGraph, JSON-LD, and No-JS HTML cleanl
   assert(formatSnapshotTimestamp(Date.UTC(2026, 11, 19, 21, 48, 15), 'UTC') === '2026-12-19 9:48:15 PM UTC', 'bad UTC timestamp');
 });
 
-import { renderHomeHtml } from '../site/js/yew/home.js';
+import { renderHomeHtml, resolveCalendarWindow } from '../site/js/yew/home.js';
 
-Deno.test('home.js renders Recently Released, Trending (creative/all toggle), Newly Added, and Random links', () => {
+Deno.test('home.js renders Releases calendar windows, Trending (creative/all), Newly Added, and Random links', () => {
+  const wMonth = resolveCalendarWindow('month', '2026-11');
+  assert(wMonth.label === 'Nov 2026' && wMonth.startIso === '2026-11-01' && wMonth.endIso === '2026-11-30' && wMonth.prevVal === '2026-10', `bad month win: ${JSON.stringify(wMonth)}`);
+  const wQ = resolveCalendarWindow('quarter', '2026-Q2');
+  assert(wQ.label === 'Q2 2026' && wQ.startIso === '2026-04-01' && wQ.endIso === '2026-06-30' && wQ.prevVal === '2026-Q1', `bad quarter win: ${JSON.stringify(wQ)}`);
+  const wY = resolveCalendarWindow('year', '2024');
+  assert(wY.label === '2024' && wY.startIso === '2024-01-01' && wY.endIso === '2024-12-31' && wY.prevVal === '2023', `bad year win: ${JSON.stringify(wY)}`);
   const bundle = {
     recentlyReleased: [{ qid: 'Q124714245', label: 'Dune: Part Three', path: '/dune-part-three-2026.Q124714245', date: '2026-12-18', type: 'film', thumbUrl: '' }],
     trending: {
