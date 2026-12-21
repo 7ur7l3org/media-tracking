@@ -214,11 +214,19 @@ export async function onRequest(context) {
     const refreshNewOnly = refreshParam === 'new';
     const trendingScope = url.searchParams.get('trending') === 'all' ? 'all' : 'creative';
     const newScope = url.searchParams.get('new') === 'all' ? 'all' : 'creative';
+    const viewMode = url.searchParams.get('view') === 'list' ? 'list' : 'cards';
+    const rawSize = url.searchParams.get('size') || 'm';
+    const cardSize = (rawSize === 's' || rawSize === 'l') ? rawSize : 'm';
+    const trendingDate = url.searchParams.get('trendingDate') || '';
+    const releasedBefore = url.searchParams.get('releasedBefore') || '';
+    const newBefore = url.searchParams.get('newBefore') || '';
+    const isDefaultHome = !trendingDate && !releasedBefore && !newBefore;
+
     const cache = typeof caches !== 'undefined' ? caches.default : null;
-    const homeCacheKey = new Request('https://yew-edge-cache.internal/home-bundle/v2', { method: 'GET' });
+    const homeCacheKey = new Request('https://yew-edge-cache.internal/home-bundle/v3', { method: 'GET' });
 
     const storeHome = async (bundle) => {
-      if (!cache || !bundle) return bundle;
+      if (!cache || !bundle || !isDefaultHome) return bundle;
       const stored = { ...bundle, _edgeStoredAt: Date.now() };
       await cache.put(homeCacheKey, new Response(JSON.stringify(stored), {
         headers: {
@@ -231,13 +239,13 @@ export async function onRequest(context) {
 
     const fetchAndStoreHome = async () => {
       const { transport, sparql } = makeServices();
-      const bundle = await fetchHomeBundle({ transport, sparql });
+      const bundle = await fetchHomeBundle({ transport, sparql, trendingDate, releasedBefore, newBefore });
       return storeHome(bundle);
     };
 
     let homeBundle = null;
     let homeCacheStatus = 'MISS';
-    if (cache && !forceRefresh) {
+    if (cache && isDefaultHome && !forceRefresh) {
       const hit = await cache.match(homeCacheKey);
       if (hit) {
         try {
@@ -267,7 +275,7 @@ export async function onRequest(context) {
     if (!homeBundle) {
       try {
         homeBundle = await fetchAndStoreHome();
-        homeCacheStatus = forceRefresh ? 'REFRESH' : 'MISS';
+        homeCacheStatus = forceRefresh ? 'REFRESH' : (isDefaultHome ? 'MISS' : 'CUSTOM');
       } catch {}
     }
 
@@ -279,6 +287,8 @@ export async function onRequest(context) {
       ? renderHomeHtml(homeBundle, {
           trendingScope,
           newScope,
+          viewMode,
+          cardSize,
           noJs: noJsPreview,
           timeZone: request.cf?.timezone || 'UTC',
           buildInfo,

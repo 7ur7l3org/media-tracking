@@ -335,10 +335,278 @@ async function navigateFromUrl() {
     if (syncEl && syncSlot && syncEl.parentNode !== syncSlot) {
       syncSlot.appendChild(syncEl);
     }
-    // Wire zero-reload JS toggles for "creative works / everything" (No-JS still uses the real hrefs!)
+
+    const applyViewAndSize = (view, size) => {
+      const v = view === 'list' ? 'list' : 'cards';
+      const s = (size === 's' || size === 'l') ? size : 'm';
+      homeEl.classList.remove('home-view-cards', 'home-view-list', 'home-size-s', 'home-size-m', 'home-size-l');
+      homeEl.classList.add(`home-view-${v}`, `home-size-${s}`);
+      homeEl.setAttribute('data-view', v);
+      homeEl.setAttribute('data-size', s);
+      homeEl.querySelectorAll('a[data-home-view]').forEach(a => a.classList.toggle('active', a.getAttribute('data-home-view') === v));
+      homeEl.querySelectorAll('a[data-home-size]').forEach(a => a.classList.toggle('active', a.getAttribute('data-home-size') === s));
+    };
+
+    // Restore saved view/size preferences unless explicitly overridden by URL params
+    try {
+      const u = new URL(location.href);
+      const savedView = u.searchParams.get('view') || localStorage.getItem('ueue.homeView') || homeEl.getAttribute('data-view') || 'cards';
+      const savedSize = u.searchParams.get('size') || localStorage.getItem('ueue.homeSize') || homeEl.getAttribute('data-size') || 'm';
+      applyViewAndSize(savedView, savedSize);
+    } catch {}
+
     if (!homeEl._togglesBound) {
       homeEl._togglesBound = true;
+
+      const loadTrendingForDate = async (dateStr) => {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return;
+        const sec = homeEl.querySelector('[data-home-section="trending"]');
+        if (!sec) return;
+        const lbl = sec.querySelector('[data-current-trending-date]');
+        if (lbl) lbl.textContent = `${dateStr}…`;
+        try {
+          const res = await fetch(`/api/yew/home?section=trending&date=${encodeURIComponent(dateStr)}&offset=0`);
+          if (!res.ok) return;
+          const data = await res.json();
+          const cPane = sec.querySelector('[data-toggle-pane="trending:creative"]');
+          const aPane = sec.querySelector('[data-toggle-pane="trending:all"]');
+          if (cPane && data.creativeHtml != null) cPane.innerHTML = data.creativeHtml;
+          if (aPane && data.allHtml != null) aPane.innerHTML = data.allHtml;
+          const finalDate = data.date || dateStr;
+          if (lbl) {
+            lbl.textContent = finalDate;
+            lbl.setAttribute('data-current-trending-date', finalDate);
+          }
+          const picker = sec.querySelector('[data-trending-date-input]');
+          if (picker) picker.value = finalDate;
+          // Update prev/next day links
+          const d = new Date(`${finalDate}T12:00:00Z`);
+          const prevD = new Date(d.getTime() - 86400_000).toISOString().slice(0, 10);
+          const nextD = new Date(d.getTime() + 86400_000).toISOString().slice(0, 10);
+          const navLinks = sec.querySelectorAll('.home-date-nav a[data-trending-date]');
+          if (navLinks[0]) { navLinks[0].setAttribute('data-trending-date', prevD); navLinks[0].title = `Previous day (${prevD})`; }
+          if (navLinks[1]) { navLinks[1].setAttribute('data-trending-date', nextD); navLinks[1].title = `Next day (${nextD})`; }
+          const moreBtn = sec.querySelector('[data-home-more="trending"]');
+          if (moreBtn) {
+            moreBtn.setAttribute('data-date', finalDate);
+            moreBtn.setAttribute('data-offset', String(data.nextOffset || 120));
+            moreBtn.hidden = !data.hasMore;
+          }
+          try {
+            const u = new URL(location.href);
+            u.searchParams.set('trendingDate', finalDate);
+            history.replaceState({}, '', u.pathname + u.search);
+          } catch {}
+        } catch {}
+      };
+
+      // Date picker input change
+      homeEl.addEventListener('change', (e) => {
+        const picker = e.target.closest('[data-trending-date-input]');
+        if (picker && picker.value) loadTrendingForDate(picker.value);
+      });
+
+      // Live Wikimedia EventStreams SSE firehose for Newly Added to Wikidata (ON by default!)
+      let liveEnabled = true;
+      let eventSource = null;
+      let pendingQids = new Map(); // qid -> timestamp
+      let flushTimer = null;
+
+      const setLiveUi = () => {
+        const btn = homeEl.querySelector('[data-home-live-toggle]');
+        if (!btn) return;
+        btn.classList.toggle('is-paused', !liveEnabled);
+        btn.innerHTML = liveEnabled
+          ? '<span class="home-live-dot"></span> live'
+          : '❚❚ paused';
+      };
+
+      const flushPendingLiveQids = async () => {
+        flushTimer = null;
+        if (!pendingQids.size || !document.body.contains(homeEl)) return;
+        const batch = Array.from(pendingQids.entries()).slice(0, 20);
+        pendingQids.clear();
+        const qids = batch.map(([q]) => q);
+        try {
+          const entRes = await fetch(`https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${encodeURIComponent(qids.join('|'))}&props=labels|descriptions|claims&format=json&origin=*`);
+          if (!entRes.ok) return;
+          const ents = (await entRes.json())?.entities || {};
+          const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+          const pickLbl = (obj) => obj?.en?.value || obj?.mul?.value || Object.values(obj || {}).find(v => v?.value)?.value || '';
+          const sec = homeEl.querySelector('[data-home-section="new"]');
+          const allPane = sec?.querySelector('[data-toggle-pane="new:all"]');
+          const cwPane = sec?.querySelector('[data-toggle-pane="new:creative"]');
+          if (!allPane) return;
+
+          // Check which of these new QIDs are creative works via QLever (optional fast check)
+          let cwSet = new Set();
+          if (window.yew?.sparql?.select && qids.length) {
+            try {
+              const vals = qids.map(q => `wd:${q}`).join(' ');
+              const { bindings } = await window.yew.sparql.select(`
+SELECT DISTINCT ?item WHERE {
+  VALUES ?item { ${vals} }
+  ?item wdt:P31/wdt:P279* wd:Q17537576 .
+  FILTER NOT EXISTS { ?item wdt:P31/wdt:P279* wd:Q14204246 . }
+  FILTER NOT EXISTS { ?item wdt:P31/wdt:P279* wd:Q13406463 . }
+  FILTER NOT EXISTS { ?item wdt:P31/wdt:P279* wd:Q13442814 . }
+}`);
+              (bindings || []).forEach(b => { const q = b.item?.value?.split('/').pop(); if (q) cwSet.add(q); });
+            } catch {}
+          }
+
+          for (const [qid] of batch) {
+            const e = ents[qid];
+            if (!e || e.missing !== undefined) continue;
+            const label = pickLbl(e.labels);
+            if (!label) continue;
+            const desc = pickLbl(e.descriptions);
+            const slug = window.yew?.router?.buildEntitySlug?.(label) || '';
+            const href = window.yew?.router?.formatEntityPath ? window.yew.router.formatEntityPath(qid, { slug }) : `/${qid}`;
+            let h = 0;
+            for (let i = 0; i < qid.length; i++) h = (h * 31 + qid.charCodeAt(i)) % 360;
+            const cardHtml = `<a class="home-card home-card-live-in" href="${esc(href)}" title="${esc(desc || label)}">
+              <div class="home-card-poster">
+                <div class="home-typo-cover" style="--typo-hue:${h};">
+                  <span class="home-typo-type">${esc(qid)}</span>
+                  <span class="home-typo-title">${esc(label)}</span>
+                  ${desc ? `<span class="home-typo-desc">${esc(desc)}</span>` : ''}
+                </div>
+                <span class="home-card-badge">just now</span>
+              </div>
+              <div class="home-card-body">
+                <div class="home-card-title">${esc(label)}</div>
+                ${desc ? `<div class="home-card-sub">${esc(desc)}</div>` : `<div class="home-card-sub">${esc(qid)}</div>`}
+              </div>
+              <span class="home-card-list-badge">just now</span>
+            </a>`;
+            if (!allPane.querySelector(`a[href$=".${qid}"], a[href="/${qid}"]`)) {
+              allPane.insertAdjacentHTML('afterbegin', cardHtml);
+              while (allPane.children.length > 48) allPane.lastElementChild?.remove();
+            }
+            if (cwPane && cwSet.has(qid) && !cwPane.querySelector(`a[href$=".${qid}"], a[href="/${qid}"]`)) {
+              cwPane.insertAdjacentHTML('afterbegin', cardHtml);
+              while (cwPane.children.length > 48) cwPane.lastElementChild?.remove();
+            }
+          }
+        } catch {}
+      };
+
+      const startLiveStream = () => {
+        if (eventSource || typeof EventSource === 'undefined') return;
+        try {
+          eventSource = new EventSource('https://stream.wikimedia.org/v2/stream/recentchange');
+          eventSource.onmessage = (ev) => {
+            if (!liveEnabled) return;
+            try {
+              const d = JSON.parse(ev.data);
+              if (d?.wiki === 'wikidatawiki' && d?.type === 'new' && d?.namespace === 0 && /^Q\d+$/.test(d?.title || '')) {
+                pendingQids.set(d.title, d.timestamp || Date.now());
+                if (!flushTimer) flushTimer = setTimeout(flushPendingLiveQids, 2500);
+              }
+            } catch {}
+          };
+        } catch {}
+      };
+      const stopLiveStream = () => {
+        if (eventSource) { eventSource.close(); eventSource = null; }
+        if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
+      };
+      startLiveStream();
+      window.addEventListener('pagehide', stopLiveStream, { once: true });
+
       homeEl.addEventListener('click', async (e) => {
+        // View mode toggle (cards / list)
+        const viewLink = e.target.closest('a[data-home-view]');
+        if (viewLink) {
+          e.preventDefault();
+          const v = viewLink.getAttribute('data-home-view');
+          try { localStorage.setItem('ueue.homeView', v); } catch {}
+          applyViewAndSize(v, homeEl.getAttribute('data-size') || 'm');
+          return;
+        }
+        // Card size toggle (S / M / L)
+        const sizeLink = e.target.closest('a[data-home-size]');
+        if (sizeLink) {
+          e.preventDefault();
+          const s = sizeLink.getAttribute('data-home-size');
+          try { localStorage.setItem('ueue.homeSize', s); } catch {}
+          applyViewAndSize(homeEl.getAttribute('data-view') || 'cards', s);
+          return;
+        }
+        // Live SSE toggle
+        const liveBtn = e.target.closest('[data-home-live-toggle]');
+        if (liveBtn) {
+          e.preventDefault();
+          e.stopPropagation();
+          liveEnabled = !liveEnabled;
+          if (liveEnabled) startLiveStream();
+          else stopLiveStream();
+          setLiveUi();
+          return;
+        }
+        // Trending date prev/next stepper
+        const dateLink = e.target.closest('a[data-trending-date]');
+        if (dateLink) {
+          e.preventDefault();
+          e.stopPropagation();
+          loadTrendingForDate(dateLink.getAttribute('data-trending-date'));
+          return;
+        }
+        // Load more / Load older pagination
+        const moreBtn = e.target.closest('[data-home-more]');
+        if (moreBtn) {
+          e.preventDefault();
+          if (moreBtn.getAttribute('data-busy') === '1') return;
+          moreBtn.setAttribute('data-busy', '1');
+          const orig = moreBtn.textContent;
+          moreBtn.textContent = 'Loading…';
+          const secName = moreBtn.getAttribute('data-home-more');
+          try {
+            if (secName === 'released') {
+              const cursor = moreBtn.getAttribute('data-cursor') || '';
+              const res = await fetch(`/api/yew/home?section=released&before=${encodeURIComponent(cursor)}`);
+              if (res.ok) {
+                const data = await res.json();
+                const grid = homeEl.querySelector('[data-grid="released"]');
+                if (grid && data.html) grid.insertAdjacentHTML('beforeend', data.html);
+                if (data.nextBefore && data.count > 0) moreBtn.setAttribute('data-cursor', data.nextBefore);
+                else moreBtn.hidden = true;
+              }
+            } else if (secName === 'trending') {
+              const offset = Number(moreBtn.getAttribute('data-offset')) || 120;
+              const dateStr = moreBtn.getAttribute('data-date') || '';
+              const res = await fetch(`/api/yew/home?section=trending&date=${encodeURIComponent(dateStr)}&offset=${offset}`);
+              if (res.ok) {
+                const data = await res.json();
+                const sec = homeEl.querySelector('[data-home-section="trending"]');
+                const cPane = sec?.querySelector('[data-toggle-pane="trending:creative"]');
+                const aPane = sec?.querySelector('[data-toggle-pane="trending:all"]');
+                if (cPane && data.creativeHtml) cPane.insertAdjacentHTML('beforeend', data.creativeHtml);
+                if (aPane && data.allHtml) aPane.insertAdjacentHTML('beforeend', data.allHtml);
+                if (data.hasMore) moreBtn.setAttribute('data-offset', String(data.nextOffset || offset + 120));
+                else moreBtn.hidden = true;
+              }
+            } else if (secName === 'new') {
+              const cursor = moreBtn.getAttribute('data-cursor') || '';
+              const res = await fetch(`/api/yew/home?section=new&beforeTs=${encodeURIComponent(cursor)}`);
+              if (res.ok) {
+                const data = await res.json();
+                const sec = homeEl.querySelector('[data-home-section="new"]');
+                const cPane = sec?.querySelector('[data-toggle-pane="new:creative"]');
+                const aPane = sec?.querySelector('[data-toggle-pane="new:all"]');
+                if (cPane && data.creativeHtml) cPane.insertAdjacentHTML('beforeend', data.creativeHtml);
+                if (aPane && data.allHtml) aPane.insertAdjacentHTML('beforeend', data.allHtml);
+                if (data.nextBeforeTs) moreBtn.setAttribute('data-cursor', data.nextBeforeTs);
+                else moreBtn.hidden = true;
+              }
+            }
+          } catch {}
+          moreBtn.textContent = orig;
+          moreBtn.removeAttribute('data-busy');
+          return;
+        }
+        // In-place Newly Added refresh
         const refreshLink = e.target.closest('a[data-home-refresh="new"]');
         if (refreshLink) {
           e.preventDefault();
@@ -346,7 +614,7 @@ async function navigateFromUrl() {
           if (refreshLink.getAttribute('data-busy') === '1') return;
           refreshLink.setAttribute('data-busy', '1');
           const origText = refreshLink.textContent;
-          refreshLink.textContent = '↻ refreshing…';
+          refreshLink.textContent = '↻…';
           try {
             const res = await fetch(refreshLink.href, { cache: 'no-store' });
             if (res.ok) {
@@ -366,6 +634,7 @@ async function navigateFromUrl() {
           refreshLink.removeAttribute('data-busy');
           return;
         }
+        // Scope toggle (creative works / everything)
         const link = e.target.closest('a[data-toggle-group]');
         if (!link) return;
         e.preventDefault();
