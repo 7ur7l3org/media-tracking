@@ -2872,14 +2872,13 @@ footer.git-info {
   left: 4px;
   right: 4px;
   padding: 2px 5px;
-  font-size: 0.68rem;
-  line-height: 1.25;
+  font-size: 0.66rem;
+  line-height: 1.2;
   color: #f3efe6;
-  background: rgba(12, 12, 14, 0.78);
+  background: rgba(12, 12, 14, 0.8);
   border-radius: 2px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  word-break: break-word;
 }
 
 .home-card-title {
