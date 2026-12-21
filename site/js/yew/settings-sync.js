@@ -337,7 +337,6 @@ export async function syncSettingsRepo(login, { force = false } = {}) {
           ...httpOpts,
           dir: SETTINGS_REPO_DIR,
           singleBranch: true,
-          depth: 1,
           onAuth: () => authObj,
         });
         const branch = await window.git.currentBranch({ fs: pfs, dir: SETTINGS_REPO_DIR }) || 'main';

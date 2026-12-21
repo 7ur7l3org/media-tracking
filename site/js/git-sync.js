@@ -297,38 +297,6 @@ async function cloneOrFetchRepo(repoDesc, login) {
 
     if (repoExists) {
       const repoName = repoDesc.label || repoDesc.repo || 'repo';
-      // Upgrade legacy depth:1 shallow rw clones (which break fast-forward & PRs) to depth:20
-      if (repoDesc.mode !== 'ro') {
-        let isShallow = false;
-        try { await pfs.stat(dir + '/.git/shallow'); isShallow = true; } catch {}
-        if (isShallow) {
-          let needsUpgrade = false;
-          try {
-            const recent = await git.log({ fs: pfs, dir, depth: 2 });
-            if (recent.length < 2) {
-              const curBr = await git.currentBranch({ fs: pfs, dir, fullname: false });
-              const localHead = await git.resolveRef({ fs: pfs, dir, ref: 'HEAD' });
-              const remoteHead = curBr ? await git.resolveRef({ fs: pfs, dir, ref: `origin/${curBr}` }).catch(() => '') : '';
-              const matrix = await git.statusMatrix({ fs: pfs, dir });
-              const dirty = matrix.some(row => !(row[1] === row[2] && row[2] === row[3]));
-              needsUpgrade = !dirty && Boolean(remoteHead && localHead === remoteHead);
-            }
-          } catch {
-            // Corrupt shallow repo — safe to re-clone cleanly
-            needsUpgrade = true;
-          }
-          if (needsUpgrade) {
-            logGitOperation(`upgrading legacy depth:1 rw clone (${repoName}) to depth:20…`, repoDesc);
-            await rmRecursive(dir);
-            try { await pfs.rmdir(dir); } catch {}
-            repoExists = false;
-          }
-        }
-      }
-    }
-
-    if (repoExists) {
-      const repoName = repoDesc.label || repoDesc.repo || 'repo';
       try {
         const currentOrigin = await git.getConfig({ fs: pfs, dir, path: 'remote.origin.url' }).catch(() => '');
         if (currentOrigin && currentOrigin.replace(/\.git$/, '') !== repoDesc.url.replace(/\.git$/, '')) {
@@ -347,6 +315,9 @@ async function cloneOrFetchRepo(repoDesc, login) {
           ...getGitHttpOptions(login),
           dir,
           singleBranch: true,
+          // Never pass depth on rw fetch: isomorphic-git sends `deepen 1`, which truncates
+          // .git/shallow and creates disconnected islands with no ancestry to local HEAD.
+          // Omitting depth sends `want` + `have` + existing `shallow` for true incremental fetch.
           ...(repoDesc.mode === 'ro' ? { depth: 1 } : {}),
           ...(repoDesc.branch ? { ref: repoDesc.branch } : {}),
           ...(onAuth ? { onAuth } : {}),
@@ -376,7 +347,7 @@ async function cloneOrFetchRepo(repoDesc, login) {
           dir,
           url: repoDesc.url,
           singleBranch: true,
-          depth: repoDesc.mode === 'ro' ? 1 : 20,
+          depth: 1,
           ...(repoDesc.branch ? { ref: repoDesc.branch } : {}),
           ...(onAuth ? { onAuth } : {}),
         });
@@ -416,8 +387,7 @@ async function updateLocalWorkingTreeFromRemote(repoDesc) {
     return true;
   }
 
-  const logRemote = await git.log({ fs: pfs, dir, ref: `origin/${branch}`, depth: 100 });
-  const isAncestor = logRemote.some(commit => commit.oid === localHead);
+  const isAncestor = await git.isDescendent({ fs: pfs, dir, oid: remoteHead, ancestor: localHead }).catch(() => false);
   if (isAncestor) {
     await git.deleteRef({ fs: pfs, dir, ref: `refs/heads/${branch}` }).catch(() => {});
     await git.writeRef({ fs: pfs, dir, ref: `refs/heads/${branch}`, value: remoteHead, overwrite: true });
@@ -473,8 +443,7 @@ async function updateLocalToOriginPrimaryIfPossible(repoDesc, login) {
       return true;
     }
 
-    const logRemote = await git.log({ fs: pfs, dir, ref: `origin/${primary}`, depth: 100 });
-    const isAncestor = logRemote.some(commit => commit.oid === localHead);
+    const isAncestor = await git.isDescendent({ fs: pfs, dir, oid: fetchedOrigin, ancestor: localHead }).catch(() => false);
     if (isAncestor) {
       await git.deleteRef({ fs: pfs, dir, ref: `refs/heads/${primary}` }).catch(() => {});
       await git.writeRef({ fs: pfs, dir, ref: `refs/heads/${primary}`, value: fetchedOrigin, overwrite: true });
