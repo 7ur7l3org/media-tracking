@@ -367,6 +367,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
         <label style="cursor:pointer;"><input type="checkbox" data-act="inline-debug" ${inlineDebug ? 'checked' : ''}> Show inline debug info</label>
         <label style="cursor:pointer;"><input type="checkbox" data-act="eruda" ${erudaOn ? 'checked' : ''}> Eruda on load</label>
         <button type="button" data-act="reload-assets" title="Force browser to re-fetch all JS/HTML assets">↻ Reload Assets</button>
+        <button type="button" data-act="reset-local-repos" title="Wipe local LightningFS git clones and re-clone fresh from GitHub (keeps login &amp; GitHub branches intact)">↻ Reset Local Repos</button>
         <a href="/settings.html" style="margin-left:auto;">Account &amp; Settings ↗</a>
         <a href="/test.html">[test.html]</a>
       </div>
@@ -449,6 +450,28 @@ export function initDebugHud({ sparql, onEvent = null }) {
     container.querySelector('[data-act="clear-log"]')?.addEventListener('click', (e) => {
       e.preventDefault();
       opsLog.length = 0;
+      render();
+    });
+    container.querySelector('[data-act="reset-local-repos"]')?.addEventListener('click', async () => {
+      if (!window.gitSync?.clearLocalRepo) {
+        lastNotice = 'gitSync not loaded on this page';
+        render();
+        return;
+      }
+      if (!confirm('Wipe local browser git clones (LightningFS) and re-clone fresh from GitHub? Any unpushed local commits will be discarded; your login and GitHub branches are untouched.')) {
+        return;
+      }
+      lastNotice = 'Wiping local LightningFS clones & re-cloning from GitHub…';
+      render();
+      try {
+        await window.gitSync.clearLocalRepo();
+        if (window.gitSync.syncAllRepos) await window.gitSync.syncAllRepos();
+        if (window.loadBackendData) await window.loadBackendData();
+        document.dispatchEvent(new Event('backendUpdated'));
+        lastNotice = 'Local repos wiped and freshly re-cloned from GitHub!';
+      } catch (err) {
+        lastNotice = `Reset failed: ${err?.message || err}`;
+      }
       render();
     });
     container.querySelector('[data-act="eruda"]')?.addEventListener('change', (e) => {

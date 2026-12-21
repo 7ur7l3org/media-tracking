@@ -640,7 +640,7 @@ async function updateDivergedBranchNotice() {
             linkHtml = ` - PR error: ${e.message}`;
           }
         }
-        warnings.push(`[WARNING ${repoDesc.label}: diverged branch ${branch} (base: ${primary})${linkHtml}]`);
+        warnings.push(`[WARNING ${repoDesc.label || repoDesc.repo || 'repo'}: diverged branch ${branch} (base: ${primary})${linkHtml}]`);
       }
     } catch {}
   }

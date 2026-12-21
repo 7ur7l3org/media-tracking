@@ -140,10 +140,21 @@ async function mutateRepo(repoSlug, mutator, commitMessage) {
     const dir = gitSync.getRepoDir(repoDesc);
     const filePath = `${dir}/${repoDesc.file || 'ueue-media-tracking.json'}`;
 
-    let hasGit = false;
-    try { await gitSync.pfs.stat(dir + '/.git'); hasGit = true; } catch {}
-    if (!hasGit) {
+    let hasHead = false;
+    try {
+      await gitSync.pfs.stat(dir + '/.git');
+      const headOid = await git.resolveRef({ fs: gitSync.pfs, dir, ref: 'HEAD' });
+      hasHead = Boolean(headOid);
+    } catch {}
+    if (!hasHead) {
       await gitSync.cloneOrFetchRepo(repoDesc, login);
+      try {
+        const headOid = await git.resolveRef({ fs: gitSync.pfs, dir, ref: 'HEAD' });
+        hasHead = Boolean(headOid);
+      } catch {}
+    }
+    if (!hasHead) {
+      throw new Error(`Local clone of ${repoDesc.label || repoDesc.repo} is incomplete (no HEAD) — refusing to create an orphan commit.`);
     }
 
     let freshData;
