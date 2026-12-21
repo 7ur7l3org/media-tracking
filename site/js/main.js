@@ -428,18 +428,19 @@ async function navigateFromUrl() {
         cards.forEach(c => { c.hidden = false; });
       };
 
-      const loadTrendingWindow = async (period, val, { append = false, offset = 0 } = {}) => {
+      const loadTrendingWindow = async (period, val, { append = false, offset = 0, limit = null } = {}) => {
         const sec = homeEl.querySelector('[data-home-section="trending"]');
         if (!sec) return;
+        const cap = Number(limit || sec.getAttribute('data-trend-limit')) || 24;
         const lbl = sec.querySelector('[data-trend-label]');
         if (!append && lbl) lbl.textContent = 'loading…';
         try {
-          const qs = new URLSearchParams({ section: 'trending', period: period || 'day', offset: String(offset) });
+          const qs = new URLSearchParams({ section: 'trending', period: period || 'month', offset: String(offset), limit: String(cap) });
           if (val) qs.set('val', val);
           const res = await fetch(`/api/yew/home?${qs.toString()}`);
           if (!res.ok) return;
           const data = await res.json();
-          const win = data.window || { period: period || 'day', val, label: val || period, prevVal: '', nextVal: '' };
+          const win = data.window || { period: period || 'month', val, label: val || period, prevVal: '', nextVal: '' };
           const cPane = sec.querySelector('[data-toggle-pane="trending:creative"]');
           const aPane = sec.querySelector('[data-toggle-pane="trending:all"]');
           if (cPane && data.creativeHtml != null) {
@@ -452,7 +453,9 @@ async function navigateFromUrl() {
           }
           sec.setAttribute('data-trend-period', win.period);
           sec.setAttribute('data-trend-val', win.val || '');
+          sec.setAttribute('data-trend-limit', String(cap));
           sec.querySelectorAll('a[data-trend-period]').forEach(a => a.classList.toggle('active', a.getAttribute('data-trend-period') === win.period));
+          sec.querySelectorAll('a[data-trend-limit]').forEach(a => a.classList.toggle('active', Number(a.getAttribute('data-trend-limit')) === cap));
           const navWrap = sec.querySelector('.home-date-nav');
           const yesterdayIso = new Date(Date.now() - 86400_000).toISOString().slice(0, 10);
           if (navWrap) {
@@ -464,24 +467,26 @@ async function navigateFromUrl() {
           }
           const totalPool = data.totalPool || 0;
           const scannedTo = data.scannedTo || 0;
+          const scanSpan = data.scanSpan || Math.min(400, Math.max(120, cap * 4));
           const rankMeta = sec.querySelector('[data-trend-rank-meta]');
-          if (rankMeta && totalPool) rankMeta.textContent = `scanned ranks 1–${scannedTo} of ${totalPool}`;
+          if (rankMeta && totalPool) rankMeta.textContent = `ranks 1–${scannedTo} of ${totalPool}`;
           const moreRow = sec.querySelector('.home-load-more-row');
           const moreBtn = sec.querySelector('[data-home-more="trending"]');
           if (moreRow) moreRow.hidden = !data.hasMore;
           if (moreBtn) {
-            const nextOff = data.nextOffset || (offset + 120);
-            const nextEnd = totalPool ? Math.min(totalPool, nextOff + 120) : nextOff + 120;
+            const nextOff = data.nextOffset || scannedTo;
+            const nextEnd = totalPool ? Math.min(totalPool, nextOff + scanSpan) : nextOff + scanSpan;
             moreBtn.setAttribute('data-offset', String(nextOff));
             moreBtn.setAttribute('data-total', String(totalPool));
-            moreBtn.textContent = `Load next 16 (ranks ${nextOff + 1}–${nextEnd} of ${totalPool}) ↓`;
+            moreBtn.textContent = `Load next ${cap} (ranks ${nextOff + 1}–${nextEnd} of ${totalPool}) ↓`;
           }
           rebuildFacetBar('trending');
           if (!append) {
             try {
               const u = new URL(location.href);
-              if (win.period !== 'day') u.searchParams.set('trendPeriod', win.period); else u.searchParams.delete('trendPeriod');
+              if (win.period !== 'month') u.searchParams.set('trendPeriod', win.period); else u.searchParams.delete('trendPeriod');
               if (!win.isCurrent && win.val) u.searchParams.set('trendVal', win.val); else u.searchParams.delete('trendVal');
+              if (cap !== 24) u.searchParams.set('trendLimit', String(cap)); else u.searchParams.delete('trendLimit');
               u.searchParams.delete('trendingDate');
               history.replaceState({}, '', u.pathname + (u.search || ''));
             } catch {}
@@ -489,18 +494,19 @@ async function navigateFromUrl() {
         } catch {}
       };
 
-      const loadReleasedWindow = async (period, val, { append = false, offset = 0 } = {}) => {
+      const loadReleasedWindow = async (period, val, { append = false, offset = 0, limit = null } = {}) => {
         const sec = homeEl.querySelector('[data-home-section="released"]');
         if (!sec) return;
+        const cap = Number(limit || sec.getAttribute('data-rel-limit')) || 24;
         const lbl = sec.querySelector('[data-rel-label]');
         if (!append && lbl) lbl.textContent = 'loading…';
         try {
-          const qs = new URLSearchParams({ section: 'released', period, offset: String(offset) });
+          const qs = new URLSearchParams({ section: 'released', period: period || 'feed', offset: String(offset), limit: String(cap) });
           if (val) qs.set('val', val);
           const res = await fetch(`/api/yew/home?${qs.toString()}`);
           if (!res.ok) return;
           const data = await res.json();
-          const win = data.window || { period, val, label: val || period, prevVal: '', nextVal: '' };
+          const win = data.window || { period: period || 'feed', val, label: val || period, prevVal: '', nextVal: '' };
           const grid = sec.querySelector('[data-grid="released"]');
           if (grid) {
             if (append) {
@@ -511,7 +517,9 @@ async function navigateFromUrl() {
           }
           sec.setAttribute('data-rel-period', win.period);
           sec.setAttribute('data-rel-val', win.val || '');
+          sec.setAttribute('data-rel-limit', String(cap));
           sec.querySelectorAll('a[data-rel-period]').forEach(a => a.classList.toggle('active', a.getAttribute('data-rel-period') === win.period));
+          sec.querySelectorAll('a[data-rel-limit]').forEach(a => a.classList.toggle('active', Number(a.getAttribute('data-rel-limit')) === cap));
           const navWrap = sec.querySelector('.home-date-nav');
           if (navWrap) {
             navWrap.innerHTML =
@@ -527,14 +535,17 @@ async function navigateFromUrl() {
           if (moreRow) moreRow.hidden = !data.hasMore;
           if (moreBtn) {
             moreBtn.setAttribute('data-offset', String(data.nextOffset || shownCount));
-            moreBtn.textContent = `Load next 24 in ${win.label} ↓`;
+            moreBtn.textContent = win.period === 'feed'
+              ? `Load older ${cap} ↓`
+              : `Load next ${cap} in ${win.label} ↓`;
           }
           rebuildFacetBar('released');
           if (!append) {
             try {
               const u = new URL(location.href);
-              if (win.period !== 'week') u.searchParams.set('relPeriod', win.period); else u.searchParams.delete('relPeriod');
+              if (win.period !== 'feed') u.searchParams.set('relPeriod', win.period); else u.searchParams.delete('relPeriod');
               if (!win.isCurrent && win.val) u.searchParams.set('relVal', win.val); else u.searchParams.delete('relVal');
+              if (cap !== 24) u.searchParams.set('relLimit', String(cap)); else u.searchParams.delete('relLimit');
               history.replaceState({}, '', u.pathname + (u.search || ''));
             } catch {}
           }
@@ -714,7 +725,7 @@ SELECT DISTINCT ?item WHERE {
           });
           return;
         }
-        // Releases calendar period / prev-next
+        // All Releases period / prev-next / batch-size knob
         const relPeriodLink = e.target.closest('a[data-rel-period]');
         if (relPeriodLink) {
           e.preventDefault();
@@ -727,10 +738,26 @@ SELECT DISTINCT ?item WHERE {
           e.preventDefault();
           e.stopPropagation();
           const sec = homeEl.querySelector('[data-home-section="released"]');
-          loadReleasedWindow(sec?.getAttribute('data-rel-period') || 'week', relNavLink.getAttribute('data-rel-nav'));
+          loadReleasedWindow(sec?.getAttribute('data-rel-period') || 'feed', relNavLink.getAttribute('data-rel-nav'));
           return;
         }
-        // Trending calendar period / prev-next
+        const relLimitLink = e.target.closest('a[data-rel-limit]');
+        if (relLimitLink) {
+          e.preventDefault();
+          e.stopPropagation();
+          const sec = homeEl.querySelector('[data-home-section="released"]');
+          const cap = Number(relLimitLink.getAttribute('data-rel-limit')) || 24;
+          if (sec) {
+            sec.setAttribute('data-rel-limit', String(cap));
+            sec.querySelectorAll('a[data-rel-limit]').forEach(a => a.classList.toggle('active', Number(a.getAttribute('data-rel-limit')) === cap));
+            const moreBtn = sec.querySelector('[data-home-more="released"]');
+            const p = sec.getAttribute('data-rel-period') || 'feed';
+            const lbl = sec.querySelector('[data-rel-label]')?.textContent || p;
+            if (moreBtn) moreBtn.textContent = p === 'feed' ? `Load older ${cap} ↓` : `Load next ${cap} in ${lbl} ↓`;
+          }
+          return;
+        }
+        // Trending calendar period / prev-next / top-N count knob
         const trendPeriodLink = e.target.closest('a[data-trend-period]');
         if (trendPeriodLink) {
           e.preventDefault();
@@ -743,7 +770,16 @@ SELECT DISTINCT ?item WHERE {
           e.preventDefault();
           e.stopPropagation();
           const sec = homeEl.querySelector('[data-home-section="trending"]');
-          loadTrendingWindow(sec?.getAttribute('data-trend-period') || 'day', trendNavLink.getAttribute('data-trend-nav'));
+          loadTrendingWindow(sec?.getAttribute('data-trend-period') || 'month', trendNavLink.getAttribute('data-trend-nav'));
+          return;
+        }
+        const trendLimitLink = e.target.closest('a[data-trend-limit]');
+        if (trendLimitLink) {
+          e.preventDefault();
+          e.stopPropagation();
+          const sec = homeEl.querySelector('[data-home-section="trending"]');
+          const cap = Number(trendLimitLink.getAttribute('data-trend-limit')) || 24;
+          loadTrendingWindow(sec?.getAttribute('data-trend-period') || 'month', sec?.getAttribute('data-trend-val') || '', { limit: cap });
           return;
         }
         // Load more / Load older pagination
@@ -760,7 +796,7 @@ SELECT DISTINCT ?item WHERE {
               const sec = homeEl.querySelector('[data-home-section="released"]');
               const offset = Number(moreBtn.getAttribute('data-offset')) || 0;
               await loadReleasedWindow(
-                sec?.getAttribute('data-rel-period') || 'week',
+                sec?.getAttribute('data-rel-period') || 'feed',
                 sec?.getAttribute('data-rel-val') || '',
                 { append: true, offset }
               );
@@ -770,7 +806,7 @@ SELECT DISTINCT ?item WHERE {
               const sec = homeEl.querySelector('[data-home-section="trending"]');
               const offset = Number(moreBtn.getAttribute('data-offset')) || 120;
               await loadTrendingWindow(
-                sec?.getAttribute('data-trend-period') || 'day',
+                sec?.getAttribute('data-trend-period') || 'month',
                 sec?.getAttribute('data-trend-val') || '',
                 { append: true, offset }
               );

@@ -37,11 +37,11 @@ export async function onRequestGet(context) {
 
   try {
     if (section === 'released') {
-      const period = url.searchParams.get('period') || 'week';
+      const period = url.searchParams.get('period') || 'feed';
       const val = url.searchParams.get('val') || '';
       const offset = Number(url.searchParams.get('offset')) || 0;
-      const cap = Number(url.searchParams.get('limit')) || 24;
-      const cacheKey = new Request(`https://yew-edge-cache.internal/home-released/v2/${period}/${val || 'current'}/${offset}/${cap}`, { method: 'GET' });
+      const cap = Math.max(8, Math.min(250, Number(url.searchParams.get('limit')) || 24));
+      const cacheKey = new Request(`https://yew-edge-cache.internal/home-released/v3/${period}/${val || 'current'}/${offset}/${cap}`, { method: 'GET' });
       if (cache) {
         const hit = await cache.match(cacheKey);
         if (hit) return hit;
@@ -52,6 +52,7 @@ export async function onRequestGet(context) {
       const resp = Response.json({
         section: 'released',
         count: res.items.length,
+        limit: cap,
         window: res.window,
         nextOffset: res.nextOffset,
         hasMore: res.hasMore,
@@ -62,11 +63,11 @@ export async function onRequestGet(context) {
     }
 
     if (section === 'trending') {
-      const period = url.searchParams.get('period') || 'day';
+      const period = url.searchParams.get('period') || 'month';
       const val = url.searchParams.get('val') || url.searchParams.get('date') || '';
       const offset = Number(url.searchParams.get('offset')) || 0;
-      const cap = Number(url.searchParams.get('limit')) || 16;
-      const cacheKey = new Request(`https://yew-edge-cache.internal/home-trending/v2/${period}/${val || 'latest'}/${offset}/${cap}`, { method: 'GET' });
+      const cap = Math.max(8, Math.min(100, Number(url.searchParams.get('limit')) || 24));
+      const cacheKey = new Request(`https://yew-edge-cache.internal/home-trending/v3/${period}/${val || 'latest'}/${offset}/${cap}`, { method: 'GET' });
       if (cache && val) {
         const hit = await cache.match(cacheKey);
         if (hit) return hit;
@@ -79,6 +80,8 @@ export async function onRequestGet(context) {
         section: 'trending',
         window: res.window,
         date: res.date,
+        limit: res.limit || cap,
+        scanSpan: res.scanSpan || 120,
         totalPool: res.totalPool,
         scannedTo: res.scannedTo,
         hasMore: res.hasMore,

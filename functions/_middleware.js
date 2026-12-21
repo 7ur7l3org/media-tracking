@@ -217,15 +217,17 @@ export async function onRequest(context) {
     const viewMode = url.searchParams.get('view') === 'list' ? 'list' : 'cards';
     const rawSize = url.searchParams.get('size') || 'm';
     const cardSize = (rawSize === 's' || rawSize === 'l') ? rawSize : 'm';
-    const trendPeriod = url.searchParams.get('trendPeriod') || 'day';
+    const trendPeriod = url.searchParams.get('trendPeriod') || 'month';
     const trendVal = url.searchParams.get('trendVal') || url.searchParams.get('trendingDate') || '';
-    const relPeriod = url.searchParams.get('relPeriod') || 'week';
+    const trendLimit = Math.max(8, Math.min(100, Number(url.searchParams.get('trendLimit')) || 24));
+    const relPeriod = url.searchParams.get('relPeriod') || 'feed';
     const relVal = url.searchParams.get('relVal') || '';
+    const relLimit = Math.max(8, Math.min(250, Number(url.searchParams.get('relLimit')) || 24));
     const newBefore = url.searchParams.get('newBefore') || '';
-    const isDefaultHome = trendPeriod === 'day' && !trendVal && relPeriod === 'week' && !relVal && !newBefore;
+    const isDefaultHome = trendPeriod === 'month' && !trendVal && trendLimit === 24 && relPeriod === 'feed' && !relVal && relLimit === 24 && !newBefore;
 
     const cache = typeof caches !== 'undefined' ? caches.default : null;
-    const homeCacheKey = new Request('https://yew-edge-cache.internal/home-bundle/v7', { method: 'GET' });
+    const homeCacheKey = new Request('https://yew-edge-cache.internal/home-bundle/v8', { method: 'GET' });
 
     const storeHome = async (bundle) => {
       if (!cache || !bundle || !isDefaultHome) return bundle;
@@ -241,7 +243,17 @@ export async function onRequest(context) {
 
     const fetchAndStoreHome = async () => {
       const { transport, sparql } = makeServices();
-      const bundle = await fetchHomeBundle({ transport, sparql, trendingPeriod: trendPeriod, trendingVal: trendVal, relPeriod, relVal, newBefore });
+      const bundle = await fetchHomeBundle({
+        transport,
+        sparql,
+        trendingPeriod: trendPeriod,
+        trendingVal: trendVal,
+        trendingLimit: trendLimit,
+        relPeriod,
+        relVal,
+        relLimit,
+        newBefore,
+      });
       return storeHome(bundle);
     };
 
