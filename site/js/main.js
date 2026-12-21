@@ -329,10 +329,46 @@ async function navigateFromUrl() {
   const info = document.getElementById('infoDisplay');
   const homeEl = info?.querySelector('#homeContent[data-ssr="1"]');
   if (homeEl) {
+    const HOME_SNAP_KEY = 'ueue.homeSnap.v1';
+    const saveHomeSnapshot = () => {
+      try {
+        if (!document.body.contains(homeEl)) return;
+        const clone = homeEl.cloneNode(true);
+        const cloneSync = clone.querySelector('#homeSyncSlot');
+        if (cloneSync) cloneSync.innerHTML = '';
+        sessionStorage.setItem(HOME_SNAP_KEY, JSON.stringify({
+          url: location.pathname + location.search,
+          ts: Date.now(),
+          scrollY: Math.round(window.scrollY || 0),
+          html: clone.innerHTML,
+        }));
+      } catch {}
+    };
+
+    // On Back/Forward navigation, restore full loaded-more DOM + scroll if bfcache missed
+    try {
+      const navEntry = performance.getEntriesByType?.('navigation')?.[0];
+      if (navEntry?.type === 'back_forward' && !new URLSearchParams(location.search).has('refresh')) {
+        const raw = sessionStorage.getItem(HOME_SNAP_KEY);
+        if (raw) {
+          const snap = JSON.parse(raw);
+          if (snap && snap.url === (location.pathname + location.search) && snap.html && (Date.now() - (snap.ts || 0)) < 30 * 60 * 1000) {
+            homeEl.innerHTML = snap.html;
+            const y = Number(snap.scrollY) || 0;
+            if (y > 0) {
+              requestAnimationFrame(() => window.scrollTo(0, y));
+              setTimeout(() => { if (Math.abs(window.scrollY - y) > 20) window.scrollTo(0, y); }, 80);
+            }
+          }
+        }
+      }
+    } catch {}
+
     // Dock #gitSyncStatus cleanly onto the right side of the Home utility bar so it never pushes results down
     const syncEl = document.getElementById('gitSyncStatus');
     const syncSlot = document.getElementById('homeSyncSlot');
     if (syncEl && syncSlot && syncEl.parentNode !== syncSlot) {
+      syncSlot.innerHTML = '';
       syncSlot.appendChild(syncEl);
     }
 
@@ -618,7 +654,13 @@ SELECT DISTINCT ?item WHERE {
         if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
       };
       startLiveStream();
-      window.addEventListener('pagehide', stopLiveStream, { once: true });
+      window.addEventListener('pagehide', () => {
+        saveHomeSnapshot();
+        stopLiveStream();
+      });
+      window.addEventListener('pageshow', (ev) => {
+        if (ev.persisted && liveEnabled) startLiveStream();
+      });
 
       homeEl.addEventListener('click', async (e) => {
         // View mode toggle (cards / list)
@@ -783,7 +825,14 @@ SELECT DISTINCT ?item WHERE {
         }
         // Scope toggle (creative works / everything)
         const link = e.target.closest('a[data-toggle-group]');
-        if (!link) return;
+        if (!link) {
+          // Any outgoing card/entity link: snapshot DOM + scroll and close SSE before navigation so bfcache works cleanly too
+          if (e.target.closest('a[href]')) {
+            saveHomeSnapshot();
+            stopLiveStream();
+          }
+          return;
+        }
         e.preventDefault();
         e.stopPropagation();
         const grp = link.getAttribute('data-toggle-group');
