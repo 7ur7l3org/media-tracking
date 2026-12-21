@@ -296,6 +296,36 @@ async function cloneOrFetchRepo(repoDesc, login) {
     }
 
     if (repoExists) {
+      const repoName = repoDesc.label || repoDesc.repo || 'repo';
+      // Upgrade legacy shallow clones of rw repos to full history (depth:1 breaks fast-forward & PRs in isomorphic-git!)
+      if (repoDesc.mode !== 'ro') {
+        let isShallow = false;
+        try { await pfs.stat(dir + '/.git/shallow'); isShallow = true; } catch {}
+        if (isShallow) {
+          let safeToReclone = false;
+          try {
+            const curBr = await git.currentBranch({ fs: pfs, dir, fullname: false });
+            const localHead = await git.resolveRef({ fs: pfs, dir, ref: 'HEAD' });
+            const remoteHead = curBr ? await git.resolveRef({ fs: pfs, dir, ref: `origin/${curBr}` }).catch(() => '') : '';
+            const matrix = await git.statusMatrix({ fs: pfs, dir });
+            const dirty = matrix.some(row => !(row[1] === row[2] && row[2] === row[3]));
+            safeToReclone = !dirty && Boolean(remoteHead && localHead === remoteHead);
+          } catch {
+            // Corrupt shallow repo — safe to re-clone cleanly
+            safeToReclone = true;
+          }
+          if (safeToReclone) {
+            logGitOperation(`upgrading shallow rw clone (${repoName}) to full history…`, repoDesc);
+            await rmRecursive(dir);
+            try { await pfs.rmdir(dir); } catch {}
+            repoExists = false;
+          }
+        }
+      }
+    }
+
+    if (repoExists) {
+      const repoName = repoDesc.label || repoDesc.repo || 'repo';
       try {
         const currentOrigin = await git.getConfig({ fs: pfs, dir, path: 'remote.origin.url' }).catch(() => '');
         if (currentOrigin && currentOrigin.replace(/\.git$/, '') !== repoDesc.url.replace(/\.git$/, '')) {
@@ -303,7 +333,7 @@ async function cloneOrFetchRepo(repoDesc, login) {
           logGitOperation(`Updated local origin URL to ${repoDesc.url}`, repoDesc);
         }
         updateGitSyncStatus(
-          `fetching ${repoDesc.label} via ${getShortPipeLabel()}…`,
+          `fetching ${repoName} via ${getShortPipeLabel()}…`,
           false,
           null,
           `fetching ${repoDesc.url} via ${getGitPipeLabel(login)}…`,
@@ -314,7 +344,7 @@ async function cloneOrFetchRepo(repoDesc, login) {
           ...getGitHttpOptions(login),
           dir,
           singleBranch: true,
-          depth: 1,
+          ...(repoDesc.mode === 'ro' ? { depth: 1 } : {}),
           ...(repoDesc.branch ? { ref: repoDesc.branch } : {}),
           ...(onAuth ? { onAuth } : {}),
         });
@@ -324,11 +354,12 @@ async function cloneOrFetchRepo(repoDesc, login) {
         setRepoStatus(repoDesc, { state: 'ok', branch, commit: oid ? oid.slice(0, 7) : '', message: 'fetched' });
       } catch (fetchErr) {
         console.error(`cloneOrFetchRepo(${slug}) fetch error:`, fetchErr);
-        updateGitSyncStatus(`fetch error (${repoDesc.label}): ${fetchErr.message}`, true, null, null, repoDesc);
+        updateGitSyncStatus(`fetch error (${repoName}): ${fetchErr.message}`, true, null, null, repoDesc);
       }
     } else {
+      const repoName = repoDesc.label || repoDesc.repo || 'repo';
       updateGitSyncStatus(
-        `cloning ${repoDesc.label} via ${getShortPipeLabel()}…`,
+        `cloning ${repoName} via ${getShortPipeLabel()}…`,
         false,
         null,
         `cloning ${repoDesc.url} via ${getGitPipeLabel(login)}…`,
@@ -342,18 +373,18 @@ async function cloneOrFetchRepo(repoDesc, login) {
           dir,
           url: repoDesc.url,
           singleBranch: true,
-          depth: 1,
+          ...(repoDesc.mode === 'ro' ? { depth: 1 } : {}),
           ...(repoDesc.branch ? { ref: repoDesc.branch } : {}),
           ...(onAuth ? { onAuth } : {}),
         });
         const branch = await git.currentBranch({ fs: pfs, dir, fullname: false }).catch(() => '');
         const oid = await git.resolveRef({ fs: pfs, dir, ref: 'HEAD' }).catch(() => '');
         setRepoStatus(repoDesc, { state: 'ok', branch, commit: oid ? oid.slice(0, 7) : '', message: 'cloned' });
-        updateGitSyncStatus(`cloned ${repoDesc.label}`, false, 'green', null, repoDesc);
+        updateGitSyncStatus(`cloned ${repoName}`, false, 'green', null, repoDesc);
         updated = true;
       } catch (cloneErr) {
         console.error(`cloneOrFetchRepo(${slug}) clone error:`, cloneErr);
-        updateGitSyncStatus(`clone error (${repoDesc.label}): ${cloneErr.message}`, true, null, null, repoDesc);
+        updateGitSyncStatus(`clone error (${repoName}): ${cloneErr.message}`, true, null, null, repoDesc);
       }
     }
     return updated;
@@ -556,9 +587,10 @@ async function pushOrDivergeAndPushRepo(repoDesc, login) {
     console.error('pushOrDivergeAndPushRepo check error:', e);
   }
 
+  const repoName = repoDesc.label || repoDesc.repo || 'repo';
   try {
     updateGitSyncStatus(
-      `pushing ${repoDesc.label} via ${getShortPipeLabel()}…`,
+      `pushing ${repoName} via ${getShortPipeLabel()}…`,
       false,
       null,
       `pushing ${repoDesc.url} (${branch}) via ${getGitPipeLabel(login)}…`,
@@ -573,13 +605,13 @@ async function pushOrDivergeAndPushRepo(repoDesc, login) {
     });
     const oid = await git.resolveRef({ fs: pfs, dir, ref: branch }).catch(() => '');
     setRepoStatus(repoDesc, { state: 'ok', branch, commit: oid ? oid.slice(0, 7) : '', message: 'pushed' });
-    updateGitSyncStatus(`pushed ${repoDesc.label}`, false, 'green', null, repoDesc);
+    updateGitSyncStatus(`pushed ${repoName}`, false, 'green', null, repoDesc);
     broadcastRepoUpdated('push', repoDesc.slug);
   } catch (err) {
     console.error(`pushOrDivergeAndPushRepo(${repoDesc.slug}) error:`, err);
     if (err.message && err.message.includes('not a simple fast-forward')) {
       const sessionBranch = `${branch}-session-${Date.now()}`;
-      updateGitSyncStatus(`diverged (${repoDesc.label}): creating ${sessionBranch}…`, true, null, null, repoDesc);
+      updateGitSyncStatus(`diverged (${repoName}): creating ${sessionBranch}…`, true, null, null, repoDesc);
       try {
         await git.branch({ fs: pfs, dir, ref: sessionBranch, checkout: true });
         await git.push({
@@ -597,11 +629,11 @@ async function pushOrDivergeAndPushRepo(repoDesc, login) {
           logGitOperation(`PR creation failed: ${e.message}`, repoDesc);
         });
       } catch (sessionErr) {
-        updateGitSyncStatus(`session branch failed (${repoDesc.label}): ${sessionErr.message}`, true, null, null, repoDesc);
+        updateGitSyncStatus(`session branch failed (${repoName}): ${sessionErr.message}`, true, null, null, repoDesc);
         setSyncFailedHeader();
       }
     } else {
-      updateGitSyncStatus(`push error (${repoDesc.label}): ${err.message}`, true, null, null, repoDesc);
+      updateGitSyncStatus(`push error (${repoName}): ${err.message}`, true, null, null, repoDesc);
     }
   }
 }
