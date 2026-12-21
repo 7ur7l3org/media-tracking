@@ -91,8 +91,9 @@ function extractGenreQids(entity, max = 2) {
 async function fetchWikiThumbsBatch(enwikiTitles, fetchJson) {
   const out = {};
   const list = Array.from(new Set((enwikiTitles || []).filter(Boolean)));
-  for (let i = 0; i < list.length; i += 50) {
-    const batch = list.slice(i, i + 50);
+  const batches = [];
+  for (let i = 0; i < list.length; i += 50) batches.push(list.slice(i, i + 50));
+  await Promise.all(batches.map(async (batch) => {
     const url = `https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&prop=pageimages&piprop=thumbnail&pithumbsize=320&pilicense=any&titles=${encodeURIComponent(batch.join('|'))}`;
     try {
       const data = await fetchJson(url, 8000);
@@ -112,21 +113,22 @@ async function fetchWikiThumbsBatch(enwikiTitles, fetchJson) {
         }
       }
     } catch {}
-  }
+  }));
   return out;
 }
 
 async function fetchEntitiesBatch(qids, props, fetchJson) {
   const out = {};
   const uniq = Array.from(new Set((qids || []).filter(q => /^Q\d+$/.test(q))));
-  for (let i = 0; i < uniq.length; i += 50) {
-    const batch = uniq.slice(i, i + 50);
+  const batches = [];
+  for (let i = 0; i < uniq.length; i += 50) batches.push(uniq.slice(i, i + 50));
+  await Promise.all(batches.map(async (batch) => {
     const url = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${encodeURIComponent(batch.join('|'))}&props=${encodeURIComponent(props)}&format=json&origin=*`;
     try {
       const data = await fetchJson(url, 10000);
       if (data?.entities) Object.assign(out, data.entities);
     } catch {}
-  }
+  }));
   return out;
 }
 
@@ -299,8 +301,9 @@ export async function fetchWikipediaTrending({ sparql, fetchJson, dateStr = '', 
 
   const qidByArticle = {};
   const thumbByArticle = {};
-  for (let i = 0; i < windowArticles.length; i += 50) {
-    const batch = windowArticles.slice(i, i + 50);
+  const artBatches = [];
+  for (let i = 0; i < windowArticles.length; i += 50) artBatches.push(windowArticles.slice(i, i + 50));
+  await Promise.all(artBatches.map(async (batch) => {
     const titles = batch.map(a => a.article).join('|');
     const url = `https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&prop=pageprops|pageimages&ppprop=wikibase_item&piprop=thumbnail&pithumbsize=320&pilicense=any&titles=${encodeURIComponent(titles)}`;
     try {
@@ -314,7 +317,7 @@ export async function fetchWikipediaTrending({ sparql, fetchJson, dateStr = '', 
         }
       }
     } catch {}
-  }
+  }));
 
   const allQids = Array.from(new Set(Object.values(qidByArticle)));
   const cwTypes = new Map();
@@ -403,8 +406,8 @@ export async function fetchNewlyAdded({ sparql, fetchJson, beforeTs = '', limit 
   const cap = Math.max(6, Math.min(30, Number(limit) || 12));
   const startParam = beforeTs ? `&rcstart=${encodeURIComponent(beforeTs)}` : '';
   const rc = await fetchJson(
-    `https://www.wikidata.org/w/api.php?action=query&list=recentchanges&rctype=new&rcnamespace=0&rclimit=200${startParam}&format=json&origin=*`,
-    8000
+    `https://www.wikidata.org/w/api.php?action=query&list=recentchanges&rctype=new&rcnamespace=0&rclimit=80${startParam}&format=json&origin=*`,
+    6000
   );
   const recentItems = (rc?.query?.recentchanges || [])
     .filter(x => x?.title && /^Q\d+$/.test(x.title));
@@ -418,18 +421,17 @@ export async function fetchNewlyAdded({ sparql, fetchJson, beforeTs = '', limit 
     }
   }
 
+  // Fast single-hop P31 check on the 80 newest QIDs (avoids slow 4x P279* FILTER NOT EXISTS on QLever!)
   const cwTypeByQid = new Map();
   if (sparql?.select && orderedQids.length) {
     try {
       const vals = orderedQids.map(q => `wd:${q}`).join(' ');
       const { bindings } = await sparql.select(`
-SELECT DISTINCT ?item ?p31Label WHERE {
+SELECT DISTINCT ?item ?p31 ?p31Label WHERE {
   VALUES ?item { ${vals} }
   ?item wdt:P31 ?p31 .
+  FILTER(?p31 NOT IN (wd:Q13442814, wd:Q13406463, wd:Q4167410, wd:Q4167836))
   ?p31 wdt:P279* wd:Q17537576 .
-  FILTER NOT EXISTS { ?item wdt:P31/wdt:P279* wd:Q14204246 . }
-  FILTER NOT EXISTS { ?item wdt:P31/wdt:P279* wd:Q13406463 . }
-  FILTER NOT EXISTS { ?item wdt:P31/wdt:P279* wd:Q13442814 . }
   OPTIONAL { ?p31 rdfs:label ?p31Label . FILTER(LANG(?p31Label) = "en") }
 }`);
       for (const b of (bindings || [])) {
