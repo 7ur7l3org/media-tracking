@@ -24,8 +24,16 @@ import {
 } from '../site/js/yew/ssr.js';
 import {
   fetchHomeBundle,
+  fetchRecentlyReleased,
+  fetchWikipediaTrendingTimeline,
   fetchNewlyAdded,
   pickRandomQid,
+  resolveCalendarWindow,
+  renderHomeShellOpenHtml,
+  renderTrendingSectionHtml,
+  renderReleasedSectionHtml,
+  renderNewlyAddedSectionHtml,
+  renderHomeFooterHtml,
   renderHomeHtml,
 } from '../site/js/yew/home.js';
 
@@ -219,15 +227,15 @@ export async function onRequest(context) {
     const cardSize = (rawSize === 's' || rawSize === 'l') ? rawSize : 'm';
     const trendPeriod = url.searchParams.get('trendPeriod') || 'month';
     const trendVal = url.searchParams.get('trendVal') || url.searchParams.get('trendingDate') || '';
-    const trendLimit = Math.max(8, Math.min(100, Number(url.searchParams.get('trendLimit')) || 24));
+    const trendLimit = Math.max(8, Math.min(100, Number(url.searchParams.get('trendLimit')) || 12));
     const relPeriod = url.searchParams.get('relPeriod') || 'feed';
     const relVal = url.searchParams.get('relVal') || '';
     const relLimit = Math.max(8, Math.min(250, Number(url.searchParams.get('relLimit')) || 24));
     const newBefore = url.searchParams.get('newBefore') || '';
-    const isDefaultHome = trendPeriod === 'month' && !trendVal && trendLimit === 24 && relPeriod === 'feed' && !relVal && relLimit === 24 && !newBefore;
+    const isDefaultHome = trendPeriod === 'month' && !trendVal && trendLimit === 12 && relPeriod === 'feed' && !relVal && relLimit === 24 && !newBefore;
 
     const cache = typeof caches !== 'undefined' ? caches.default : null;
-    const homeCacheKey = new Request('https://yew-edge-cache.internal/home-bundle/v8', { method: 'GET' });
+    const homeCacheKey = new Request('https://yew-edge-cache.internal/home-bundle/v9', { method: 'GET' });
 
     const storeHome = async (bundle) => {
       if (!cache || !bundle || !isDefaultHome) return bundle;
@@ -286,11 +294,127 @@ export async function onRequest(context) {
         } catch {}
       }
     }
+    const homeMetaHead = `<meta name="description" content="ueue — Wikidata-powered media tracker and discovery feed for movies, TV shows, anime, books, games, and more.">
+  <link rel="canonical" href="${url.origin}/">
+  <meta property="og:site_name" content="ueue🫵">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="ueue🫵 — Wikidata Media Tracker">
+  <meta property="og:description" content="Wikidata-powered media tracker and live discovery feed for movies, TV shows, anime, books, and more.">
+  <meta property="og:url" content="${url.origin}/">`;
+
+    // Cold MISS / REFRESH / CUSTOM: stream HTML progressively (~50ms TTFB shell, then sections as ready!)
     if (!homeBundle) {
-      try {
-        homeBundle = await fetchAndStoreHome();
-        homeCacheStatus = forceRefresh ? 'REFRESH' : (isDefaultHome ? 'MISS' : 'CUSTOM');
-      } catch {}
+      homeCacheStatus = forceRefresh ? 'STREAM-REFRESH' : (isDefaultHome ? 'STREAM-MISS' : 'STREAM-CUSTOM');
+      const [shellRaw, buildInfo] = await Promise.all([
+        fetchIndexShell(context, url),
+        getBuildInfo(context, url),
+      ]);
+      const { transport, sparql } = makeServices();
+      const fetchJson = async (u, timeoutMs = 10000) => {
+        const r = await transport(u, { timeoutMs });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.json();
+      };
+
+      // Fire all 3 section fetches in parallel immediately
+      const pTrending = fetchWikipediaTrendingTimeline({
+        sparql, fetchJson, period: trendPeriod, val: trendVal, limit: trendLimit, count: 2,
+      }).catch(() => ({ period: trendPeriod, limit: trendLimit, blocks: [], nextVal: '', nextLabel: '', creative: [], all: [] }));
+      const pReleased = fetchRecentlyReleased({
+        sparql, fetchJson, period: relPeriod, val: relVal, limit: relLimit,
+      }).catch(() => ({ items: [], window: resolveCalendarWindow(relPeriod, relVal), nextOffset: 0, hasMore: false }));
+      const pNew = fetchNewlyAdded({
+        sparql, fetchJson, beforeTs: newBefore,
+      }).catch(() => ({ creative: [], all: [], nextBeforeTs: '' }));
+
+      let shell = shellRaw
+        .replace('<html ', '<html data-inline-ids="off" data-sqid="off" ')
+        .replace('</head>', `${homeMetaHead}\n</head>`);
+      if (noJsPreview) {
+        shell = shell
+          .replace(/<form([^>]*id="searchForm"[^>]*)>/i, '<form$1><input type="hidden" name="nojs" value="1">')
+          .replace(/<script\b(?![^>]*application\/ld\+json)[^>]*>[\s\S]*?<\/script>/gi, '');
+      }
+      const infoMarker = '<div id="infoDisplay">';
+      const footerMarker = '<footer class="git-info">';
+      const infoIdx = shell.indexOf(infoMarker);
+      const footerIdx = shell.indexOf(footerMarker);
+
+      if (infoIdx !== -1 && footerIdx !== -1) {
+        const beforeInfo = shell.slice(0, infoIdx + infoMarker.length);
+        const betweenInfoAndFooter = shell.slice(infoIdx + infoMarker.length, footerIdx + footerMarker.length);
+        const afterFooter = shell.slice(footerIdx + footerMarker.length);
+        const renderOpts = {
+          trendingScope,
+          newScope,
+          viewMode,
+          cardSize,
+          noJs: noJsPreview,
+          timeZone: request.cf?.timezone || 'UTC',
+          buildInfo,
+        };
+        const { readable, writable } = new TransformStream();
+        const writer = writable.getWriter();
+        const enc = new TextEncoder();
+
+        const streamWork = (async () => {
+          try {
+            // Flush 1 (~50ms): <head> + header + search bar + Home utility bar
+            await writer.write(enc.encode(beforeInfo + renderHomeShellOpenHtml(renderOpts)));
+
+            // Flush 2: Trending on Wikipedia timeline
+            const trending = await pTrending;
+            await writer.write(enc.encode('\n' + renderTrendingSectionHtml(trending, renderOpts)));
+
+            // Flush 3: All Releases
+            const releasedRes = await pReleased;
+            await writer.write(enc.encode('\n' + renderReleasedSectionHtml({
+              items: releasedRes.items,
+              window: releasedRes.window,
+              limit: relLimit,
+              nextOffset: releasedRes.nextOffset,
+              hasMore: releasedRes.hasMore,
+            }, renderOpts)));
+
+            // Flush 4: Newly Added + footer + closing HTML
+            const newlyAdded = await pNew;
+            const assembled = {
+              recentlyReleased: releasedRes.items || [],
+              releasedWindow: releasedRes.window || resolveCalendarWindow(relPeriod, relVal),
+              releasedLimit: relLimit,
+              recentlyReleasedNextOffset: releasedRes.nextOffset || 0,
+              recentlyReleasedHasMore: Boolean(releasedRes.hasMore),
+              trending,
+              newlyAdded,
+              fetchedAt: Date.now(),
+            };
+            await writer.write(enc.encode(
+              '\n' + renderNewlyAddedSectionHtml(newlyAdded, renderOpts) +
+              '\n</div>' + betweenInfoAndFooter +
+              renderHomeFooterHtml(assembled, renderOpts) +
+              afterFooter
+            ));
+            if (isDefaultHome) {
+              context.waitUntil(storeHome(assembled).catch(() => {}));
+            }
+          } catch {} finally {
+            try { await writer.close(); } catch {}
+          }
+        })();
+        context.waitUntil(streamWork);
+
+        return new Response(readable, {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            'X-Yew-Home-Cache': homeCacheStatus,
+            'Cache-Control': 'private, no-cache',
+          },
+        });
+      }
+
+      // Fallback if shell markers ever change
+      try { homeBundle = await fetchAndStoreHome(); } catch {}
     }
 
     const [res, buildInfo] = await Promise.all([
@@ -318,16 +442,7 @@ export async function onRequest(context) {
       })
       .on('head', {
         element(el) {
-          el.append(
-            `<meta name="description" content="ueue — Wikidata-powered media tracker and discovery feed for movies, TV shows, anime, books, games, and more.">
-  <link rel="canonical" href="${url.origin}/">
-  <meta property="og:site_name" content="ueue🫵">
-  <meta property="og:type" content="website">
-  <meta property="og:title" content="ueue🫵 — Wikidata Media Tracker">
-  <meta property="og:description" content="Wikidata-powered media tracker and live discovery feed for movies, TV shows, anime, books, and more.">
-  <meta property="og:url" content="${url.origin}/">`,
-            { html: true }
-          );
+          el.append(homeMetaHead, { html: true });
         },
       });
     if (homeRendered) {

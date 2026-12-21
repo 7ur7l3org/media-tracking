@@ -355,7 +355,7 @@ export async function fetchRecentlyReleased({
 
   const query = `
 PREFIX schema: <http://schema.org/>
-SELECT ?item (MAX(?date) AS ?maxDate) (SAMPLE(?p31Label) AS ?typeLabel) WHERE {
+SELECT ?item (MAX(?date) AS ?maxDate) (SAMPLE(?p31Label) AS ?typeLabel) (SAMPLE(?article) AS ?enArticle) (GROUP_CONCAT(DISTINCT ?gLabel; SEPARATOR="||") AS ?genreStr) WHERE {
   ?item wdt:P577 ?date .
   ${dateFilter}
   ?article schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> .
@@ -363,6 +363,7 @@ SELECT ?item (MAX(?date) AS ?maxDate) (SAMPLE(?p31Label) AS ?typeLabel) WHERE {
   ?p31 wdt:P279* wd:Q17537576 .
   FILTER(?p31 NOT IN (wd:Q13442814, wd:Q13406463, wd:Q4167410, wd:Q4167836))
   OPTIONAL { ?p31 rdfs:label ?p31Label . FILTER(LANG(?p31Label) = "en") }
+  OPTIONAL { ?item wdt:P136 ?g . ?g rdfs:label ?gLabel . FILTER(LANG(?gLabel) = "en") }
 }
 GROUP BY ?item
 ORDER BY DESC(?maxDate) DESC(?item)
@@ -373,25 +374,35 @@ LIMIT ${cap + 1}`;
   const rows = (bindings || []).slice(0, cap);
   const hasMore = (bindings || []).length > cap;
   const list = rows
-    .map(b => ({
-      qid: b.item?.value?.split('/').pop() || '',
-      date: (b.maxDate?.value || '').slice(0, 10),
-      type: b.typeLabel?.value || '',
-    }))
+    .map(b => {
+      const artUrl = b.enArticle?.value || '';
+      const rawTitle = artUrl.includes('/wiki/') ? artUrl.split('/wiki/')[1] : '';
+      let enTitle = '';
+      try { enTitle = decodeURIComponent(rawTitle).replace(/_/g, ' '); } catch { enTitle = rawTitle.replace(/_/g, ' '); }
+      const genres = (b.genreStr?.value || '').split('||').map(s => s.trim()).filter(Boolean).slice(0, 3);
+      return {
+        qid: b.item?.value?.split('/').pop() || '',
+        date: (b.maxDate?.value || '').slice(0, 10),
+        type: b.typeLabel?.value || '',
+        enTitle,
+        genres,
+      };
+    })
     .filter(x => /^Q\d+$/.test(x.qid));
 
-  const ents = await fetchEntitiesBatch(list.map(x => x.qid), 'labels|descriptions|claims|sitelinks', fetchJson);
-  const enTitles = list.map(x => ents[x.qid]?.sitelinks?.enwiki?.title).filter(Boolean);
-  const thumbs = await fetchWikiThumbsBatch(enTitles, fetchJson);
+  const enTitles = list.map(x => x.enTitle).filter(Boolean);
+  const [ents, thumbs] = await Promise.all([
+    fetchEntitiesBatch(list.map(x => x.qid), 'labels|descriptions|claims', fetchJson),
+    fetchWikiThumbsBatch(enTitles, fetchJson),
+  ]);
 
   const items = list.map(x => {
     const e = ents[x.qid] || {};
-    const label = pickAnyLabel(e.labels, x.qid);
+    const label = pickAnyLabel(e.labels, x.enTitle || x.qid);
     const description = pickAnyLabel(e.descriptions, '');
     const year = extractEntityYear(e) || (x.date ? x.date.slice(0, 4) : '');
     const slug = buildEntitySlug(label, year);
     const path = formatEntityPath(x.qid, { slug });
-    const enTitle = e.sitelinks?.enwiki?.title || '';
     return {
       qid: x.qid,
       label,
@@ -400,12 +411,11 @@ LIMIT ${cap + 1}`;
       date: x.date,
       type: x.type || '',
       extent: extractExtentText(e),
-      genres: [],
-      thumbUrl: thumbs[enTitle] || '',
+      genres: x.genres,
+      thumbUrl: thumbs[x.enTitle] || '',
     };
   });
 
-  await hydrateGenresOnItems(items, ents, fetchJson);
   return { items, window: win, nextOffset: off + items.length, hasMore };
 }
 
@@ -414,7 +424,6 @@ async function fetchTopArticlesForPeriod(win, fetchJson) {
   const cleanFilter = (arr) => (arr || []).filter(a => a?.article && !a.article.includes(':') && a.article !== 'Main_Page');
 
   if (win.period === 'day') {
-    // Try requested day (or walk back 1..4 days if default latest isn't published yet)
     const [y, m, d] = win.val.split('-');
     try {
       const data = await fetchJson(`${base}/${y}/${m}/${d}`, 8000);
@@ -439,12 +448,44 @@ async function fetchTopArticlesForPeriod(win, fetchJson) {
 
   if (win.period === 'month') {
     const [y, m] = win.val.split('-');
-    try {
-      const data = await fetchJson(`${base}/${y}/${m}/all-days`, 8000);
-      return { articles: cleanFilter(data?.items?.[0]?.articles), window: win };
-    } catch {
-      return { articles: [], window: win };
+    // For completed months, Wikimedia's single all-days endpoint is instant!
+    if (!win.isCurrent) {
+      try {
+        const data = await fetchJson(`${base}/${y}/${m}/all-days`, 8000);
+        return { articles: cleanFilter(data?.items?.[0]?.articles), window: win };
+      } catch {
+        return { articles: [], window: win };
+      }
     }
+    // Current incomplete month: sample up to 7 evenly-spaced days from day 1..endIso in parallel!
+    const lastDay = Math.max(1, Number(win.endIso.slice(8, 10)) || 1);
+    const days = [];
+    if (lastDay <= 7) {
+      for (let d = 1; d <= lastDay; d++) days.push(d);
+    } else {
+      for (let i = 0; i < 7; i++) {
+        const d = Math.max(1, Math.min(lastDay, Math.round(1 + (i * (lastDay - 1)) / 6)));
+        if (!days.includes(d)) days.push(d);
+      }
+    }
+    const results = await Promise.all(
+      days.map(d => fetchJson(`${base}/${y}/${m}/${String(d).padStart(2, '0')}`, 8000).catch(() => null))
+    );
+    const totals = new Map();
+    for (const data of results) {
+      for (const a of cleanFilter(data?.items?.[0]?.articles)) {
+        totals.set(a.article, (totals.get(a.article) || 0) + (Number(a.views) || 0));
+      }
+    }
+    const scale = lastDay / Math.max(1, results.filter(Boolean).length);
+    const articles = Array.from(totals.entries())
+      .map(([article, views]) => ({ article, views: Math.round(views * scale) }))
+      .sort((a, b) => b.views - a.views)
+      .slice(0, 1000);
+    return {
+      articles,
+      window: { ...win, label: `${win.label} (to date)` },
+    };
   }
 
   // Quarter (3 months) or Year (up to 12 months): sum monthly all-days in parallel!
@@ -481,22 +522,22 @@ export async function fetchWikipediaTrending({
   fetchJson,
   period = 'month',
   val = '',
-  limit = 24,
+  limit = 12,
   offset = 0,
 } = {}) {
-  const cap = Math.max(8, Math.min(100, Number(limit) || 24));
+  const cap = Math.max(8, Math.min(100, Number(limit) || 12));
   const off = Math.max(0, Number(offset) || 0);
   const yesterdayIso = new Date(Date.now() - 86400_000).toISOString().slice(0, 10);
   const p = (period === 'day' || period === 'month' || period === 'quarter' || period === 'year') ? period : 'month';
-  const initWin = resolveCalendarWindow(p, val, { minDate: '2015-07-01', maxDate: yesterdayIso, completedMonthOnly: p !== 'day' });
+  const initWin = resolveCalendarWindow(p, val, { minDate: '2015-07-01', maxDate: yesterdayIso, completedMonthOnly: p === 'quarter' || p === 'year' });
 
   const { articles: filtered, window: win } = await fetchTopArticlesForPeriod(initWin, fetchJson);
   if (!filtered.length) {
-    return { window: win, date: win.val, creative: [], all: [], limit: cap, totalPool: 0, scannedTo: 0, hasMore: false, nextOffset: 0 };
+    return { window: win, date: win.val, creative: [], all: [], limit: cap, scanSpan: 0, totalPool: 0, scannedTo: 0, hasMore: false, nextOffset: 0 };
   }
 
   // Scan enough top-1,000 ranks to yield ~cap creative works (creative works are ~25-35% of top articles)
-  const scanSpan = Math.min(400, Math.max(120, cap * 4));
+  const scanSpan = Math.min(350, Math.max(96, cap * 4));
   const windowArticles = filtered.slice(off, off + scanSpan);
   const scannedTo = Math.min(filtered.length, off + windowArticles.length);
   const hasMore = scannedTo < filtered.length;
@@ -523,13 +564,14 @@ export async function fetchWikipediaTrending({
 
   const allQids = Array.from(new Set(Object.values(qidByArticle)));
   const cwTypes = new Map();
+  const genresByQid = new Map();
   const excluded = new Set();
 
   if (sparql?.select && allQids.length) {
     try {
       const vals = allQids.map(q => `wd:${q}`).join(' ');
       const query = `
-SELECT DISTINCT ?item ?p31Label ?isExcl WHERE {
+SELECT DISTINCT ?item ?p31Label ?gLabel ?isExcl WHERE {
   VALUES ?item { ${vals} }
   OPTIONAL {
     ?item wdt:P31 ?exP31 .
@@ -541,6 +583,10 @@ SELECT DISTINCT ?item ?p31Label ?isExcl WHERE {
     ?p31 wdt:P279* wd:Q17537576 .
     OPTIONAL { ?p31 rdfs:label ?p31Label . FILTER(LANG(?p31Label) = "en") }
   }
+  OPTIONAL {
+    ?item wdt:P136 ?g .
+    ?g rdfs:label ?gLabel . FILTER(LANG(?gLabel) = "en")
+  }
 }`;
       const { bindings } = await sparql.select(query);
       for (const b of (bindings || [])) {
@@ -551,6 +597,12 @@ SELECT DISTINCT ?item ?p31Label ?isExcl WHERE {
         if (lbl) {
           if (!cwTypes.has(q)) cwTypes.set(q, []);
           if (!cwTypes.get(q).includes(lbl)) cwTypes.get(q).push(lbl);
+        }
+        const gl = b.gLabel?.value || '';
+        if (gl) {
+          if (!genresByQid.has(q)) genresByQid.set(q, []);
+          const arr = genresByQid.get(q);
+          if (arr.length < 3 && !arr.includes(gl)) arr.push(gl);
         }
       }
     } catch {}
@@ -574,7 +626,7 @@ SELECT DISTINCT ?item ?p31Label ?isExcl WHERE {
       viewsText: formatViews(a.views),
       type: (cwTypes.get(qid) || [])[0] || '',
       extent: '',
-      genres: [],
+      genres: genresByQid.get(qid) || [],
       thumbUrl: thumbByArticle[a.article] || '',
     };
     if (!seenA.has(qid) && all.length < cap) {
@@ -588,7 +640,7 @@ SELECT DISTINCT ?item ?p31Label ?isExcl WHERE {
     if (all.length >= cap && creative.length >= cap) break;
   }
 
-  // Hydrate descriptions, extent (P2047/P2437/P1113/P1104), and genres (P136) for visible cards
+  // Single parallel batch for descriptions + extent (genres already came from QLever!)
   const visibleQids = Array.from(new Set([...creative.map(x => x.qid), ...all.map(x => x.qid)]));
   const ents = await fetchEntitiesBatch(visibleQids, 'descriptions|claims', fetchJson);
   for (const list of [creative, all]) {
@@ -599,9 +651,64 @@ SELECT DISTINCT ?item ?p31Label ?isExcl WHERE {
       item.extent = extractExtentText(e);
     }
   }
-  await hydrateGenresOnItems([...creative, ...all], ents, fetchJson);
 
   return { window: win, date: win.val, creative, all, limit: cap, scanSpan, totalPool: filtered.length, scannedTo, hasMore, nextOffset: scannedTo };
+}
+
+/**
+ * Fetches a vertical timeline of consecutive Wikipedia Trending period blocks
+ * (default: current month-to-date + previous completed month in parallel!).
+ */
+export async function fetchWikipediaTrendingTimeline({
+  sparql,
+  fetchJson,
+  period = 'month',
+  val = '',
+  limit = 12,
+  count = 2,
+} = {}) {
+  const yesterdayIso = new Date(Date.now() - 86400_000).toISOString().slice(0, 10);
+  const p = (period === 'day' || period === 'month' || period === 'quarter' || period === 'year') ? period : 'month';
+  const wins = [];
+  let curVal = val;
+  for (let i = 0; i < Math.max(1, Math.min(4, count)); i++) {
+    const w = resolveCalendarWindow(p, curVal, { minDate: '2015-07-01', maxDate: yesterdayIso, completedMonthOnly: p === 'quarter' || p === 'year' });
+    wins.push(w);
+    if (!w.prevVal) break;
+    curVal = w.prevVal;
+  }
+  const blocks = await Promise.all(
+    wins.map(w => fetchWikipediaTrending({ sparql, fetchJson, period: p, val: w.val, limit }).catch(() => ({
+      window: w,
+      date: w.val,
+      creative: [],
+      all: [],
+      limit,
+      scanSpan: 0,
+      totalPool: 0,
+      scannedTo: 0,
+      hasMore: false,
+      nextOffset: 0,
+    })))
+  );
+  const nonEmpty = blocks.filter(b => b.creative.length || b.all.length);
+  const finalBlocks = nonEmpty.length ? nonEmpty : blocks.slice(0, 1);
+  const lastWin = finalBlocks[finalBlocks.length - 1]?.window;
+  const nextVal = lastWin?.prevVal || '';
+  const nextLabel = nextVal
+    ? resolveCalendarWindow(p, nextVal, { minDate: '2015-07-01', maxDate: yesterdayIso, completedMonthOnly: p === 'quarter' || p === 'year' }).label
+    : '';
+  return {
+    period: p,
+    limit,
+    blocks: finalBlocks,
+    nextVal,
+    nextLabel,
+    // Backwards-compatible summary fields for callers/tests
+    window: finalBlocks[0]?.window || wins[0],
+    creative: finalBlocks.flatMap(b => b.creative),
+    all: finalBlocks.flatMap(b => b.all),
+  };
 }
 
 export async function fetchNewlyAdded({ sparql, fetchJson, beforeTs = '', limit = 12 } = {}) {
@@ -684,7 +791,7 @@ export async function fetchHomeBundle({
   sparql = null,
   trendingPeriod = 'month',
   trendingVal = '',
-  trendingLimit = 24,
+  trendingLimit = 12,
   relPeriod = 'feed',
   relVal = '',
   relLimit = 24,
@@ -703,17 +810,15 @@ export async function fetchHomeBundle({
       nextOffset: 0,
       hasMore: false,
     })),
-    fetchWikipediaTrending({ sparql, fetchJson, period: trendingPeriod, val: trendingVal, limit: trendingLimit }).catch(() => ({
-      window: resolveCalendarWindow(trendingPeriod, trendingVal, { minDate: '2015-07-01', completedMonthOnly: trendingPeriod !== 'day' }),
-      date: '',
+    fetchWikipediaTrendingTimeline({ sparql, fetchJson, period: trendingPeriod, val: trendingVal, limit: trendingLimit, count: 2 }).catch(() => ({
+      period: trendingPeriod,
+      limit: trendingLimit,
+      blocks: [],
+      nextVal: '',
+      nextLabel: '',
+      window: resolveCalendarWindow(trendingPeriod, trendingVal, { minDate: '2015-07-01' }),
       creative: [],
       all: [],
-      limit: trendingLimit,
-      scanSpan: 120,
-      totalPool: 0,
-      scannedTo: 0,
-      hasMore: false,
-      nextOffset: 0,
     })),
     fetchNewlyAdded({ sparql, fetchJson, beforeTs: newBefore }).catch(() => ({ creative: [], all: [], nextBeforeTs: '' })),
   ]);
@@ -797,45 +902,32 @@ function buildDynamicTypeFacetsHtml(items, sectionKey) {
   return `<div class="home-filter-bar" data-facet-bar="${escHtml(sectionKey)}"><span class="small-id">types in view:</span> ${chips}</div>`;
 }
 
-export function renderHomeHtml(bundle, {
-  trendingScope = 'creative',
-  newScope = 'creative',
-  viewMode = 'cards',
-  cardSize = 'm',
+function makeHomeHrefBuilder({
+  tScope = 'creative',
+  nScope = 'creative',
+  vMode = 'cards',
+  cSize = 'm',
+  trendPeriod = 'month',
+  trendLimit = 12,
+  relLimit = 24,
   noJs = false,
-  timeZone = 'UTC',
-  buildInfo = null,
 } = {}) {
-  const noJsQs = noJs ? '&nojs=1' : '';
-  const noJsFirst = noJs ? '?nojs=1' : '';
-  const tScope = trendingScope === 'all' ? 'all' : 'creative';
-  const nScope = newScope === 'all' ? 'all' : 'creative';
-  const vMode = viewMode === 'list' ? 'list' : 'cards';
-  const cSize = (cardSize === 's' || cardSize === 'l') ? cardSize : 'm';
-
-  const yesterdayIso = new Date(Date.now() - 86400_000).toISOString().slice(0, 10);
-  const trendWin = bundle?.trending?.window || resolveCalendarWindow('month', bundle?.trending?.date || '', { minDate: '2015-07-01', maxDate: yesterdayIso, completedMonthOnly: true });
-  const trendLimit = Number(bundle?.trending?.limit) || 24;
-  const relWin = bundle?.releasedWindow || resolveCalendarWindow('feed', '');
-  const relLimit = Number(bundle?.releasedLimit) || 24;
-
-  const buildHomeHref = (overrides = {}) => {
+  return (overrides = {}) => {
     const p = new URLSearchParams();
     const nt = overrides.trending !== undefined ? overrides.trending : tScope;
     const nn = overrides.new !== undefined ? overrides.new : nScope;
     const nv = overrides.view !== undefined ? overrides.view : vMode;
     const ns = overrides.size !== undefined ? overrides.size : cSize;
-    const ntp = overrides.trendPeriod !== undefined ? overrides.trendPeriod : (overrides.keepTrend ? trendWin.period : '');
-    const ntv = overrides.trendVal !== undefined ? overrides.trendVal : (overrides.keepTrend ? trendWin.val : '');
-    const ntl = overrides.trendLimit !== undefined ? overrides.trendLimit : (trendLimit !== 24 ? trendLimit : '');
+    const ntp = overrides.trendPeriod !== undefined ? overrides.trendPeriod : (overrides.keepTrend ? trendPeriod : '');
+    const ntl = overrides.trendLimit !== undefined ? overrides.trendLimit : (trendLimit !== 12 ? trendLimit : '');
     const nrl = overrides.relLimit !== undefined ? overrides.relLimit : (relLimit !== 24 ? relLimit : '');
     if (nt === 'all') p.set('trending', 'all');
     if (nn === 'all') p.set('new', 'all');
     if (nv === 'list') p.set('view', 'list');
     if (ns !== 'm') p.set('size', ns);
     if (ntp && ntp !== 'month') p.set('trendPeriod', ntp);
-    if (ntv) p.set('trendVal', ntv);
-    if (ntl && Number(ntl) !== 24) p.set('trendLimit', String(ntl));
+    if (overrides.trendVal) p.set('trendVal', overrides.trendVal);
+    if (ntl && Number(ntl) !== 12) p.set('trendLimit', String(ntl));
     if (overrides.relPeriod && overrides.relPeriod !== 'feed') p.set('relPeriod', overrides.relPeriod);
     if (overrides.relVal) p.set('relVal', overrides.relVal);
     if (nrl && Number(nrl) !== 24) p.set('relLimit', String(nrl));
@@ -844,97 +936,142 @@ export function renderHomeHtml(bundle, {
     const qs = p.toString();
     return qs ? `/?${qs}` : '/';
   };
+}
 
-  // Utility bar: random links + view/size controls + right-aligned sync status slot
-  const utilityBar = `<div class="home-utility-bar">
-    <span class="home-utility-left">
-      <span class="small-id">🎲 random:</span>
-      <a href="/random?scope=creative${noJsQs}">creative work</a>
-      <span class="small-id">·</span>
-      <a href="/random${noJsFirst}">anything</a>
-      <span class="small-id home-util-sep">|</span>
-      <span class="home-view-controls">
-        <a href="${escHtml(buildHomeHref({ view: 'cards' }))}" data-home-view="cards" class="home-scope-link${vMode === 'cards' ? ' active' : ''}">cards</a>/<a href="${escHtml(buildHomeHref({ view: 'list' }))}" data-home-view="list" class="home-scope-link${vMode === 'list' ? ' active' : ''}">list</a>
-        <span class="home-size-controls" data-size-controls>
-          <span class="small-id">·</span>
-          <a href="${escHtml(buildHomeHref({ size: 's' }))}" data-home-size="s" class="home-scope-link${cSize === 's' ? ' active' : ''}" title="Small cards">S</a>
-          <a href="${escHtml(buildHomeHref({ size: 'm' }))}" data-home-size="m" class="home-scope-link${cSize === 'm' ? ' active' : ''}" title="Medium cards">M</a>
-          <a href="${escHtml(buildHomeHref({ size: 'l' }))}" data-home-size="l" class="home-scope-link${cSize === 'l' ? ' active' : ''}" title="Large cards">L</a>
+export function renderHomeShellOpenHtml({
+  trendingScope = 'creative',
+  newScope = 'creative',
+  viewMode = 'cards',
+  cardSize = 'm',
+  noJs = false,
+} = {}) {
+  const noJsQs = noJs ? '&nojs=1' : '';
+  const noJsFirst = noJs ? '?nojs=1' : '';
+  const vMode = viewMode === 'list' ? 'list' : 'cards';
+  const cSize = (cardSize === 's' || cardSize === 'l') ? cardSize : 'm';
+  const buildHomeHref = makeHomeHrefBuilder({ tScope: trendingScope, nScope: newScope, vMode, cSize, noJs });
+
+  return `<div id="homeContent" class="home-content home-view-${vMode} home-size-${cSize}" data-ssr="1" data-view="${vMode}" data-size="${cSize}">
+    <div class="home-utility-bar">
+      <span class="home-utility-left">
+        <span class="small-id">🎲 random:</span>
+        <a href="/random?scope=creative${noJsQs}">creative work</a>
+        <span class="small-id">·</span>
+        <a href="/random${noJsFirst}">anything</a>
+        <span class="small-id home-util-sep">|</span>
+        <span class="home-view-controls">
+          <a href="${escHtml(buildHomeHref({ view: 'cards' }))}" data-home-view="cards" class="home-scope-link${vMode === 'cards' ? ' active' : ''}">cards</a>/<a href="${escHtml(buildHomeHref({ view: 'list' }))}" data-home-view="list" class="home-scope-link${vMode === 'list' ? ' active' : ''}">list</a>
+          <span class="home-size-controls" data-size-controls>
+            <span class="small-id">·</span>
+            <a href="${escHtml(buildHomeHref({ size: 's' }))}" data-home-size="s" class="home-scope-link${cSize === 's' ? ' active' : ''}" title="Small cards">S</a>
+            <a href="${escHtml(buildHomeHref({ size: 'm' }))}" data-home-size="m" class="home-scope-link${cSize === 'm' ? ' active' : ''}" title="Medium cards">M</a>
+            <a href="${escHtml(buildHomeHref({ size: 'l' }))}" data-home-size="l" class="home-scope-link${cSize === 'l' ? ' active' : ''}" title="Large cards">L</a>
+          </span>
         </span>
       </span>
-    </span>
-    <span id="homeSyncSlot" class="home-utility-right"></span>
-  </div>`;
+      <span id="homeSyncSlot" class="home-utility-right"></span>
+    </div>`;
+}
 
-  // 1. Trending on Wikipedia (default: latest completed month + top N knob + day/month/quarter/year!)
-  const trendCreative = bundle?.trending?.creative || [];
-  const trendAll = bundle?.trending?.all || [];
-  const trendingCreativeCards = trendCreative.map(item =>
+export function renderTrendingBlockHtml(block, { trendingScope = 'creative', timeZone = 'UTC' } = {}) {
+  const tScope = trendingScope === 'all' ? 'all' : 'creative';
+  const win = block?.window || { period: 'month', val: '', label: 'Recent' };
+  const creativeCards = (block?.creative || []).map(item =>
     renderHomeCardHtml(item, { badgeText: `${item.viewsText} views`, timeZone })
   ).join('');
-  const trendingAllCards = trendAll.map(item =>
+  const allCards = (block?.all || []).map(item =>
     renderHomeCardHtml(item, { badgeText: `${item.viewsText} views`, timeZone })
   ).join('');
-  const trendTotalPool = bundle?.trending?.totalPool || 0;
-  const trendScannedTo = bundle?.trending?.scannedTo || 0;
-  const trendNextOff = bundle?.trending?.nextOffset || trendScannedTo || 120;
-  const trendSpan = bundle?.trending?.scanSpan || Math.min(400, Math.max(120, trendLimit * 4));
-  const trendNextEnd = trendTotalPool ? Math.min(trendTotalPool, trendNextOff + trendSpan) : trendNextOff + trendSpan;
-  const trendPeriodLinks = ['day', 'month', 'quarter', 'year'].map(p =>
-    `<a href="${escHtml(buildHomeHref({ trendPeriod: p, trendVal: '' }))}" data-trend-period="${p}" class="home-scope-link${trendWin.period === p ? ' active' : ''}">${p}</a>`
+  const rankMeta = block?.totalPool ? `ranks 1–${block.scannedTo || 0} of ${block.totalPool}` : '';
+  return `<div class="home-period-block" data-period-val="${escHtml(win.val || '')}">
+    <div class="home-period-head">
+      <span class="home-period-title">${escHtml(win.label || win.val || 'Trending')}</span>
+      ${rankMeta ? `<span class="small-id">${escHtml(rankMeta)}</span>` : ''}
+    </div>
+    <div class="home-card-grid" data-toggle-pane="trending:creative"${tScope !== 'creative' ? ' hidden' : ''}>${creativeCards || '<p class="small-id" style="grid-column:1/-1;opacity:0.65;">No matching Wikipedia pageviews for this period.</p>'}</div>
+    <div class="home-card-grid" data-toggle-pane="trending:all"${tScope !== 'all' ? ' hidden' : ''}>${allCards}</div>
+  </div>`;
+}
+
+export function renderTrendingSectionHtml(trending, {
+  trendingScope = 'creative',
+  newScope = 'creative',
+  viewMode = 'cards',
+  cardSize = 'm',
+  noJs = false,
+  timeZone = 'UTC',
+} = {}) {
+  const tScope = trendingScope === 'all' ? 'all' : 'creative';
+  const blocks = Array.isArray(trending?.blocks) && trending.blocks.length
+    ? trending.blocks
+    : (trending?.creative?.length || trending?.all?.length ? [trending] : []);
+  const trendPeriod = trending?.period || blocks[0]?.window?.period || 'month';
+  const trendLimit = Number(trending?.limit) || 12;
+  const buildHomeHref = makeHomeHrefBuilder({ tScope, nScope: newScope, vMode: viewMode, cSize: cardSize, trendPeriod, trendLimit, noJs });
+
+  const cadenceLabels = { month: 'months', quarter: 'quarters', year: 'years', day: 'days' };
+  const trendPeriodLinks = ['month', 'quarter', 'year', 'day'].map(p =>
+    `<a href="${escHtml(buildHomeHref({ trendPeriod: p, trendVal: '' }))}" data-trend-period="${p}" class="home-scope-link${trendPeriod === p ? ' active' : ''}">${cadenceLabels[p]}</a>`
   ).join(' / ');
-  const trendLimitLinks = [12, 24, 48, 100].map(n =>
-    `<a href="${escHtml(buildHomeHref({ trendPeriod: trendWin.period, trendVal: trendWin.val, trendLimit: n }))}" data-trend-limit="${n}" class="home-scope-link${trendLimit === n ? ' active' : ''}">${n}</a>`
+  const trendLimitLinks = [12, 24, 48].map(n =>
+    `<a href="${escHtml(buildHomeHref({ trendPeriod, trendLimit: n }))}" data-trend-limit="${n}" class="home-scope-link${trendLimit === n ? ' active' : ''}">${n}</a>`
   ).join('/');
-  const trendNavHtml = `<span class="home-date-nav">
-    ${trendWin.prevVal ? `<a href="${escHtml(buildHomeHref({ trendPeriod: trendWin.period, trendVal: trendWin.prevVal }))}" data-trend-nav="${escHtml(trendWin.prevVal)}" title="Previous ${escHtml(trendWin.period)}">‹</a>` : ''}
-    <span class="home-date-label" data-trend-label>${escHtml(trendWin.label)}</span>
-    ${trendWin.period === 'day' ? `<input type="date" class="home-date-picker" value="${escHtml(trendWin.val)}" min="2015-07-01" max="${escHtml(yesterdayIso)}" aria-label="Pick Wikipedia trending date" data-trending-date-input>` : ''}
-    ${trendWin.nextVal ? `<a href="${escHtml(buildHomeHref({ trendPeriod: trendWin.period, trendVal: trendWin.nextVal }))}" data-trend-nav="${escHtml(trendWin.nextVal)}" title="Next ${escHtml(trendWin.period)}">›</a>` : ''}
-  </span>`;
-  const trendRankMeta = trendTotalPool ? `ranks 1–${trendScannedTo} of ${trendTotalPool}` : '';
-  const trendingSection = `<section class="home-section" data-home-toggle-group="trending" data-home-section="trending" data-trend-period="${escHtml(trendWin.period)}" data-trend-val="${escHtml(trendWin.val)}" data-trend-limit="${trendLimit}">
+
+  const allCreativeItems = blocks.flatMap(b => b.creative || []);
+  const blocksHtml = blocks.map(b => renderTrendingBlockHtml(b, { trendingScope: tScope, timeZone })).join('');
+  const nextVal = trending?.nextVal || blocks[blocks.length - 1]?.window?.prevVal || '';
+  const nextLabel = trending?.nextLabel || nextVal || `previous ${trendPeriod}`;
+
+  return `<section class="home-section" data-home-toggle-group="trending" data-home-section="trending" data-trend-period="${escHtml(trendPeriod)}" data-trend-limit="${trendLimit}">
     <details class="home-details" open>
       <summary class="home-section-head">
         <span class="home-section-left">
           <span class="home-section-title">Trending on Wikipedia</span>
-          <span class="home-section-meta">${trendNavHtml} · ${trendPeriodLinks} · top ${trendLimitLinks} · <a href="${escHtml(buildHomeHref({ trending: 'creative', keepTrend: true }))}" data-toggle-group="trending" data-toggle-val="creative" class="home-scope-link${tScope === 'creative' ? ' active' : ''}">creative works</a> / <a href="${escHtml(buildHomeHref({ trending: 'all', keepTrend: true }))}" data-toggle-group="trending" data-toggle-val="all" class="home-scope-link${tScope === 'all' ? ' active' : ''}">everything</a>${trendRankMeta ? ` · <span data-trend-rank-meta>${escHtml(trendRankMeta)}</span>` : ''}</span>
+          <span class="home-section-meta">${trendPeriodLinks} · top ${trendLimitLinks} · <a href="${escHtml(buildHomeHref({ trending: 'creative', keepTrend: true }))}" data-toggle-group="trending" data-toggle-val="creative" class="home-scope-link${tScope === 'creative' ? ' active' : ''}">creative works</a> / <a href="${escHtml(buildHomeHref({ trending: 'all', keepTrend: true }))}" data-toggle-group="trending" data-toggle-val="all" class="home-scope-link${tScope === 'all' ? ' active' : ''}">everything</a></span>
         </span>
         <span class="chevron">▼</span>
       </summary>
-      ${buildDynamicTypeFacetsHtml(trendCreative, 'trending')}
-      <div class="home-card-grid" data-toggle-pane="trending:creative"${tScope !== 'creative' ? ' hidden' : ''}>${trendingCreativeCards || '<p class="small-id" style="grid-column:1/-1;opacity:0.65;">No matching Wikipedia pageviews for this period.</p>'}</div>
-      <div class="home-card-grid" data-toggle-pane="trending:all"${tScope !== 'all' ? ' hidden' : ''}>${trendingAllCards}</div>
-      <div class="home-load-more-row"${!bundle?.trending?.hasMore ? ' hidden' : ''}><button type="button" class="home-load-more-btn" data-home-more="trending" data-offset="${escHtml(String(trendNextOff))}" data-total="${escHtml(String(trendTotalPool))}">Load next ${trendLimit} (ranks ${trendNextOff + 1}–${trendNextEnd} of ${trendTotalPool}) ↓</button></div>
+      ${buildDynamicTypeFacetsHtml(allCreativeItems, 'trending')}
+      <div class="home-timeline-blocks" data-trending-blocks>${blocksHtml || '<p class="small-id" style="opacity:0.65;">No matching Wikipedia pageviews loaded.</p>'}</div>
+      <div class="home-load-more-row"${!nextVal ? ' hidden' : ''}><button type="button" class="home-load-more-btn" data-home-more="trending" data-next-val="${escHtml(nextVal)}">Load ${escHtml(nextLabel)} ↓</button></div>
     </details>
   </section>`;
+}
 
-  // 2. All Releases (default: continuous reverse-chronological feed + month / quarter / year + batch size knob)
-  const relItems = bundle?.recentlyReleased || [];
-  const relNextOffset = bundle?.recentlyReleasedNextOffset || relItems.length;
-  const relHasMore = Boolean(bundle?.recentlyReleasedHasMore);
+export function renderReleasedSectionHtml(releasedData, {
+  trendingScope = 'creative',
+  newScope = 'creative',
+  viewMode = 'cards',
+  cardSize = 'm',
+  noJs = false,
+  timeZone = 'UTC',
+} = {}) {
+  const relItems = releasedData?.items || releasedData?.recentlyReleased || [];
+  const relWin = releasedData?.window || releasedData?.releasedWindow || resolveCalendarWindow('feed', '');
+  const relLimit = Number(releasedData?.limit || releasedData?.releasedLimit) || 24;
+  const relNextOffset = releasedData?.nextOffset ?? releasedData?.recentlyReleasedNextOffset ?? relItems.length;
+  const relHasMore = Boolean(releasedData?.hasMore ?? releasedData?.recentlyReleasedHasMore);
+  const buildHomeHref = makeHomeHrefBuilder({ tScope: trendingScope, nScope: newScope, vMode: viewMode, cSize: cardSize, relLimit, noJs });
+
   const recentCards = relItems.map(item =>
     renderHomeCardHtml(item, { badgeText: item.date || '', timeZone })
   ).join('');
-
   const periodLinks = ['feed', 'month', 'quarter', 'year'].map(p =>
     `<a href="${escHtml(buildHomeHref({ relPeriod: p, relVal: '' }))}" data-rel-period="${p}" class="home-scope-link${relWin.period === p ? ' active' : ''}">${p}</a>`
   ).join(' / ');
   const relLimitLinks = [24, 50, 100, 250].map(n =>
     `<a href="${escHtml(buildHomeHref({ relPeriod: relWin.period, relVal: relWin.val, relLimit: n }))}" data-rel-limit="${n}" class="home-scope-link${relLimit === n ? ' active' : ''}">${n}</a>`
   ).join('/');
-
   const relNavHtml = `<span class="home-date-nav">
     ${relWin.prevVal ? `<a href="${escHtml(buildHomeHref({ relPeriod: relWin.period, relVal: relWin.prevVal }))}" data-rel-nav="${escHtml(relWin.prevVal)}" title="Previous ${escHtml(relWin.period)}">‹</a>` : ''}
     <span class="home-date-label" data-rel-label>${escHtml(relWin.label)}</span>
     ${relWin.nextVal ? `<a href="${escHtml(buildHomeHref({ relPeriod: relWin.period, relVal: relWin.nextVal }))}" data-rel-nav="${escHtml(relWin.nextVal)}" title="Next ${escHtml(relWin.period)}">›</a>` : ''}
   </span>`;
-
   const relMoreLabel = relWin.period === 'feed'
     ? `Load older ${relLimit} ↓`
     : `Load next ${relLimit} in ${relWin.label} ↓`;
 
-  const recentSection = `<section class="home-section" data-home-section="released" data-rel-period="${escHtml(relWin.period)}" data-rel-val="${escHtml(relWin.val)}" data-rel-limit="${relLimit}">
+  return `<section class="home-section" data-home-section="released" data-rel-period="${escHtml(relWin.period)}" data-rel-val="${escHtml(relWin.val)}" data-rel-limit="${relLimit}">
     <details class="home-details" open>
       <summary class="home-section-head">
         <span class="home-section-left">
@@ -948,17 +1085,29 @@ export function renderHomeHtml(bundle, {
       <div class="home-load-more-row"${!relHasMore ? ' hidden' : ''}><button type="button" class="home-load-more-btn" data-home-more="released" data-offset="${escHtml(String(relNextOffset))}">${escHtml(relMoreLabel)}</button></div>
     </details>
   </section>`;
+}
 
-  // 3. Newly Added to Wikidata (live SSE toggle + creative/all toggle + Load older cursor)
+export function renderNewlyAddedSectionHtml(newlyAdded, {
+  trendingScope = 'creative',
+  newScope = 'creative',
+  viewMode = 'cards',
+  cardSize = 'm',
+  noJs = false,
+  timeZone = 'UTC',
+} = {}) {
+  const tScope = trendingScope === 'all' ? 'all' : 'creative';
+  const nScope = newScope === 'all' ? 'all' : 'creative';
+  const buildHomeHref = makeHomeHrefBuilder({ tScope, nScope, vMode: viewMode, cSize: cardSize, noJs });
   const renderNewCards = (list) => (list || []).map(item =>
     renderHomeCardHtml(item, { badgeText: formatRelativeOrTime(item.timestamp, timeZone) || item.qid, timeZone })
   ).join('');
-  const newCreativeList = bundle?.newlyAdded?.creative?.length ? bundle.newlyAdded.creative : (bundle?.newlyAdded?.all || []);
+  const newCreativeList = newlyAdded?.creative?.length ? newlyAdded.creative : (newlyAdded?.all || []);
   const newCreativeCards = renderNewCards(newCreativeList);
-  const newAllCards = renderNewCards(bundle?.newlyAdded?.all || []);
+  const newAllCards = renderNewCards(newlyAdded?.all || []);
   const newRefreshHref = `/?${tScope === 'all' ? 'trending=all&' : ''}${nScope === 'all' ? 'new=all&' : ''}${noJs ? 'nojs=1&' : ''}refresh=new`;
-  const nextNewBefore = bundle?.newlyAdded?.nextBeforeTs || '';
-  const newlyAddedSection = (newCreativeCards || newAllCards) ? `<section class="home-section" data-home-toggle-group="new" data-home-section="new">
+  const nextNewBefore = newlyAdded?.nextBeforeTs || '';
+  if (!newCreativeCards && !newAllCards) return '';
+  return `<section class="home-section" data-home-toggle-group="new" data-home-section="new">
     <details class="home-details" open>
       <summary class="home-section-head">
         <span class="home-section-left">
@@ -971,13 +1120,21 @@ export function renderHomeHtml(bundle, {
       <div class="home-card-grid" data-toggle-pane="new:all"${nScope !== 'all' ? ' hidden' : ''}>${newAllCards}</div>
       ${nextNewBefore ? `<div class="home-load-more-row"><a href="${escHtml(buildHomeHref({ newBefore: nextNewBefore }))}" class="home-load-more-btn" data-home-more="new" data-cursor="${escHtml(nextNewBefore)}">Load older additions ↓</a></div>` : ''}
     </details>
-  </section>` : '';
+  </section>`;
+}
 
+export function renderHomeFooterHtml(bundle, {
+  trendingScope = 'creative',
+  newScope = 'creative',
+  noJs = false,
+  timeZone = 'UTC',
+  buildInfo = null,
+} = {}) {
   const snapTs = bundle?._edgeStoredAt || bundle?.fetchedAt || Date.now();
   const freshness = `fetched ${formatSnapshotTimestamp(snapTs, timeZone)}`;
   const refreshParams = new URLSearchParams();
-  if (tScope === 'all') refreshParams.set('trending', 'all');
-  if (nScope === 'all') refreshParams.set('new', 'all');
+  if (trendingScope === 'all') refreshParams.set('trending', 'all');
+  if (newScope === 'all') refreshParams.set('new', 'all');
   if (noJs) refreshParams.set('nojs', '1');
   refreshParams.set('refresh', '1');
   const refreshHref = `/?${refreshParams.toString()}`;
@@ -988,17 +1145,20 @@ export function renderHomeHtml(bundle, {
         commit: buildInfo.commit || '',
       })
     : '';
-  const footerHtml = `<div class="yew-colophon ssr-freshness-note">
+  return `<div class="yew-colophon ssr-freshness-note">
     ${buildBits ? `<div>${buildBits}</div>` : ''}
     <div>ssr · ${escHtml(freshness)} · <a href="${escHtml(refreshHref)}" rel="nofollow">refresh</a></div>
   </div>`;
+}
 
-  const mainHtml = `<div id="homeContent" class="home-content home-view-${vMode} home-size-${cSize}" data-ssr="1" data-view="${vMode}" data-size="${cSize}">
-    ${utilityBar}
-    ${trendingSection}
-    ${recentSection}
-    ${newlyAddedSection}
-  </div>`;
-
+export function renderHomeHtml(bundle, opts = {}) {
+  const mainHtml = [
+    renderHomeShellOpenHtml(opts),
+    renderTrendingSectionHtml(bundle?.trending, opts),
+    renderReleasedSectionHtml(bundle, opts),
+    renderNewlyAddedSectionHtml(bundle?.newlyAdded, opts),
+    '</div>',
+  ].join('\n');
+  const footerHtml = renderHomeFooterHtml(bundle, opts);
   return { mainHtml, footerHtml };
 }

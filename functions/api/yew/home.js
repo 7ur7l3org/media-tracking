@@ -9,8 +9,10 @@ import { createSparqlClient } from '../../../site/js/yew/sparql.js';
 import {
   fetchRecentlyReleased,
   fetchWikipediaTrending,
+  fetchWikipediaTrendingTimeline,
   fetchNewlyAdded,
   renderHomeCardHtml,
+  renderTrendingBlockHtml,
   formatRelativeOrTime,
 } from '../../../site/js/yew/home.js';
 
@@ -65,31 +67,26 @@ export async function onRequestGet(context) {
     if (section === 'trending') {
       const period = url.searchParams.get('period') || 'month';
       const val = url.searchParams.get('val') || url.searchParams.get('date') || '';
-      const offset = Number(url.searchParams.get('offset')) || 0;
-      const cap = Math.max(8, Math.min(100, Number(url.searchParams.get('limit')) || 24));
-      const cacheKey = new Request(`https://yew-edge-cache.internal/home-trending/v3/${period}/${val || 'latest'}/${offset}/${cap}`, { method: 'GET' });
+      const scope = url.searchParams.get('scope') === 'all' ? 'all' : 'creative';
+      const count = Math.max(1, Math.min(4, Number(url.searchParams.get('count')) || 1));
+      const cap = Math.max(8, Math.min(100, Number(url.searchParams.get('limit')) || 12));
+      const cacheKey = new Request(`https://yew-edge-cache.internal/home-trending/v4/${period}/${val || 'latest'}/${count}/${cap}/${scope}`, { method: 'GET' });
       if (cache && val) {
         const hit = await cache.match(cacheKey);
         if (hit) return hit;
       }
-      const res = await fetchWikipediaTrending({ sparql, fetchJson, period, val, offset, limit: cap });
-      const creativeHtml = (res.creative || []).map(item => renderHomeCardHtml(item, { badgeText: `${item.viewsText} views`, timeZone })).join('');
-      const allHtml = (res.all || []).map(item => renderHomeCardHtml(item, { badgeText: `${item.viewsText} views`, timeZone })).join('');
-      const ttl = res.window?.isCurrent ? 3600 : 2592000; // 30 days for immutable historical days/months/quarters/years!
+      const timeline = await fetchWikipediaTrendingTimeline({ sparql, fetchJson, period, val, limit: cap, count });
+      const blocksHtml = (timeline.blocks || []).map(b => renderTrendingBlockHtml(b, { trendingScope: scope, timeZone })).join('');
+      const isCurrentAny = (timeline.blocks || []).some(b => b?.window?.isCurrent);
+      const ttl = isCurrentAny ? 1800 : 2592000; // 30 days for immutable historical months/quarters/years!
       const resp = Response.json({
         section: 'trending',
-        window: res.window,
-        date: res.date,
-        limit: res.limit || cap,
-        scanSpan: res.scanSpan || 120,
-        totalPool: res.totalPool,
-        scannedTo: res.scannedTo,
-        hasMore: res.hasMore,
-        nextOffset: res.nextOffset,
-        creativeCount: res.creative.length,
-        allCount: res.all.length,
-        creativeHtml,
-        allHtml,
+        period: timeline.period,
+        limit: cap,
+        nextVal: timeline.nextVal || '',
+        nextLabel: timeline.nextLabel || '',
+        blockCount: (timeline.blocks || []).length,
+        blocksHtml,
       }, { headers: { 'Cache-Control': `public, max-age=${ttl}` } });
       if (cache && val) context.waitUntil(cache.put(cacheKey, resp.clone()));
       return resp;

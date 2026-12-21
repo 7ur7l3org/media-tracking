@@ -397,11 +397,13 @@ async function navigateFromUrl() {
       const rebuildFacetBar = (sectionKey) => {
         const sec = homeEl.querySelector(`[data-home-section="${sectionKey}"]`);
         if (!sec) return;
-        const grid = sectionKey === 'released'
+        const anchor = sectionKey === 'released'
           ? sec.querySelector('[data-grid="released"]')
-          : sec.querySelector('[data-toggle-pane="trending:creative"]');
-        if (!grid) return;
-        const cards = Array.from(grid.querySelectorAll('a.home-card'));
+          : sec.querySelector('[data-trending-blocks]');
+        if (!anchor) return;
+        const cards = sectionKey === 'released'
+          ? Array.from(anchor.querySelectorAll('a.home-card'))
+          : Array.from(anchor.querySelectorAll('[data-toggle-pane="trending:creative"] a.home-card'));
         const counts = new Map();
         for (const c of cards) {
           const t = (c.getAttribute('data-item-type') || '').trim();
@@ -411,87 +413,75 @@ async function navigateFromUrl() {
         let bar = sec.querySelector(`[data-facet-bar="${sectionKey}"]`);
         if (top.length < 2) {
           if (bar) bar.remove();
-          cards.forEach(c => { c.hidden = false; });
+          sec.querySelectorAll('a.home-card').forEach(c => { c.hidden = false; });
           return;
         }
         if (!bar) {
           bar = document.createElement('div');
           bar.className = 'home-filter-bar';
           bar.setAttribute('data-facet-bar', sectionKey);
-          grid.insertAdjacentElement('beforebegin', bar);
+          anchor.insertAdjacentElement('beforebegin', bar);
         }
         const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
         bar.innerHTML = `<span class="small-id">types in view:</span> ` + [
           `<button type="button" class="home-facet-btn active" data-facet-section="${sectionKey}" data-facet-type="">all (${cards.length})</button>`,
           ...top.map(([t, n]) => `<button type="button" class="home-facet-btn" data-facet-section="${sectionKey}" data-facet-type="${esc(t)}">${esc(t)} (${n})</button>`),
         ].join(' · ');
-        cards.forEach(c => { c.hidden = false; });
+        sec.querySelectorAll('a.home-card').forEach(c => { c.hidden = false; });
       };
 
-      const loadTrendingWindow = async (period, val, { append = false, offset = 0, limit = null } = {}) => {
+      const loadTrendingTimeline = async (period, val, { append = false, limit = null, count = null } = {}) => {
         const sec = homeEl.querySelector('[data-home-section="trending"]');
         if (!sec) return;
-        const cap = Number(limit || sec.getAttribute('data-trend-limit')) || 24;
-        const lbl = sec.querySelector('[data-trend-label]');
-        if (!append && lbl) lbl.textContent = 'loading…';
+        const cap = Number(limit || sec.getAttribute('data-trend-limit')) || 12;
+        const blocksWrap = sec.querySelector('[data-trending-blocks]');
+        const activeScope = sec.querySelector('a[data-toggle-group="trending"].active')?.getAttribute('data-toggle-val') || 'creative';
+        const cnt = count || (append ? 1 : 2);
+        if (!append && blocksWrap) {
+          blocksWrap.style.opacity = '0.55';
+        }
         try {
-          const qs = new URLSearchParams({ section: 'trending', period: period || 'month', offset: String(offset), limit: String(cap) });
+          const qs = new URLSearchParams({
+            section: 'trending',
+            period: period || 'month',
+            limit: String(cap),
+            count: String(cnt),
+            scope: activeScope,
+          });
           if (val) qs.set('val', val);
           const res = await fetch(`/api/yew/home?${qs.toString()}`);
           if (!res.ok) return;
           const data = await res.json();
-          const win = data.window || { period: period || 'month', val, label: val || period, prevVal: '', nextVal: '' };
-          const cPane = sec.querySelector('[data-toggle-pane="trending:creative"]');
-          const aPane = sec.querySelector('[data-toggle-pane="trending:all"]');
-          if (cPane && data.creativeHtml != null) {
-            if (append) cPane.insertAdjacentHTML('beforeend', data.creativeHtml);
-            else cPane.innerHTML = data.creativeHtml || '<p class="small-id" style="grid-column:1/-1;opacity:0.65;">No matching Wikipedia pageviews for this period.</p>';
+          if (blocksWrap && data.blocksHtml != null) {
+            if (append) blocksWrap.insertAdjacentHTML('beforeend', data.blocksHtml);
+            else blocksWrap.innerHTML = data.blocksHtml || '<p class="small-id" style="opacity:0.65;">No matching Wikipedia pageviews for this period.</p>';
           }
-          if (aPane && data.allHtml != null) {
-            if (append) aPane.insertAdjacentHTML('beforeend', data.allHtml);
-            else aPane.innerHTML = data.allHtml;
-          }
-          sec.setAttribute('data-trend-period', win.period);
-          sec.setAttribute('data-trend-val', win.val || '');
+          sec.setAttribute('data-trend-period', data.period || period || 'month');
           sec.setAttribute('data-trend-limit', String(cap));
-          sec.querySelectorAll('a[data-trend-period]').forEach(a => a.classList.toggle('active', a.getAttribute('data-trend-period') === win.period));
+          sec.querySelectorAll('a[data-trend-period]').forEach(a => a.classList.toggle('active', a.getAttribute('data-trend-period') === (data.period || period || 'month')));
           sec.querySelectorAll('a[data-trend-limit]').forEach(a => a.classList.toggle('active', Number(a.getAttribute('data-trend-limit')) === cap));
-          const navWrap = sec.querySelector('.home-date-nav');
-          const yesterdayIso = new Date(Date.now() - 86400_000).toISOString().slice(0, 10);
-          if (navWrap) {
-            navWrap.innerHTML =
-              (win.prevVal ? `<a href="/?trendPeriod=${win.period}&trendVal=${win.prevVal}" data-trend-nav="${win.prevVal}" title="Previous ${win.period}">‹</a>` : '') +
-              `<span class="home-date-label" data-trend-label>${win.label}</span>` +
-              (win.period === 'day' ? `<input type="date" class="home-date-picker" value="${win.val}" min="2015-07-01" max="${yesterdayIso}" aria-label="Pick Wikipedia trending date" data-trending-date-input>` : '') +
-              (win.nextVal ? `<a href="/?trendPeriod=${win.period}&trendVal=${win.nextVal}" data-trend-nav="${win.nextVal}" title="Next ${win.period}">›</a>` : '');
-          }
-          const totalPool = data.totalPool || 0;
-          const scannedTo = data.scannedTo || 0;
-          const scanSpan = data.scanSpan || Math.min(400, Math.max(120, cap * 4));
-          const rankMeta = sec.querySelector('[data-trend-rank-meta]');
-          if (rankMeta && totalPool) rankMeta.textContent = `ranks 1–${scannedTo} of ${totalPool}`;
           const moreRow = sec.querySelector('.home-load-more-row');
           const moreBtn = sec.querySelector('[data-home-more="trending"]');
-          if (moreRow) moreRow.hidden = !data.hasMore;
-          if (moreBtn) {
-            const nextOff = data.nextOffset || scannedTo;
-            const nextEnd = totalPool ? Math.min(totalPool, nextOff + scanSpan) : nextOff + scanSpan;
-            moreBtn.setAttribute('data-offset', String(nextOff));
-            moreBtn.setAttribute('data-total', String(totalPool));
-            moreBtn.textContent = `Load next ${cap} (ranks ${nextOff + 1}–${nextEnd} of ${totalPool}) ↓`;
+          if (moreRow) moreRow.hidden = !data.nextVal;
+          if (moreBtn && data.nextVal) {
+            moreBtn.setAttribute('data-next-val', data.nextVal);
+            moreBtn.textContent = `Load ${data.nextLabel || data.nextVal} ↓`;
           }
           rebuildFacetBar('trending');
           if (!append) {
             try {
               const u = new URL(location.href);
-              if (win.period !== 'month') u.searchParams.set('trendPeriod', win.period); else u.searchParams.delete('trendPeriod');
-              if (!win.isCurrent && win.val) u.searchParams.set('trendVal', win.val); else u.searchParams.delete('trendVal');
-              if (cap !== 24) u.searchParams.set('trendLimit', String(cap)); else u.searchParams.delete('trendLimit');
+              const pFinal = data.period || period || 'month';
+              if (pFinal !== 'month') u.searchParams.set('trendPeriod', pFinal); else u.searchParams.delete('trendPeriod');
+              if (cap !== 12) u.searchParams.set('trendLimit', String(cap)); else u.searchParams.delete('trendLimit');
+              u.searchParams.delete('trendVal');
               u.searchParams.delete('trendingDate');
               history.replaceState({}, '', u.pathname + (u.search || ''));
             } catch {}
           }
-        } catch {}
+        } catch {} finally {
+          if (blocksWrap) blocksWrap.style.opacity = '';
+        }
       };
 
       const loadReleasedWindow = async (period, val, { append = false, offset = 0, limit = null } = {}) => {
@@ -555,7 +545,7 @@ async function navigateFromUrl() {
       // Date picker input change (Trending day mode)
       homeEl.addEventListener('change', (e) => {
         const tPicker = e.target.closest('[data-trending-date-input]');
-        if (tPicker && tPicker.value) { loadTrendingWindow('day', tPicker.value); return; }
+        if (tPicker && tPicker.value) { loadTrendingTimeline('day', tPicker.value, { count: 2 }); return; }
       });
 
       // Live Wikimedia EventStreams SSE firehose for Newly Added to Wikidata (ON by default!)
@@ -757,20 +747,12 @@ SELECT DISTINCT ?item WHERE {
           }
           return;
         }
-        // Trending calendar period / prev-next / top-N count knob
+        // Trending timeline cadence / top-N count knob
         const trendPeriodLink = e.target.closest('a[data-trend-period]');
         if (trendPeriodLink) {
           e.preventDefault();
           e.stopPropagation();
-          loadTrendingWindow(trendPeriodLink.getAttribute('data-trend-period'), '');
-          return;
-        }
-        const trendNavLink = e.target.closest('a[data-trend-nav]');
-        if (trendNavLink) {
-          e.preventDefault();
-          e.stopPropagation();
-          const sec = homeEl.querySelector('[data-home-section="trending"]');
-          loadTrendingWindow(sec?.getAttribute('data-trend-period') || 'month', trendNavLink.getAttribute('data-trend-nav'));
+          loadTrendingTimeline(trendPeriodLink.getAttribute('data-trend-period'), '', { count: 2 });
           return;
         }
         const trendLimitLink = e.target.closest('a[data-trend-limit]');
@@ -778,8 +760,8 @@ SELECT DISTINCT ?item WHERE {
           e.preventDefault();
           e.stopPropagation();
           const sec = homeEl.querySelector('[data-home-section="trending"]');
-          const cap = Number(trendLimitLink.getAttribute('data-trend-limit')) || 24;
-          loadTrendingWindow(sec?.getAttribute('data-trend-period') || 'month', sec?.getAttribute('data-trend-val') || '', { limit: cap });
+          const cap = Number(trendLimitLink.getAttribute('data-trend-limit')) || 12;
+          loadTrendingTimeline(sec?.getAttribute('data-trend-period') || 'month', '', { limit: cap, count: 2 });
           return;
         }
         // Load more / Load older pagination
@@ -804,12 +786,14 @@ SELECT DISTINCT ?item WHERE {
               return;
             } else if (secName === 'trending') {
               const sec = homeEl.querySelector('[data-home-section="trending"]');
-              const offset = Number(moreBtn.getAttribute('data-offset')) || 120;
-              await loadTrendingWindow(
-                sec?.getAttribute('data-trend-period') || 'month',
-                sec?.getAttribute('data-trend-val') || '',
-                { append: true, offset }
-              );
+              const nextVal = moreBtn.getAttribute('data-next-val') || '';
+              if (nextVal) {
+                await loadTrendingTimeline(
+                  sec?.getAttribute('data-trend-period') || 'month',
+                  nextVal,
+                  { append: true, count: 1 }
+                );
+              }
               moreBtn.removeAttribute('data-busy');
               return;
             } else if (secName === 'new') {
