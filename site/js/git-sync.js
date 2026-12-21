@@ -297,25 +297,28 @@ async function cloneOrFetchRepo(repoDesc, login) {
 
     if (repoExists) {
       const repoName = repoDesc.label || repoDesc.repo || 'repo';
-      // Upgrade legacy shallow clones of rw repos to full history (depth:1 breaks fast-forward & PRs in isomorphic-git!)
+      // Upgrade legacy depth:1 shallow rw clones (which break fast-forward & PRs) to depth:20
       if (repoDesc.mode !== 'ro') {
         let isShallow = false;
         try { await pfs.stat(dir + '/.git/shallow'); isShallow = true; } catch {}
         if (isShallow) {
-          let safeToReclone = false;
+          let needsUpgrade = false;
           try {
-            const curBr = await git.currentBranch({ fs: pfs, dir, fullname: false });
-            const localHead = await git.resolveRef({ fs: pfs, dir, ref: 'HEAD' });
-            const remoteHead = curBr ? await git.resolveRef({ fs: pfs, dir, ref: `origin/${curBr}` }).catch(() => '') : '';
-            const matrix = await git.statusMatrix({ fs: pfs, dir });
-            const dirty = matrix.some(row => !(row[1] === row[2] && row[2] === row[3]));
-            safeToReclone = !dirty && Boolean(remoteHead && localHead === remoteHead);
+            const recent = await git.log({ fs: pfs, dir, depth: 2 });
+            if (recent.length < 2) {
+              const curBr = await git.currentBranch({ fs: pfs, dir, fullname: false });
+              const localHead = await git.resolveRef({ fs: pfs, dir, ref: 'HEAD' });
+              const remoteHead = curBr ? await git.resolveRef({ fs: pfs, dir, ref: `origin/${curBr}` }).catch(() => '') : '';
+              const matrix = await git.statusMatrix({ fs: pfs, dir });
+              const dirty = matrix.some(row => !(row[1] === row[2] && row[2] === row[3]));
+              needsUpgrade = !dirty && Boolean(remoteHead && localHead === remoteHead);
+            }
           } catch {
             // Corrupt shallow repo — safe to re-clone cleanly
-            safeToReclone = true;
+            needsUpgrade = true;
           }
-          if (safeToReclone) {
-            logGitOperation(`upgrading shallow rw clone (${repoName}) to full history…`, repoDesc);
+          if (needsUpgrade) {
+            logGitOperation(`upgrading legacy depth:1 rw clone (${repoName}) to depth:20…`, repoDesc);
             await rmRecursive(dir);
             try { await pfs.rmdir(dir); } catch {}
             repoExists = false;
@@ -373,7 +376,7 @@ async function cloneOrFetchRepo(repoDesc, login) {
           dir,
           url: repoDesc.url,
           singleBranch: true,
-          ...(repoDesc.mode === 'ro' ? { depth: 1 } : {}),
+          depth: repoDesc.mode === 'ro' ? 1 : 20,
           ...(repoDesc.branch ? { ref: repoDesc.branch } : {}),
           ...(onAuth ? { onAuth } : {}),
         });
