@@ -449,12 +449,37 @@ async function navigateFromUrl() {
             scope: activeScope,
           });
           if (val) qs.set('val', val);
+          if (append && blocksWrap) {
+            const shownQids = Array.from(new Set(
+              Array.from(blocksWrap.querySelectorAll('a.home-card[data-qid]'))
+                .map(c => c.getAttribute('data-qid'))
+                .filter(Boolean)
+            )).slice(0, 200);
+            if (shownQids.length) qs.set('exclude', shownQids.join(','));
+          }
           const res = await fetch(`/api/yew/home?${qs.toString()}`);
           if (!res.ok) return;
           const data = await res.json();
           if (blocksWrap && data.blocksHtml != null) {
-            if (append) blocksWrap.insertAdjacentHTML('beforeend', data.blocksHtml);
-            else blocksWrap.innerHTML = data.blocksHtml || '<p class="small-id" style="opacity:0.65;">No matching Wikipedia pageviews for this period.</p>';
+            if (append) {
+              blocksWrap.insertAdjacentHTML('beforeend', data.blocksHtml);
+              // Roll cumulative views & "since <period>" onto existing newer cards that were deduped!
+              const fmtV = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1).replace(/\.0$/, '')}M` : n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(n);
+              if (data.carryover && data.sinceLabel) {
+                for (const [qid, addViews] of Object.entries(data.carryover)) {
+                  blocksWrap.querySelectorAll(`a.home-card[data-qid="${qid}"]`).forEach(card => {
+                    const prevCum = Number(card.getAttribute('data-cum-views') || card.getAttribute('data-base-views')) || 0;
+                    const baseText = card.getAttribute('data-base-views-text') || '';
+                    const nextCum = prevCum + (Number(addViews) || 0);
+                    card.setAttribute('data-cum-views', String(nextCum));
+                    const label = `${baseText} views (${fmtV(nextCum)} since ${data.sinceLabel})`;
+                    card.querySelectorAll('.home-card-badge, .home-card-list-badge').forEach(el => { el.textContent = label; });
+                  });
+                }
+              }
+            } else {
+              blocksWrap.innerHTML = data.blocksHtml || '<p class="small-id" style="opacity:0.65;">No matching Wikipedia pageviews for this period.</p>';
+            }
           }
           sec.setAttribute('data-trend-period', data.period || period || 'month');
           sec.setAttribute('data-trend-limit', String(cap));

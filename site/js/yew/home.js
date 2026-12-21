@@ -517,6 +517,23 @@ async function fetchTopArticlesForPeriod(win, fetchJson) {
   return { articles, window: win };
 }
 
+export function shortPeriodLabel(win) {
+  if (!win) return '';
+  const curY = String(new Date().getUTCFullYear());
+  if (win.period === 'month' && /^\d{4}-\d{2}$/.test(win.val || '')) {
+    const [y, m] = win.val.split('-');
+    const mon = MONTHS_SHORT[Number(m) - 1] || m;
+    return y === curY ? mon : `${mon} ${y}`;
+  }
+  if (win.period === 'quarter') {
+    return (win.label || win.val || '').replace(` ${curY}`, '');
+  }
+  if (win.period === 'day') {
+    return (win.label || win.val || '').replace(`, ${curY}`, '');
+  }
+  return win.label || win.val || '';
+}
+
 export async function fetchWikipediaTrending({
   sparql,
   fetchJson,
@@ -524,20 +541,22 @@ export async function fetchWikipediaTrending({
   val = '',
   limit = 12,
   offset = 0,
+  excludeQids = null,
 } = {}) {
   const cap = Math.max(8, Math.min(100, Number(limit) || 12));
   const off = Math.max(0, Number(offset) || 0);
+  const excl = excludeQids instanceof Set ? excludeQids : new Set();
   const yesterdayIso = new Date(Date.now() - 86400_000).toISOString().slice(0, 10);
   const p = (period === 'day' || period === 'month' || period === 'quarter' || period === 'year') ? period : 'month';
   const initWin = resolveCalendarWindow(p, val, { minDate: '2015-07-01', maxDate: yesterdayIso, completedMonthOnly: p === 'quarter' || p === 'year' });
 
   const { articles: filtered, window: win } = await fetchTopArticlesForPeriod(initWin, fetchJson);
   if (!filtered.length) {
-    return { window: win, date: win.val, creative: [], all: [], limit: cap, scanSpan: 0, totalPool: 0, scannedTo: 0, hasMore: false, nextOffset: 0 };
+    return { window: win, date: win.val, creative: [], all: [], carryover: {}, sinceLabel: shortPeriodLabel(win), limit: cap, scanSpan: 0, totalPool: 0, scannedTo: 0, hasMore: false, nextOffset: 0 };
   }
 
-  // Scan enough top-1,000 ranks to yield ~cap creative works (creative works are ~25-35% of top articles)
-  const scanSpan = Math.min(350, Math.max(96, cap * 4));
+  // Scan enough top-1,000 ranks to yield ~cap unique creative works even after excluding already-shown QIDs
+  const scanSpan = Math.min(350, Math.max(96, (cap + Math.min(24, excl.size)) * 4));
   const windowArticles = filtered.slice(off, off + scanSpan);
   const scannedTo = Math.min(filtered.length, off + windowArticles.length);
   const hasMore = scannedTo < filtered.length;
@@ -610,12 +629,17 @@ SELECT DISTINCT ?item ?p31Label ?gLabel ?isExcl WHERE {
 
   const creative = [];
   const all = [];
+  const carryover = {};
   const seenC = new Set();
   const seenA = new Set();
 
   for (const a of windowArticles) {
     const qid = qidByArticle[a.article];
     if (!qid || excluded.has(qid)) continue;
+    if (excl.has(qid)) {
+      if (!carryover[qid]) carryover[qid] = a.views;
+      continue;
+    }
     const title = a.article.replace(/_/g, ' ');
     const item = {
       qid,
@@ -624,6 +648,8 @@ SELECT DISTINCT ?item ?p31Label ?gLabel ?isExcl WHERE {
       path: formatEntityPath(qid, { slug: buildEntitySlug(title) }),
       views: a.views,
       viewsText: formatViews(a.views),
+      cumViews: a.views,
+      sinceLabel: '',
       type: (cwTypes.get(qid) || [])[0] || '',
       extent: '',
       genres: genresByQid.get(qid) || [],
@@ -652,12 +678,14 @@ SELECT DISTINCT ?item ?p31Label ?gLabel ?isExcl WHERE {
     }
   }
 
-  return { window: win, date: win.val, creative, all, limit: cap, scanSpan, totalPool: filtered.length, scannedTo, hasMore, nextOffset: scannedTo };
+  return { window: win, date: win.val, creative, all, carryover, sinceLabel: shortPeriodLabel(win), limit: cap, scanSpan, totalPool: filtered.length, scannedTo, hasMore, nextOffset: scannedTo };
 }
 
 /**
  * Fetches a vertical timeline of consecutive Wikipedia Trending period blocks
- * (default: current month-to-date + previous completed month in parallel!).
+ * (default: current month-to-date + previous completed month in parallel!),
+ * deduplicating older blocks against newer ones and rolling cumulative views
+ * ("1.4M views (6M since Nov)") onto the newer card!
  */
 export async function fetchWikipediaTrendingTimeline({
   sparql,
@@ -666,6 +694,7 @@ export async function fetchWikipediaTrendingTimeline({
   val = '',
   limit = 12,
   count = 2,
+  excludeQids = null,
 } = {}) {
   const yesterdayIso = new Date(Date.now() - 86400_000).toISOString().slice(0, 10);
   const p = (period === 'day' || period === 'month' || period === 'quarter' || period === 'year') ? period : 'month';
@@ -678,11 +707,20 @@ export async function fetchWikipediaTrendingTimeline({
     curVal = w.prevVal;
   }
   const blocks = await Promise.all(
-    wins.map(w => fetchWikipediaTrending({ sparql, fetchJson, period: p, val: w.val, limit }).catch(() => ({
+    wins.map((w, idx) => fetchWikipediaTrending({
+      sparql,
+      fetchJson,
+      period: p,
+      val: w.val,
+      limit: idx === 0 ? limit : limit + 12, // overfetch older blocks so dedup still fills a full `limit`
+      excludeQids: idx === 0 ? excludeQids : null,
+    }).catch(() => ({
       window: w,
       date: w.val,
       creative: [],
       all: [],
+      carryover: {},
+      sinceLabel: shortPeriodLabel(w),
       limit,
       scanSpan: 0,
       totalPool: 0,
@@ -691,6 +729,34 @@ export async function fetchWikipediaTrendingTimeline({
       nextOffset: 0,
     })))
   );
+
+  // Deduplicate older blocks against newer blocks & roll cumulative views onto the first occurrence!
+  const dedupList = (key) => {
+    const seen = new Map(); // qid -> item in newer block
+    for (const b of blocks) {
+      const lbl = shortPeriodLabel(b.window);
+      const kept = [];
+      for (const item of (b[key] || [])) {
+        if (seen.has(item.qid)) {
+          const prev = seen.get(item.qid);
+          prev.cumViews = (prev.cumViews || prev.views || 0) + (item.views || 0);
+          prev.sinceLabel = lbl;
+          continue;
+        }
+        if (kept.length < limit) {
+          item.cumViews = item.cumViews || item.views || 0;
+          seen.set(item.qid, item);
+          kept.push(item);
+        }
+      }
+      b[key] = kept;
+    }
+  };
+  if (blocks.length > 1) {
+    dedupList('creative');
+    dedupList('all');
+  }
+
   const nonEmpty = blocks.filter(b => b.creative.length || b.all.length);
   const finalBlocks = nonEmpty.length ? nonEmpty : blocks.slice(0, 1);
   const lastWin = finalBlocks[finalBlocks.length - 1]?.window;
@@ -702,6 +768,8 @@ export async function fetchWikipediaTrendingTimeline({
     period: p,
     limit,
     blocks: finalBlocks,
+    carryover: finalBlocks[0]?.carryover || {},
+    sinceLabel: finalBlocks[0]?.sinceLabel || shortPeriodLabel(finalBlocks[0]?.window),
     nextVal,
     nextLabel,
     // Backwards-compatible summary fields for callers/tests
@@ -861,7 +929,11 @@ export function renderHomeCardHtml(item, { badgeText = '', timeZone = 'UTC' } = 
         ${item.description ? `<span class="home-typo-desc">${escHtml(item.description)}</span>` : ''}
       </div>`;
 
-  return `<a class="home-card" href="${escHtml(item.path)}" data-item-type="${escHtml((item.type || '').toLowerCase())}" title="${escHtml(item.description || item.label)}">
+  const viewAttrs = item.views
+    ? ` data-qid="${escHtml(item.qid)}" data-base-views="${escHtml(String(item.views))}" data-base-views-text="${escHtml(item.viewsText || '')}" data-cum-views="${escHtml(String(item.cumViews || item.views))}"`
+    : (item.qid ? ` data-qid="${escHtml(item.qid)}"` : '');
+
+  return `<a class="home-card" href="${escHtml(item.path)}" data-item-type="${escHtml((item.type || '').toLowerCase())}"${viewAttrs} title="${escHtml(item.description || item.label)}">
     <div class="home-card-poster">${posterInner}${badgeText ? `<span class="home-card-badge">${escHtml(badgeText)}</span>` : ''}</div>
     <div class="home-card-body">
       <div class="home-card-title">${escHtml(item.label)}</div>
@@ -976,11 +1048,18 @@ export function renderHomeShellOpenHtml({
 export function renderTrendingBlockHtml(block, { trendingScope = 'creative', timeZone = 'UTC' } = {}) {
   const tScope = trendingScope === 'all' ? 'all' : 'creative';
   const win = block?.window || { period: 'month', val: '', label: 'Recent' };
+  const formatTrendBadge = (item) => {
+    const base = `${item.viewsText} views`;
+    if (item.sinceLabel && item.cumViews && item.cumViews > item.views) {
+      return `${base} (${formatViews(item.cumViews)} since ${item.sinceLabel})`;
+    }
+    return base;
+  };
   const creativeCards = (block?.creative || []).map(item =>
-    renderHomeCardHtml(item, { badgeText: `${item.viewsText} views`, timeZone })
+    renderHomeCardHtml(item, { badgeText: formatTrendBadge(item), timeZone })
   ).join('');
   const allCards = (block?.all || []).map(item =>
-    renderHomeCardHtml(item, { badgeText: `${item.viewsText} views`, timeZone })
+    renderHomeCardHtml(item, { badgeText: formatTrendBadge(item), timeZone })
   ).join('');
   const rankMeta = block?.totalPool ? `ranks 1–${block.scannedTo || 0} of ${block.totalPool}` : '';
   return `<div class="home-period-block" data-period-val="${escHtml(win.val || '')}">

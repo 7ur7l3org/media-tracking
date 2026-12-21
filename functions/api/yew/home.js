@@ -70,12 +70,16 @@ export async function onRequestGet(context) {
       const scope = url.searchParams.get('scope') === 'all' ? 'all' : 'creative';
       const count = Math.max(1, Math.min(4, Number(url.searchParams.get('count')) || 1));
       const cap = Math.max(8, Math.min(100, Number(url.searchParams.get('limit')) || 12));
-      const cacheKey = new Request(`https://yew-edge-cache.internal/home-trending/v4/${period}/${val || 'latest'}/${count}/${cap}/${scope}`, { method: 'GET' });
-      if (cache && val) {
+      const rawExcl = url.searchParams.get('exclude') || '';
+      const excludeQids = rawExcl
+        ? new Set(rawExcl.split(',').map(s => s.trim()).filter(s => /^Q\d+$/.test(s)).slice(0, 250))
+        : null;
+      const cacheKey = new Request(`https://yew-edge-cache.internal/home-trending/v5/${period}/${val || 'latest'}/${count}/${cap}/${scope}`, { method: 'GET' });
+      if (cache && val && !excludeQids) {
         const hit = await cache.match(cacheKey);
         if (hit) return hit;
       }
-      const timeline = await fetchWikipediaTrendingTimeline({ sparql, fetchJson, period, val, limit: cap, count });
+      const timeline = await fetchWikipediaTrendingTimeline({ sparql, fetchJson, period, val, limit: cap, count, excludeQids });
       const blocksHtml = (timeline.blocks || []).map(b => renderTrendingBlockHtml(b, { trendingScope: scope, timeZone })).join('');
       const isCurrentAny = (timeline.blocks || []).some(b => b?.window?.isCurrent);
       const ttl = isCurrentAny ? 1800 : 2592000; // 30 days for immutable historical months/quarters/years!
@@ -85,10 +89,12 @@ export async function onRequestGet(context) {
         limit: cap,
         nextVal: timeline.nextVal || '',
         nextLabel: timeline.nextLabel || '',
+        carryover: timeline.carryover || {},
+        sinceLabel: timeline.sinceLabel || '',
         blockCount: (timeline.blocks || []).length,
         blocksHtml,
-      }, { headers: { 'Cache-Control': `public, max-age=${ttl}` } });
-      if (cache && val) context.waitUntil(cache.put(cacheKey, resp.clone()));
+      }, { headers: { 'Cache-Control': excludeQids ? 'private, max-age=300' : `public, max-age=${ttl}` } });
+      if (cache && val && !excludeQids) context.waitUntil(cache.put(cacheKey, resp.clone()));
       return resp;
     }
 
