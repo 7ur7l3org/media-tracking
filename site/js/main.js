@@ -358,55 +358,108 @@ async function navigateFromUrl() {
     if (!homeEl._togglesBound) {
       homeEl._togglesBound = true;
 
-      const loadTrendingForDate = async (dateStr) => {
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return;
+      const rebuildFacetBar = (sectionKey) => {
+        const sec = homeEl.querySelector(`[data-home-section="${sectionKey}"]`);
+        if (!sec) return;
+        const grid = sectionKey === 'released'
+          ? sec.querySelector('[data-grid="released"]')
+          : sec.querySelector('[data-toggle-pane="trending:creative"]');
+        if (!grid) return;
+        const cards = Array.from(grid.querySelectorAll('a.home-card'));
+        const counts = new Map();
+        for (const c of cards) {
+          const t = (c.getAttribute('data-item-type') || '').trim();
+          if (t) counts.set(t, (counts.get(t) || 0) + 1);
+        }
+        const top = Array.from(counts.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 10);
+        let bar = sec.querySelector(`[data-facet-bar="${sectionKey}"]`);
+        if (top.length < 2) {
+          if (bar) bar.remove();
+          cards.forEach(c => { c.hidden = false; });
+          return;
+        }
+        if (!bar) {
+          bar = document.createElement('div');
+          bar.className = 'home-filter-bar';
+          bar.setAttribute('data-facet-bar', sectionKey);
+          grid.insertAdjacentElement('beforebegin', bar);
+        }
+        const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        bar.innerHTML = `<span class="small-id">types in view:</span> ` + [
+          `<button type="button" class="home-facet-btn active" data-facet-section="${sectionKey}" data-facet-type="">all (${cards.length})</button>`,
+          ...top.map(([t, n]) => `<button type="button" class="home-facet-btn" data-facet-section="${sectionKey}" data-facet-type="${esc(t)}">${esc(t)} (${n})</button>`),
+        ].join(' · ');
+        cards.forEach(c => { c.hidden = false; });
+      };
+
+      const loadTrendingWindow = async (period, val, { append = false, offset = 0 } = {}) => {
         const sec = homeEl.querySelector('[data-home-section="trending"]');
         if (!sec) return;
-        const lbl = sec.querySelector('[data-current-trending-date]');
-        if (lbl) lbl.textContent = `${dateStr}…`;
+        const lbl = sec.querySelector('[data-trend-label]');
+        if (!append && lbl) lbl.textContent = 'loading…';
         try {
-          const res = await fetch(`/api/yew/home?section=trending&date=${encodeURIComponent(dateStr)}&offset=0`);
+          const qs = new URLSearchParams({ section: 'trending', period: period || 'day', offset: String(offset) });
+          if (val) qs.set('val', val);
+          const res = await fetch(`/api/yew/home?${qs.toString()}`);
           if (!res.ok) return;
           const data = await res.json();
+          const win = data.window || { period: period || 'day', val, label: val || period, prevVal: '', nextVal: '' };
           const cPane = sec.querySelector('[data-toggle-pane="trending:creative"]');
           const aPane = sec.querySelector('[data-toggle-pane="trending:all"]');
-          if (cPane && data.creativeHtml != null) cPane.innerHTML = data.creativeHtml;
-          if (aPane && data.allHtml != null) aPane.innerHTML = data.allHtml;
-          const finalDate = data.date || dateStr;
-          if (lbl) {
-            lbl.textContent = finalDate;
-            lbl.setAttribute('data-current-trending-date', finalDate);
+          if (cPane && data.creativeHtml != null) {
+            if (append) cPane.insertAdjacentHTML('beforeend', data.creativeHtml);
+            else cPane.innerHTML = data.creativeHtml || '<p class="small-id" style="grid-column:1/-1;opacity:0.65;">No matching Wikipedia pageviews for this period.</p>';
           }
-          const picker = sec.querySelector('[data-trending-date-input]');
-          if (picker) picker.value = finalDate;
-          // Update prev/next day links
-          const d = new Date(`${finalDate}T12:00:00Z`);
-          const prevD = new Date(d.getTime() - 86400_000).toISOString().slice(0, 10);
-          const nextD = new Date(d.getTime() + 86400_000).toISOString().slice(0, 10);
-          const navLinks = sec.querySelectorAll('.home-date-nav a[data-trending-date]');
-          if (navLinks[0]) { navLinks[0].setAttribute('data-trending-date', prevD); navLinks[0].title = `Previous day (${prevD})`; }
-          if (navLinks[1]) { navLinks[1].setAttribute('data-trending-date', nextD); navLinks[1].title = `Next day (${nextD})`; }
+          if (aPane && data.allHtml != null) {
+            if (append) aPane.insertAdjacentHTML('beforeend', data.allHtml);
+            else aPane.innerHTML = data.allHtml;
+          }
+          sec.setAttribute('data-trend-period', win.period);
+          sec.setAttribute('data-trend-val', win.val || '');
+          sec.querySelectorAll('a[data-trend-period]').forEach(a => a.classList.toggle('active', a.getAttribute('data-trend-period') === win.period));
+          const navWrap = sec.querySelector('.home-date-nav');
+          const yesterdayIso = new Date(Date.now() - 86400_000).toISOString().slice(0, 10);
+          if (navWrap) {
+            navWrap.innerHTML =
+              (win.prevVal ? `<a href="/?trendPeriod=${win.period}&trendVal=${win.prevVal}" data-trend-nav="${win.prevVal}" title="Previous ${win.period}">‹</a>` : '') +
+              `<span class="home-date-label" data-trend-label>${win.label}</span>` +
+              (win.period === 'day' ? `<input type="date" class="home-date-picker" value="${win.val}" min="2015-07-01" max="${yesterdayIso}" aria-label="Pick Wikipedia trending date" data-trending-date-input>` : '') +
+              (win.nextVal ? `<a href="/?trendPeriod=${win.period}&trendVal=${win.nextVal}" data-trend-nav="${win.nextVal}" title="Next ${win.period}">›</a>` : '');
+          }
+          const totalPool = data.totalPool || 0;
+          const scannedTo = data.scannedTo || 0;
+          const rankMeta = sec.querySelector('[data-trend-rank-meta]');
+          if (rankMeta && totalPool) rankMeta.textContent = `scanned ranks 1–${scannedTo} of ${totalPool}`;
+          const moreRow = sec.querySelector('.home-load-more-row');
           const moreBtn = sec.querySelector('[data-home-more="trending"]');
+          if (moreRow) moreRow.hidden = !data.hasMore;
           if (moreBtn) {
-            moreBtn.setAttribute('data-date', finalDate);
-            moreBtn.setAttribute('data-offset', String(data.nextOffset || 120));
-            moreBtn.hidden = !data.hasMore;
+            const nextOff = data.nextOffset || (offset + 120);
+            const nextEnd = totalPool ? Math.min(totalPool, nextOff + 120) : nextOff + 120;
+            moreBtn.setAttribute('data-offset', String(nextOff));
+            moreBtn.setAttribute('data-total', String(totalPool));
+            moreBtn.textContent = `Load next 16 (ranks ${nextOff + 1}–${nextEnd} of ${totalPool}) ↓`;
           }
-          try {
-            const u = new URL(location.href);
-            u.searchParams.set('trendingDate', finalDate);
-            history.replaceState({}, '', u.pathname + u.search);
-          } catch {}
+          rebuildFacetBar('trending');
+          if (!append) {
+            try {
+              const u = new URL(location.href);
+              if (win.period !== 'day') u.searchParams.set('trendPeriod', win.period); else u.searchParams.delete('trendPeriod');
+              if (!win.isCurrent && win.val) u.searchParams.set('trendVal', win.val); else u.searchParams.delete('trendVal');
+              u.searchParams.delete('trendingDate');
+              history.replaceState({}, '', u.pathname + (u.search || ''));
+            } catch {}
+          }
         } catch {}
       };
 
-      const loadReleasedWindow = async (period, val, typeKey, { append = false, offset = 0 } = {}) => {
+      const loadReleasedWindow = async (period, val, { append = false, offset = 0 } = {}) => {
         const sec = homeEl.querySelector('[data-home-section="released"]');
         if (!sec) return;
         const lbl = sec.querySelector('[data-rel-label]');
         if (!append && lbl) lbl.textContent = 'loading…';
         try {
-          const qs = new URLSearchParams({ section: 'released', period, type: typeKey || 'all', offset: String(offset) });
+          const qs = new URLSearchParams({ section: 'released', period, offset: String(offset) });
           if (val) qs.set('val', val);
           const res = await fetch(`/api/yew/home?${qs.toString()}`);
           if (!res.ok) return;
@@ -422,9 +475,7 @@ async function navigateFromUrl() {
           }
           sec.setAttribute('data-rel-period', win.period);
           sec.setAttribute('data-rel-val', win.val || '');
-          sec.setAttribute('data-rel-type', data.typeKey || typeKey || 'all');
           sec.querySelectorAll('a[data-rel-period]').forEach(a => a.classList.toggle('active', a.getAttribute('data-rel-period') === win.period));
-          sec.querySelectorAll('a[data-rel-type]').forEach(a => a.classList.toggle('active', a.getAttribute('data-rel-type') === (data.typeKey || typeKey || 'all')));
           const navWrap = sec.querySelector('.home-date-nav');
           if (navWrap) {
             navWrap.innerHTML =
@@ -434,30 +485,30 @@ async function navigateFromUrl() {
           }
           const countEl = sec.querySelector('[data-rel-count]');
           const shownCount = grid ? grid.querySelectorAll('a.home-card').length : (data.count || 0);
-          if (countEl) countEl.textContent = `(${shownCount}${data.hasMore ? '+' : ''})`;
+          if (countEl) countEl.textContent = `showing ${shownCount}${data.hasMore ? '+' : ''}`;
           const moreRow = sec.querySelector('.home-load-more-row');
           const moreBtn = sec.querySelector('[data-home-more="released"]');
           if (moreRow) moreRow.hidden = !data.hasMore;
           if (moreBtn) {
             moreBtn.setAttribute('data-offset', String(data.nextOffset || shownCount));
-            moreBtn.textContent = `Load more in ${win.label} ↓`;
+            moreBtn.textContent = `Load next 24 in ${win.label} ↓`;
           }
+          rebuildFacetBar('released');
           if (!append) {
             try {
               const u = new URL(location.href);
               if (win.period !== 'week') u.searchParams.set('relPeriod', win.period); else u.searchParams.delete('relPeriod');
               if (!win.isCurrent && win.val) u.searchParams.set('relVal', win.val); else u.searchParams.delete('relVal');
-              if ((data.typeKey || 'all') !== 'all') u.searchParams.set('relType', data.typeKey); else u.searchParams.delete('relType');
               history.replaceState({}, '', u.pathname + (u.search || ''));
             } catch {}
           }
         } catch {}
       };
 
-      // Date picker input change (Trending)
+      // Date picker input change (Trending day mode)
       homeEl.addEventListener('change', (e) => {
         const tPicker = e.target.closest('[data-trending-date-input]');
-        if (tPicker && tPicker.value) { loadTrendingForDate(tPicker.value); return; }
+        if (tPicker && tPicker.value) { loadTrendingWindow('day', tPicker.value); return; }
       });
 
       // Live Wikimedia EventStreams SSE firehose for Newly Added to Wikidata (ON by default!)
@@ -599,13 +650,34 @@ SELECT DISTINCT ?item WHERE {
           setLiveUi();
           return;
         }
-        // Releases calendar period / prev-next / type filter
+        // Dynamic data-driven "types in view" facet filter (0ms client filter, zero hardcoded types!)
+        const facetBtn = e.target.closest('button[data-facet-section]');
+        if (facetBtn) {
+          e.preventDefault();
+          const secKey = facetBtn.getAttribute('data-facet-section');
+          const wanted = facetBtn.getAttribute('data-facet-type') || '';
+          const sec = homeEl.querySelector(`[data-home-section="${secKey}"]`);
+          if (!sec) return;
+          sec.querySelectorAll(`button[data-facet-section="${secKey}"]`).forEach(b => {
+            b.classList.toggle('active', b === facetBtn);
+          });
+          const grids = secKey === 'released'
+            ? [sec.querySelector('[data-grid="released"]')]
+            : Array.from(sec.querySelectorAll('.home-card-grid'));
+          grids.forEach(g => {
+            if (!g) return;
+            g.querySelectorAll('a.home-card').forEach(card => {
+              card.hidden = Boolean(wanted && (card.getAttribute('data-item-type') || '') !== wanted);
+            });
+          });
+          return;
+        }
+        // Releases calendar period / prev-next
         const relPeriodLink = e.target.closest('a[data-rel-period]');
         if (relPeriodLink) {
           e.preventDefault();
           e.stopPropagation();
-          const sec = homeEl.querySelector('[data-home-section="released"]');
-          loadReleasedWindow(relPeriodLink.getAttribute('data-rel-period'), '', sec?.getAttribute('data-rel-type') || 'all');
+          loadReleasedWindow(relPeriodLink.getAttribute('data-rel-period'), '');
           return;
         }
         const relNavLink = e.target.closest('a[data-rel-nav]');
@@ -613,23 +685,23 @@ SELECT DISTINCT ?item WHERE {
           e.preventDefault();
           e.stopPropagation();
           const sec = homeEl.querySelector('[data-home-section="released"]');
-          loadReleasedWindow(sec?.getAttribute('data-rel-period') || 'week', relNavLink.getAttribute('data-rel-nav'), sec?.getAttribute('data-rel-type') || 'all');
+          loadReleasedWindow(sec?.getAttribute('data-rel-period') || 'week', relNavLink.getAttribute('data-rel-nav'));
           return;
         }
-        const relTypeLink = e.target.closest('a[data-rel-type]');
-        if (relTypeLink) {
+        // Trending calendar period / prev-next
+        const trendPeriodLink = e.target.closest('a[data-trend-period]');
+        if (trendPeriodLink) {
           e.preventDefault();
           e.stopPropagation();
-          const sec = homeEl.querySelector('[data-home-section="released"]');
-          loadReleasedWindow(sec?.getAttribute('data-rel-period') || 'week', sec?.getAttribute('data-rel-val') || '', relTypeLink.getAttribute('data-rel-type'));
+          loadTrendingWindow(trendPeriodLink.getAttribute('data-trend-period'), '');
           return;
         }
-        // Trending date prev/next stepper
-        const dateLink = e.target.closest('a[data-trending-date]');
-        if (dateLink) {
+        const trendNavLink = e.target.closest('a[data-trend-nav]');
+        if (trendNavLink) {
           e.preventDefault();
           e.stopPropagation();
-          loadTrendingForDate(dateLink.getAttribute('data-trending-date'));
+          const sec = homeEl.querySelector('[data-home-section="trending"]');
+          loadTrendingWindow(sec?.getAttribute('data-trend-period') || 'day', trendNavLink.getAttribute('data-trend-nav'));
           return;
         }
         // Load more / Load older pagination
@@ -648,25 +720,20 @@ SELECT DISTINCT ?item WHERE {
               await loadReleasedWindow(
                 sec?.getAttribute('data-rel-period') || 'week',
                 sec?.getAttribute('data-rel-val') || '',
-                sec?.getAttribute('data-rel-type') || 'all',
                 { append: true, offset }
               );
               moreBtn.removeAttribute('data-busy');
               return;
             } else if (secName === 'trending') {
+              const sec = homeEl.querySelector('[data-home-section="trending"]');
               const offset = Number(moreBtn.getAttribute('data-offset')) || 120;
-              const dateStr = moreBtn.getAttribute('data-date') || '';
-              const res = await fetch(`/api/yew/home?section=trending&date=${encodeURIComponent(dateStr)}&offset=${offset}`);
-              if (res.ok) {
-                const data = await res.json();
-                const sec = homeEl.querySelector('[data-home-section="trending"]');
-                const cPane = sec?.querySelector('[data-toggle-pane="trending:creative"]');
-                const aPane = sec?.querySelector('[data-toggle-pane="trending:all"]');
-                if (cPane && data.creativeHtml) cPane.insertAdjacentHTML('beforeend', data.creativeHtml);
-                if (aPane && data.allHtml) aPane.insertAdjacentHTML('beforeend', data.allHtml);
-                if (data.hasMore) moreBtn.setAttribute('data-offset', String(data.nextOffset || offset + 120));
-                else moreBtn.hidden = true;
-              }
+              await loadTrendingWindow(
+                sec?.getAttribute('data-trend-period') || 'day',
+                sec?.getAttribute('data-trend-val') || '',
+                { append: true, offset }
+              );
+              moreBtn.removeAttribute('data-busy');
+              return;
             } else if (secName === 'new') {
               const cursor = moreBtn.getAttribute('data-cursor') || '';
               const res = await fetch(`/api/yew/home?section=new&beforeTs=${encodeURIComponent(cursor)}`);

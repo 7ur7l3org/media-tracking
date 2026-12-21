@@ -39,22 +39,20 @@ export async function onRequestGet(context) {
     if (section === 'released') {
       const period = url.searchParams.get('period') || 'week';
       const val = url.searchParams.get('val') || '';
-      const typeKey = url.searchParams.get('type') || 'all';
       const offset = Number(url.searchParams.get('offset')) || 0;
       const cap = Number(url.searchParams.get('limit')) || 24;
-      const cacheKey = new Request(`https://yew-edge-cache.internal/home-released/v1/${period}/${val || 'current'}/${typeKey}/${offset}/${cap}`, { method: 'GET' });
+      const cacheKey = new Request(`https://yew-edge-cache.internal/home-released/v2/${period}/${val || 'current'}/${offset}/${cap}`, { method: 'GET' });
       if (cache) {
         const hit = await cache.match(cacheKey);
         if (hit) return hit;
       }
-      const res = await fetchRecentlyReleased({ sparql, fetchJson, period, val, typeKey, offset, limit: cap });
+      const res = await fetchRecentlyReleased({ sparql, fetchJson, period, val, offset, limit: cap });
       const html = (res.items || []).map(item => renderHomeCardHtml(item, { badgeText: item.date || '', timeZone })).join('');
-      const ttl = res.window?.isCurrent ? 1800 : 21600; // 30m for current window, 6h for past windows
+      const ttl = res.window?.isCurrent ? 1800 : 21600;
       const resp = Response.json({
         section: 'released',
         count: res.items.length,
         window: res.window,
-        typeKey: res.typeKey,
         nextOffset: res.nextOffset,
         hasMore: res.hasMore,
         html,
@@ -64,21 +62,25 @@ export async function onRequestGet(context) {
     }
 
     if (section === 'trending') {
-      const dateStr = url.searchParams.get('date') || '';
+      const period = url.searchParams.get('period') || 'day';
+      const val = url.searchParams.get('val') || url.searchParams.get('date') || '';
       const offset = Number(url.searchParams.get('offset')) || 0;
-      const cacheKey = new Request(`https://yew-edge-cache.internal/home-trending/v1/${dateStr || 'latest'}/${offset}/${limit}`, { method: 'GET' });
-      if (cache && dateStr) {
+      const cap = Number(url.searchParams.get('limit')) || 16;
+      const cacheKey = new Request(`https://yew-edge-cache.internal/home-trending/v2/${period}/${val || 'latest'}/${offset}/${cap}`, { method: 'GET' });
+      if (cache && val) {
         const hit = await cache.match(cacheKey);
         if (hit) return hit;
       }
-      const res = await fetchWikipediaTrending({ sparql, fetchJson, dateStr, offset, limit });
+      const res = await fetchWikipediaTrending({ sparql, fetchJson, period, val, offset, limit: cap });
       const creativeHtml = (res.creative || []).map(item => renderHomeCardHtml(item, { badgeText: `${item.viewsText} views`, timeZone })).join('');
       const allHtml = (res.all || []).map(item => renderHomeCardHtml(item, { badgeText: `${item.viewsText} views`, timeZone })).join('');
-      const isHistorical = Boolean(dateStr && dateStr < new Date(Date.now() - 2 * 86400_000).toISOString().slice(0, 10));
-      const ttl = isHistorical ? 2592000 : 3600; // 30 days for immutable historical dates!
+      const ttl = res.window?.isCurrent ? 3600 : 2592000; // 30 days for immutable historical days/months/quarters/years!
       const resp = Response.json({
         section: 'trending',
+        window: res.window,
         date: res.date,
+        totalPool: res.totalPool,
+        scannedTo: res.scannedTo,
         hasMore: res.hasMore,
         nextOffset: res.nextOffset,
         creativeCount: res.creative.length,
@@ -86,7 +88,7 @@ export async function onRequestGet(context) {
         creativeHtml,
         allHtml,
       }, { headers: { 'Cache-Control': `public, max-age=${ttl}` } });
-      if (cache && dateStr) context.waitUntil(cache.put(cacheKey, resp.clone()));
+      if (cache && val) context.waitUntil(cache.put(cacheKey, resp.clone()));
       return resp;
     }
 
