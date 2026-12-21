@@ -305,10 +305,11 @@ export async function onRequest(context) {
     // Cold MISS / REFRESH / CUSTOM: stream HTML progressively (~50ms TTFB shell, then sections as ready!)
     if (!homeBundle) {
       homeCacheStatus = forceRefresh ? 'STREAM-REFRESH' : (isDefaultHome ? 'STREAM-MISS' : 'STREAM-CUSTOM');
-      const [shellRaw, buildInfo] = await Promise.all([
+      const [shellRes, buildInfo] = await Promise.all([
         fetchIndexShell(context, url),
         getBuildInfo(context, url),
       ]);
+      const shellRaw = await shellRes.text();
       const { transport, sparql } = makeServices();
       const fetchJson = async (u, timeoutMs = 10000) => {
         const r = await transport(u, { timeoutMs });
