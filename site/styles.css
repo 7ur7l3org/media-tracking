@@ -1351,6 +1351,11 @@ body.has-entity #searchDetails[open] #searchSection {
 .tracking-details > summary::-webkit-details-marker {
   display: none;
 }
+#gitSyncStatus,
+#trackingSyncStatus {
+  user-select: text;
+  -webkit-user-select: text;
+}
 .tracking-details[open] > summary {
   border-bottom-color: var(--border);
 }

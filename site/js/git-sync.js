@@ -649,8 +649,13 @@ async function updateDivergedBranchNotice() {
   }
 }
 
+function isMissingGitObjectError(err) {
+  return err?.code === 'NotFoundError' || /Could not find [0-9a-f]{40}/i.test(err?.message || '');
+}
+
 // ----- Single-Repo Sync (unlocked & locked) -----
 async function syncSingleRepoUnlocked(repoDesc, login) {
+  const repoName = repoDesc.label || repoDesc.repo || 'repo';
   try {
     if (repoDesc.mode !== 'ro') {
       await commitChangesInRepo(repoDesc, 'Auto-commit pre-sync', login);
@@ -662,8 +667,29 @@ async function syncSingleRepoUnlocked(repoDesc, login) {
     }
     return updatedFromFetch || updatedFromPrimary;
   } catch (err) {
+    if (isMissingGitObjectError(err)) {
+      console.warn(`syncSingleRepoUnlocked(${repoDesc.slug}): missing git object, auto-recovering via clean re-clone`, err);
+      updateGitSyncStatus(
+        `recovering ${repoName} (missing git object)…`,
+        false,
+        'orange',
+        `missing local git object (${err?.message || err}) — wiping & re-cloning ${repoName}…`,
+        repoDesc
+      );
+      try {
+        const dir = getRepoDir(repoDesc);
+        await rmRecursive(dir);
+        try { await pfs.rmdir(dir); } catch {}
+        await cloneOrFetchRepo(repoDesc, login);
+        return true;
+      } catch (recErr) {
+        console.error(`syncSingleRepoUnlocked(${repoDesc.slug}) recovery failed:`, recErr);
+        updateGitSyncStatus(`sync recovery error (${repoName}): ${recErr?.message || recErr}`, true, null, null, repoDesc);
+        return false;
+      }
+    }
     console.error(`syncSingleRepoUnlocked(${repoDesc.slug}) error:`, err);
-    updateGitSyncStatus(`sync error (${repoDesc.label}): ${err?.message || err}`, true, null, null, repoDesc);
+    updateGitSyncStatus(`sync error (${repoName}): ${err?.message || err}`, true, null, null, repoDesc);
     return false;
   }
 }
