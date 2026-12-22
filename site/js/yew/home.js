@@ -1436,7 +1436,7 @@ function typographicHue(seed) {
   return h;
 }
 
-export function renderHomeCardHtml(item, { badgeText = '', scoreText = '', timeZone = 'UTC', hidden = false } = {}) {
+export function renderHomeCardHtml(item, { badgeText = '', badgeSubText = '', scoreText = '', timeZone = 'UTC', hidden = false } = {}) {
   const metaBits = [item.type, item.extent].filter(Boolean).join(' · ');
   const genreLine = (item.genres || []).join(', ');
   const hue = typographicHue(item.type || item.qid);
@@ -1451,8 +1451,8 @@ export function renderHomeCardHtml(item, { badgeText = '', scoreText = '', timeZ
   const viewAttrs = item.views
     ? ` data-qid="${escHtml(item.qid)}" data-base-views="${escHtml(String(item.views))}" data-base-views-text="${escHtml(item.viewsText || '')}" data-cum-views="${escHtml(String(item.cumViews || item.views))}" data-prev-views="${escHtml(String(item.prevViews || 0))}" data-release-date="${escHtml(item.releaseDate || '')}" data-base-badge="${escHtml(badgeText)}"`
     : (item.qid ? ` data-qid="${escHtml(item.qid)}"` : '');
-  const badgeInner = badgeText
-    ? `${escHtml(badgeText)}${scoreText ? ` <span class="home-card-score">· ${escHtml(scoreText)}</span>` : ''}`
+  const badgeInner = (badgeText || badgeSubText)
+    ? `${badgeText ? escHtml(badgeText) : ''}${badgeSubText ? `<span class="home-card-badge-sub">${escHtml(badgeSubText)}</span>` : ''}${scoreText ? ` <span class="home-card-score">· ${escHtml(scoreText)}</span>` : ''}`
     : '';
 
   return `<a class="home-card" href="${escHtml(item.path)}" data-item-type="${escHtml((item.type || '').toLowerCase())}"${viewAttrs}${hidden ? ' hidden' : ''} title="${escHtml(item.description || item.label)}">
@@ -1784,9 +1784,9 @@ export function renderReleaseCardsWithMonthDividers(items, { timeZone = 'UTC', r
       parts.push(`<div class="home-month-divider" data-month-divider="${escHtml(ym)}"><span>${escHtml(label)}</span></div>`);
     }
     const viewsBit = item.views30d > 0 ? `${formatViews(item.views30d)} views/30d` : '';
-    const relBadge = [item.date || '', viewsBit].filter(Boolean).join(' · ');
     parts.push(renderHomeCardHtml(item, {
-      badgeText: relBadge,
+      badgeText: item.date || '',
+      badgeSubText: viewsBit,
       timeZone,
       hidden: hasFilter && !relTypes.has((item.type || '').toLowerCase()),
     }));

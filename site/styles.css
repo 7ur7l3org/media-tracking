@@ -2887,6 +2887,20 @@ footer.git-info {
   white-space: nowrap;
 }
 
+.home-card-badge-sub {
+  display: block;
+  white-space: nowrap;
+  opacity: 0.9;
+}
+
+.home-card-list-badge .home-card-badge-sub {
+  display: inline;
+}
+
+.home-card-list-badge .home-card-badge-sub::before {
+  content: " · ";
+}
+
 .home-card-list-badge .home-card-score {
   color: var(--accent, var(--text));
 }
