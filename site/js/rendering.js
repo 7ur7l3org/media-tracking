@@ -76,6 +76,7 @@ async function renderIdentifiers(entity, qid) {
       propDefinitions,
       closureMapping,
       itemLabels,
+      sitelinks: entity.sitelinks || {},
       interactive: true,
     });
   }

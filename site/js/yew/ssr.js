@@ -483,6 +483,7 @@ export async function startStagedEntityBundle(qid, {
     propDefinitions: {},
     closureMapping: {},
     itemLabels: {},
+    sitelinks: entity.sitelinks || {},
     sameAs: baseSameAs,
     schemaType,
     ogType,
@@ -616,12 +617,14 @@ export function renderSsrPropertiesSlotHtml(bundle, {
   const expandQs = expandParams.toString();
   const expandToggleHref = `${activePath}${expandQs ? '?' + expandQs : ''}`;
 
-  const propsHtml = (bundle.propertyRows?.length > 0)
+  const hasPropsOrSitelinks = (bundle.propertyRows?.length > 0) || (Object.keys(bundle.sitelinks || {}).length > 0);
+  const propsHtml = hasPropsOrSitelinks
     ? renderPropertySectionsHtml({
-        propertyRows: bundle.propertyRows,
+        propertyRows: bundle.propertyRows || [],
         propDefinitions: bundle.propDefinitions || {},
         closureMapping: bundle.closureMapping || {},
         itemLabels: bundle.itemLabels || {},
+        sitelinks: bundle.sitelinks || {},
         interactive: false,
         expandMode,
         expandToggleHref,
