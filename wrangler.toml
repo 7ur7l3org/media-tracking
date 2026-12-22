@@ -1,0 +1,8 @@
+# Declarative Cloudflare Pages configuration for ueue (https://ueue.7ur.it)
+name = "ueue"
+compatibility_date = "2026-12-01"
+pages_build_output_dir = "site"
+
+[[kv_namespaces]]
+binding = "YEW_CACHE"
+id = "976ba36d09de4be2b5cb64c2b798ee8b"
