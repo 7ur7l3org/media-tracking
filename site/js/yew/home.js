@@ -689,12 +689,14 @@ export async function searchOntologyClasses({
   let verified = false;
   try {
     const checkQ = axis === 'genre'
-      ? `SELECT ?x (COUNT(DISTINCT ?kid) AS ?kcnt) (EXISTS { ?it wdt:P136 ?x } AS ?ok) WHERE {
+      ? `SELECT ?x (COUNT(DISTINCT ?kid) AS ?kcnt) (SAMPLE(?okRaw) AS ?ok) WHERE {
   VALUES ?x { ${vals} }
+  BIND(EXISTS { ?it wdt:P136 ?x } AS ?okRaw)
   OPTIONAL { ?kid wdt:P279 ?x . }
 } GROUP BY ?x`
-      : `SELECT ?x (COUNT(DISTINCT ?kid) AS ?kcnt) (EXISTS { ?x wdt:P279* wd:Q17537576 } AS ?ok) WHERE {
+      : `SELECT ?x (COUNT(DISTINCT ?kid) AS ?kcnt) (SAMPLE(?okRaw) AS ?ok) WHERE {
   VALUES ?x { ${vals} }
+  BIND(EXISTS { ?x wdt:P279* wd:Q17537576 } AS ?okRaw)
   OPTIONAL { ?kid wdt:P279 ?x . }
 } GROUP BY ?x`;
     const { bindings } = await sparql.select(checkQ);
@@ -736,7 +738,7 @@ export async function fetchRecentlyReleased({
   const cleanGenres = Array.from(new Set((genreQids || []).map(q => String(q).trim()).filter(q => /^Q\d+$/.test(q)))).sort();
   const isCustomFilter = cleanClasses.length > 0 || cleanGenres.length > 0 || off > 0 || cap !== 50 || win.period !== 'feed';
   const keySuffix = `${cleanClasses.length ? `:c=${cleanClasses.join(',')}` : ''}${cleanGenres.length ? `:g=${cleanGenres.join(',')}` : ''}`;
-  const cacheKey = `home:rel:v2:${win.period}:${win.val || 'feed'}:${off}:${cap}${keySuffix}`;
+  const cacheKey = `home:rel:v3:${win.period}:${win.val || 'feed'}:${off}:${cap}${keySuffix}`;
 
   const computeLive = async () => {
     const fromIso = `${win.startIso}T00:00:00Z`;
