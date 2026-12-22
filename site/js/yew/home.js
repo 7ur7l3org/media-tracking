@@ -2032,8 +2032,10 @@ export function renderReleaseCardsWithMonthDividers(items, { timeZone = 'UTC', r
         label = y;
       } else if (mode === '5year') {
         const start = Math.floor(yNum / 5) * 5;
+        const curYear = new Date().getUTCFullYear();
+        const end = Math.min(start + 4, curYear);
         key = `${start}-${start + 4}`;
-        label = `${start}–${start + 4}`;
+        label = start === end ? String(start) : `${start}–${end}`;
       } else {
         const dec = Math.floor(yNum / 10) * 10;
         key = `${dec}s`;
