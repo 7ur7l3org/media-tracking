@@ -1655,7 +1655,7 @@ function buildLazyOntologyFilterHtml(ontology, selectedQids = [], {
   const activeNote = activeLabels.length
     ? ` · ${activeLabels.length <= 3 ? activeLabels.join(', ') : `${activeLabels.slice(0, 3).join(', ')} +${activeLabels.length - 3}`}`
     : '';
-  return `<details class="home-facets-details" data-ont-bar="${escHtml(axis)}"${selSet.size ? ' open' : ''}>
+  return `<details class="home-facets-details" data-ont-bar="${escHtml(axis)}">
     <summary class="home-facets-summary">
       <span>${escHtml(title)}<span class="home-facets-active-note" data-ont-note="${escHtml(axis)}">${escHtml(activeNote)}</span></span>
       <span class="chevron">▼</span>
