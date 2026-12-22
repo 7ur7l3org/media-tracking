@@ -220,8 +220,12 @@ export async function onRequest(context) {
     const newBefore = url.searchParams.get('newBefore') || '';
     const relTypesList = url.searchParams.getAll('relType').map(s => s.trim().toLowerCase()).filter(Boolean);
     const trendTypesList = url.searchParams.getAll('trendType').map(s => s.trim().toLowerCase()).filter(Boolean);
-    const relClasses = url.searchParams.getAll('relClass').flatMap(s => s.split(',')).map(s => s.trim()).filter(s => /^Q\d+$/.test(s));
-    const relGenres = url.searchParams.getAll('relGenre').flatMap(s => s.split(',')).map(s => s.trim()).filter(s => /^Q\d+$/.test(s));
+    const parseQidParam = (vals) => vals
+      .flatMap(s => s.split(','))
+      .map(s => { const m = s.trim().match(/(?:^|\.)(Q\d+)$/i); return m ? m[1].toUpperCase() : ''; })
+      .filter(Boolean);
+    const relClasses = parseQidParam(url.searchParams.getAll('relClass'));
+    const relGenres = parseQidParam(url.searchParams.getAll('relGenre'));
     const relTypes = relTypesList.length ? new Set(relTypesList) : null;
     const trendTypes = trendTypesList.length ? new Set(trendTypesList) : null;
 

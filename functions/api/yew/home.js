@@ -57,8 +57,11 @@ export async function onRequestGet(context) {
       const bucketMode = url.searchParams.get('bucketMode') || '';
       const rawClasses = url.searchParams.get('classes') || '';
       const rawGenres = url.searchParams.get('genres') || '';
-      const classQids = rawClasses ? rawClasses.split(',').map(s => s.trim()).filter(s => /^Q\d+$/.test(s)) : [];
-      const genreQids = rawGenres ? rawGenres.split(',').map(s => s.trim()).filter(s => /^Q\d+$/.test(s)) : [];
+      const parseQids = (raw) => raw
+        ? raw.split(',').map(s => { const m = s.trim().match(/(?:^|\.)(Q\d+)$/i); return m ? m[1].toUpperCase() : ''; }).filter(Boolean)
+        : [];
+      const classQids = parseQids(rawClasses);
+      const genreQids = parseQids(rawGenres);
       const res = await fetchRecentlyReleased({ sparql, fetchJson, period, val, offset, limit: cap, classQids, genreQids, sliceCache });
       const { html, lastMonth, bucketMode: usedMode } = renderReleaseCardsWithMonthDividers(res.items || [], { timeZone, prevMonth, bucketMode });
       const ttl = res.window?.isCurrent ? 900 : 21600;

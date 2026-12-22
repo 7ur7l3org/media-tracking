@@ -948,6 +948,25 @@ async function navigateFromUrl() {
         }
       };
 
+      const slugifyQidParam = (qid, label) => {
+        const slug = String(label || '')
+          .normalize('NFKD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+          .slice(0, 64);
+        return (slug && slug !== qid.toLowerCase()) ? `${slug}.${qid}` : qid;
+      };
+
+      const labelForOntQid = (axis, qid) => {
+        const treeLbl = fullOntCache[axis]?.byId?.get(qid)?.label;
+        if (treeLbl) return treeLbl;
+        const box = homeEl.querySelector(`input[data-ont-check="${qid}"][data-ont-axis="${axis}"]`);
+        const raw = box?.closest('label')?.querySelector('span')?.firstChild?.textContent?.trim() || '';
+        return raw || '';
+      };
+
       const getSelectedOntLabels = (axis) => {
         const sec = homeEl.querySelector('[data-home-section="released"]');
         if (!sec) return [];
@@ -1059,9 +1078,9 @@ async function navigateFromUrl() {
               if (!win.isCurrent && win.val) u.searchParams.set('relVal', win.val); else u.searchParams.delete('relVal');
               if (cap !== 50) u.searchParams.set('relLimit', String(cap)); else u.searchParams.delete('relLimit');
               u.searchParams.delete('relClass');
-              clsList.forEach(q => u.searchParams.append('relClass', q));
+              clsList.forEach(q => u.searchParams.append('relClass', slugifyQidParam(q, labelForOntQid('type', q))));
               u.searchParams.delete('relGenre');
-              genreList.forEach(q => u.searchParams.append('relGenre', q));
+              genreList.forEach(q => u.searchParams.append('relGenre', slugifyQidParam(q, labelForOntQid('genre', q))));
               const nextUrl = u.pathname + (u.search || '');
               const curUrl = location.pathname + (location.search || '');
               if (nextUrl !== curUrl) history.pushState({ ueueHome: true }, '', nextUrl);
@@ -1090,8 +1109,12 @@ async function navigateFromUrl() {
             const p = u.searchParams.get('relPeriod') || 'feed';
             const v = u.searchParams.get('relVal') || '';
             const lim = Number(u.searchParams.get('relLimit')) || 50;
-            const cls = u.searchParams.getAll('relClass').flatMap(s => s.split(',')).map(s => s.trim()).filter(s => /^Q\d+$/.test(s));
-            const gen = u.searchParams.getAll('relGenre').flatMap(s => s.split(',')).map(s => s.trim()).filter(s => /^Q\d+$/.test(s));
+            const parseQidList = (arr) => arr
+              .flatMap(s => s.split(','))
+              .map(s => { const m = s.trim().match(/(?:^|\.)(Q\d+)$/i); return m ? m[1].toUpperCase() : ''; })
+              .filter(Boolean);
+            const cls = parseQidList(u.searchParams.getAll('relClass'));
+            const gen = parseQidList(u.searchParams.getAll('relGenre'));
             const clsSet = new Set(cls);
             const genSet = new Set(gen);
             sec.querySelectorAll('input[data-ont-axis="type"]').forEach(b => { b.checked = clsSet.has(b.getAttribute('data-ont-check')); });
