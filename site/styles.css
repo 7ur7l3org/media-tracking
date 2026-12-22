@@ -3025,19 +3025,38 @@ footer.git-info {
   accent-color: var(--accent);
   margin: 0;
 }
-.home-ont-branch {
-  display: inline-flex;
-  align-items: baseline;
+.home-ont-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+  font-size: 0.78rem;
+}
+.home-ont-row {
+  display: flex;
+  flex-direction: column;
+}
+.home-ont-row-head {
+  display: flex;
   flex-wrap: wrap;
-  gap: 0.25rem;
+  align-items: baseline;
+  gap: 0.35rem;
+}
+.home-ont-cnt {
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+.home-ont-cnt.is-zero {
+  opacity: 0.45;
 }
 .home-ont-sub {
   display: inline-block;
+  width: 100%;
 }
 .home-ont-sub > summary {
+  display: inline-block;
   cursor: pointer;
   list-style: none;
-  padding: 0 0.22rem;
+  padding: 0 0.28rem;
   border: 1px solid var(--border);
   border-radius: 2px;
   font-size: 0.68rem;
@@ -3052,12 +3071,12 @@ footer.git-info {
 }
 .home-ont-kids {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem 0.6rem;
-  padding: 0.28rem 0.45rem;
-  margin-top: 0.25rem;
-  border-left: 2px solid var(--border);
-  font-size: 0.72rem;
+  flex-direction: column;
+  gap: 0.18rem;
+  padding: 0.25rem 0 0.2rem 0.75rem;
+  margin: 0.18rem 0 0.1rem 0.45rem;
+  border-left: 1px solid var(--border);
+  font-size: 0.74rem;
 }
 .home-ont-search-row {
   margin-top: 0.5rem;

@@ -35,6 +35,53 @@ export function formatViews(n) {
   return String(num);
 }
 
+function extractReleaseIso(entity) {
+  const claims = entity?.claims?.P577 || [];
+  let best = '';
+  for (const c of claims) {
+    const t = c?.mainsnak?.datavalue?.value?.time;
+    if (typeof t !== 'string') continue;
+    const m = t.match(/^\+?(\d{4})-(\d{2})-(\d{2})/);
+    if (!m) continue;
+    const y = m[1];
+    const mo = m[2] === '00' ? '06' : m[2];
+    const dy = m[3] === '00' ? '15' : m[3];
+    const iso = `${y}-${mo}-${dy}`;
+    if (!best || iso < best) best = iso;
+  }
+  return best;
+}
+
+/**
+ * Pluggable, pure feed-ranking algorithms for Trending on Wikipedia.
+ * All run in <1ms over the exact same KV-cached upstream slices (zero extra API/KV calls).
+ */
+export const TREND_RANK_ALGORITHMS = [
+  { id: 'views', label: 'views', title: 'Raw Wikipedia pageviews (cultural gravity)' },
+  { id: 'breakout', label: 'breakout', title: 'Month-over-month spike: views / (prevViews + 50k)' },
+  { id: 'hot', label: 'hot', title: 'Hacker News gravity decay: views / (daysSinceRelease + 2)^1.5' },
+  { id: 'reddit', label: 'reddit', title: 'Reddit Hot: log10(views) + releaseEpoch / 14d' },
+];
+
+export function scoreTrendingItem(item, algo = 'views', nowMs = Date.now()) {
+  const v = Math.max(1, Number(item?.views) || 0);
+  if (algo === 'breakout') {
+    const prev = Math.max(0, Number(item?.prevViews) || 0);
+    return v / (prev + 50_000);
+  }
+  if (algo === 'hot') {
+    const relTs = item?.releaseDate ? Date.parse(item.releaseDate) : NaN;
+    const days = !isNaN(relTs) ? Math.max(0, (nowMs - relTs) / 86400_000) : 365;
+    return v / Math.pow(days + 2, 1.5);
+  }
+  if (algo === 'reddit') {
+    const relTs = item?.releaseDate ? Date.parse(item.releaseDate) : (nowMs - 365 * 86400_000);
+    const epochDays = (isNaN(relTs) ? (nowMs - 365 * 86400_000) : relTs) / 86400_000;
+    return Math.log10(v) + (epochDays / 14);
+  }
+  return v;
+}
+
 function extractFirstQty(entity, pid) {
   const c = entity?.claims?.[pid]?.[0];
   const dv = c?.mainsnak?.datavalue;
@@ -838,6 +885,7 @@ SELECT DISTINCT ?item ?p31Label ?gLabel ?isExcl WHERE {
         if (!e) continue;
         item.description = pickAnyLabel(e.descriptions, '');
         item.extent = extractExtentText(e);
+        item.releaseDate = extractReleaseIso(e);
       }
     }
 
@@ -943,6 +991,7 @@ export async function fetchWikipediaTrendingTimeline({
         if (seen.has(item.qid)) {
           const prev = seen.get(item.qid);
           prev.cumViews = (prev.cumViews || prev.views || 0) + (item.views || 0);
+          prev.prevViews = (prev.prevViews || 0) + (item.views || 0);
           prev.sinceLabel = lbl;
           continue;
         }
@@ -1154,7 +1203,7 @@ export function renderHomeCardHtml(item, { badgeText = '', timeZone = 'UTC', hid
       </div>`;
 
   const viewAttrs = item.views
-    ? ` data-qid="${escHtml(item.qid)}" data-base-views="${escHtml(String(item.views))}" data-base-views-text="${escHtml(item.viewsText || '')}" data-cum-views="${escHtml(String(item.cumViews || item.views))}"`
+    ? ` data-qid="${escHtml(item.qid)}" data-base-views="${escHtml(String(item.views))}" data-base-views-text="${escHtml(item.viewsText || '')}" data-cum-views="${escHtml(String(item.cumViews || item.views))}" data-prev-views="${escHtml(String(item.prevViews || 0))}" data-release-date="${escHtml(item.releaseDate || '')}"`
     : (item.qid ? ` data-qid="${escHtml(item.qid)}"` : '');
 
   return `<a class="home-card" href="${escHtml(item.path)}" data-item-type="${escHtml((item.type || '').toLowerCase())}"${viewAttrs}${hidden ? ' hidden' : ''} title="${escHtml(item.description || item.label)}">
@@ -1216,7 +1265,7 @@ function buildDynamicTypeFacetsHtml(items, sectionKey, { selectedTypes = null, n
   </details>`;
 }
 
-function buildOntologyClassFilterHtml(ontology, selectedClasses = [], { noJs = false } = {}) {
+function buildOntologyClassFilterHtml(ontology, selectedClasses = [], { items = [], noJs = false } = {}) {
   const roots = ontology?.roots || [];
   if (!roots.length) return '';
   const selSet = new Set((selectedClasses || []).map(q => String(q).trim()).filter(q => /^Q\d+$/.test(q)));
@@ -1227,43 +1276,64 @@ function buildOntologyClassFilterHtml(ontology, selectedClasses = [], { noJs = f
   }
   const customSelected = Array.from(selSet).filter(q => !knownIds.has(q));
 
+  // Count how many items in the current view match each class label (and roll child counts up to parent!)
+  const viewByLabel = new Map();
+  for (const it of (items || [])) {
+    const t = String(it?.type || '').trim().toLowerCase();
+    if (t) viewByLabel.set(t, (viewByLabel.get(t) || 0) + 1);
+  }
+  const countFor = (label) => viewByLabel.get(String(label || '').trim().toLowerCase()) || 0;
+
+  const enrichedRoots = roots.map(r => {
+    const kids = (r.children || []).map(k => ({ ...k, viewCount: countFor(k.label) }))
+      .sort((a, b) => b.viewCount - a.viewCount || b.count - a.count);
+    const ownView = countFor(r.label);
+    const totalView = ownView + kids.reduce((acc, k) => acc + k.viewCount, 0);
+    return { ...r, kids, ownView, totalView };
+  }).sort((a, b) => b.totalView - a.totalView || b.count - a.count);
+
   const renderNode = (r) => {
-    const kids = r.children || [];
     const checked = selSet.has(r.id) ? ' checked' : '';
-    const anyKidChecked = kids.some(k => selSet.has(k.id));
-    if (!kids.length) {
-      return `<label class="home-facet-check"><input type="checkbox" name="relClass" value="${escHtml(r.id)}"${checked} data-rel-class="${escHtml(r.id)}"><span>${escHtml(r.label)}</span></label>`;
+    const anyKidChecked = r.kids.some(k => selSet.has(k.id));
+    const countBadge = r.totalView > 0
+      ? `<span class="home-ont-cnt">(${r.totalView})</span>`
+      : `<span class="home-ont-cnt is-zero">(0)</span>`;
+    if (!r.kids.length) {
+      return `<div class="home-ont-row"><label class="home-facet-check"><input type="checkbox" name="relClass" value="${escHtml(r.id)}"${checked} data-rel-class="${escHtml(r.id)}"><span>${escHtml(r.label)} ${countBadge}</span></label></div>`;
     }
-    const kidHtml = kids.map(k =>
-      `<label class="home-facet-check"><input type="checkbox" name="relClass" value="${escHtml(k.id)}"${selSet.has(k.id) ? ' checked' : ''} data-rel-class="${escHtml(k.id)}"><span>${escHtml(k.label)}</span></label>`
-    ).join('');
-    return `<div class="home-ont-branch">
-      <label class="home-facet-check"><input type="checkbox" name="relClass" value="${escHtml(r.id)}"${checked} data-rel-class="${escHtml(r.id)}"><span>${escHtml(r.label)}</span></label>
-      <details class="home-ont-sub"${anyKidChecked ? ' open' : ''}>
-        <summary class="small-id" title="Show ${kids.length} subclasses">+${kids.length}</summary>
-        <div class="home-ont-kids">${kidHtml}</div>
-      </details>
+    const kidHtml = r.kids.map(k => {
+      const kBadge = k.viewCount > 0 ? `<span class="home-ont-cnt">(${k.viewCount})</span>` : `<span class="home-ont-cnt is-zero">(0)</span>`;
+      return `<div class="home-ont-row"><label class="home-facet-check"><input type="checkbox" name="relClass" value="${escHtml(k.id)}"${selSet.has(k.id) ? ' checked' : ''} data-rel-class="${escHtml(k.id)}"><span>${escHtml(k.label)} ${kBadge}</span></label></div>`;
+    }).join('');
+    return `<div class="home-ont-row has-kids">
+      <div class="home-ont-row-head">
+        <label class="home-facet-check"><input type="checkbox" name="relClass" value="${escHtml(r.id)}"${checked} data-rel-class="${escHtml(r.id)}"><span>${escHtml(r.label)} ${countBadge}</span></label>
+        <details class="home-ont-sub"${anyKidChecked ? ' open' : ''}>
+          <summary class="small-id" title="Show ${r.kids.length} subclasses">▸ ${r.kids.length} sub</summary>
+          <div class="home-ont-kids">${kidHtml}</div>
+        </details>
+      </div>
     </div>`;
   };
 
   const customChips = customSelected.map(q =>
-    `<label class="home-facet-check"><input type="checkbox" name="relClass" value="${escHtml(q)}" checked data-rel-class="${escHtml(q)}"><span>${escHtml(q)}</span></label>`
+    `<div class="home-ont-row"><label class="home-facet-check"><input type="checkbox" name="relClass" value="${escHtml(q)}" checked data-rel-class="${escHtml(q)}"><span>${escHtml(q)}</span></label></div>`
   ).join('');
 
   const activeNote = selSet.size ? ` · ${selSet.size} active` : '';
   return `<details class="home-facets-details" data-rel-ontology-bar${selSet.size ? ' open' : ''}>
     <summary class="home-facets-summary">
-      <span>filter by Wikidata type (hierarchical)<span class="home-facets-active-note" data-rel-class-note>${escHtml(activeNote)}</span></span>
+      <span>filter by type (tree)<span class="home-facets-active-note" data-rel-class-note>${escHtml(activeNote)}</span></span>
       <span class="chevron">▼</span>
     </summary>
     <form class="home-facets-form" method="GET" action="/" data-rel-ontology-form>
       ${noJs ? '<input type="hidden" name="nojs" value="1">' : ''}
       <div class="home-facets-actions">
-        <span class="small-id">0 checked = all · checking a parent includes subclasses (P279*)</span>
+        <span class="small-id">0 checked = all · counts = in view · parent includes subclasses</span>
         <button type="button" class="home-facet-action-btn" data-rel-class-clear>clear</button>
         <noscript><button type="submit" class="home-facet-apply">Apply</button></noscript>
       </div>
-      <div class="home-facets-checks" data-rel-class-list>${roots.map(renderNode).join('')}${customChips}</div>
+      <div class="home-ont-tree" data-rel-class-list>${enrichedRoots.map(renderNode).join('')}${customChips}</div>
       <div class="home-ont-search-row">
         <input type="text" class="home-ont-search-input" placeholder="Add any Wikidata class (e.g. oil painting, visual novel, Q3305213)…" data-rel-class-search autocomplete="off">
         <div class="home-ont-search-results" data-rel-class-results hidden></div>
@@ -1343,10 +1413,18 @@ export function renderHomeShellOpenHtml({
     </div>`;
 }
 
-export function renderTrendingBlockHtml(block, { trendingScope = 'creative', timeZone = 'UTC', selectedTypes = null } = {}) {
+export function renderTrendingBlockHtml(block, { trendingScope = 'creative', timeZone = 'UTC', selectedTypes = null, trendRank = 'views' } = {}) {
   const tScope = trendingScope === 'all' ? 'all' : 'creative';
   const win = block?.window || { period: 'month', val: '', label: 'Recent' };
   const hasFilter = selectedTypes instanceof Set && selectedTypes.size > 0;
+  const nowMs = Date.now();
+  const sortList = (arr) => {
+    const copy = [...(arr || [])];
+    if (trendRank && trendRank !== 'views') {
+      copy.sort((a, b) => scoreTrendingItem(b, trendRank, nowMs) - scoreTrendingItem(a, trendRank, nowMs));
+    }
+    return copy;
+  };
   const formatTrendBadge = (item) => {
     const base = `${item.viewsText} views`;
     if (item.sinceLabel && item.cumViews && item.cumViews > item.views) {
@@ -1354,10 +1432,10 @@ export function renderTrendingBlockHtml(block, { trendingScope = 'creative', tim
     }
     return base;
   };
-  const creativeCards = (block?.creative || []).map(item =>
+  const creativeCards = sortList(block?.creative).map(item =>
     renderHomeCardHtml(item, { badgeText: formatTrendBadge(item), timeZone, hidden: hasFilter && !selectedTypes.has((item.type || '').toLowerCase()) })
   ).join('');
-  const allCards = (block?.all || []).map(item =>
+  const allCards = sortList(block?.all).map(item =>
     renderHomeCardHtml(item, { badgeText: formatTrendBadge(item), timeZone, hidden: hasFilter && !selectedTypes.has((item.type || '').toLowerCase()) })
   ).join('');
   const rankMeta = block?.totalPool ? `ranks 1–${block.scannedTo || 0} of ${block.totalPool}` : '';
@@ -1379,8 +1457,10 @@ export function renderTrendingSectionHtml(trending, {
   noJs = false,
   timeZone = 'UTC',
   trendTypes = null,
+  trendRank = 'views',
 } = {}) {
   const tScope = trendingScope === 'all' ? 'all' : 'creative';
+  const activeRank = TREND_RANK_ALGORITHMS.some(a => a.id === trendRank) ? trendRank : 'views';
   const blocks = Array.isArray(trending?.blocks) && trending.blocks.length
     ? trending.blocks
     : (trending?.creative?.length || trending?.all?.length ? [trending] : []);
@@ -1395,18 +1475,21 @@ export function renderTrendingSectionHtml(trending, {
   const trendLimitLinks = [12, 24, 48].map(n =>
     `<a href="${escHtml(buildHomeHref({ trendPeriod, trendLimit: n }))}" data-trend-limit="${n}" class="home-scope-link${trendLimit === n ? ' active' : ''}">${n}</a>`
   ).join('/');
+  const trendRankLinks = TREND_RANK_ALGORITHMS.map(a =>
+    `<a href="${escHtml(buildHomeHref({ keepTrend: true }))}${buildHomeHref({ keepTrend: true }).includes('?') ? '&' : '?'}trendRank=${a.id}" data-trend-rank="${a.id}" title="${escHtml(a.title)}" class="home-scope-link${activeRank === a.id ? ' active' : ''}">${a.label}</a>`
+  ).join('/');
 
   const allCreativeItems = blocks.flatMap(b => b.creative || []);
-  const blocksHtml = blocks.map(b => renderTrendingBlockHtml(b, { trendingScope: tScope, timeZone, selectedTypes: trendTypes })).join('');
+  const blocksHtml = blocks.map(b => renderTrendingBlockHtml(b, { trendingScope: tScope, timeZone, selectedTypes: trendTypes, trendRank: activeRank })).join('');
   const nextVal = trending?.nextVal || blocks[blocks.length - 1]?.window?.prevVal || '';
   const nextLabel = trending?.nextLabel || nextVal || `previous ${trendPeriod}`;
 
-  return `<section class="home-section" data-home-toggle-group="trending" data-home-section="trending" data-trend-period="${escHtml(trendPeriod)}" data-trend-limit="${trendLimit}">
+  return `<section class="home-section" data-home-toggle-group="trending" data-home-section="trending" data-trend-period="${escHtml(trendPeriod)}" data-trend-limit="${trendLimit}" data-trend-rank="${escHtml(activeRank)}">
     <details class="home-details" open>
       <summary class="home-section-head">
         <span class="home-section-left">
           <span class="home-section-title">Trending on Wikipedia</span>
-          <span class="home-section-meta">${trendPeriodLinks} · top ${trendLimitLinks} · <a href="${escHtml(buildHomeHref({ trending: 'creative', keepTrend: true }))}" data-toggle-group="trending" data-toggle-val="creative" class="home-scope-link${tScope === 'creative' ? ' active' : ''}">creative works</a> / <a href="${escHtml(buildHomeHref({ trending: 'all', keepTrend: true }))}" data-toggle-group="trending" data-toggle-val="all" class="home-scope-link${tScope === 'all' ? ' active' : ''}">everything</a></span>
+          <span class="home-section-meta">${trendPeriodLinks} · top ${trendLimitLinks} · rank ${trendRankLinks} · <a href="${escHtml(buildHomeHref({ trending: 'creative', keepTrend: true }))}" data-toggle-group="trending" data-toggle-val="creative" class="home-scope-link${tScope === 'creative' ? ' active' : ''}">creative works</a> / <a href="${escHtml(buildHomeHref({ trending: 'all', keepTrend: true }))}" data-toggle-group="trending" data-toggle-val="all" class="home-scope-link${tScope === 'all' ? ' active' : ''}">everything</a></span>
         </span>
         <span class="chevron">▼</span>
       </summary>
@@ -1456,7 +1539,7 @@ export function renderReleasedSectionHtml(releasedData, {
     : `Load next ${relLimit} in ${relWin.label} ↓`;
 
   const filterBarHtml = (ontology?.roots?.length)
-    ? buildOntologyClassFilterHtml(ontology, activeClasses, { noJs })
+    ? buildOntologyClassFilterHtml(ontology, activeClasses, { items: relItems, noJs })
     : buildDynamicTypeFacetsHtml(relItems, 'released', { selectedTypes: relTypes, noJs });
 
   return `<section class="home-section" data-home-section="released" data-rel-period="${escHtml(relWin.period)}" data-rel-val="${escHtml(relWin.val)}" data-rel-limit="${relLimit}" data-rel-classes="${escHtml(activeClasses.join(','))}">

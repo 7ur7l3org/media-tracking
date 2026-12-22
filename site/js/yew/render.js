@@ -236,18 +236,18 @@ export function sitelinkToUrl(site, title, existingUrl = '') {
 
 function classifySitelinkProject(site) {
   const s = String(site || '');
-  if (s === 'commonswiki') return { project: 'Wikimedia Commons', lang: 'commons', rank: 1 };
-  if (s === 'specieswiki') return { project: 'Wikispecies', lang: 'species', rank: 5 };
-  if (s === 'metawiki') return { project: 'Meta-Wiki', lang: 'meta', rank: 6 };
-  if (s.endsWith('wikiquote')) return { project: 'Wikiquote', lang: s.slice(0, -9).replace(/_/g, '-'), rank: 2 };
-  if (s.endsWith('wikisource')) return { project: 'Wikisource', lang: s.slice(0, -10).replace(/_/g, '-'), rank: 3 };
-  if (s.endsWith('wikivoyage')) return { project: 'Wikivoyage', lang: s.slice(0, -10).replace(/_/g, '-'), rank: 4 };
-  if (s.endsWith('wiktionary')) return { project: 'Wiktionary', lang: s.slice(0, -10).replace(/_/g, '-'), rank: 4 };
-  if (s.endsWith('wikibooks')) return { project: 'Wikibooks', lang: s.slice(0, -9).replace(/_/g, '-'), rank: 4 };
-  if (s.endsWith('wikinews')) return { project: 'Wikinews', lang: s.slice(0, -8).replace(/_/g, '-'), rank: 4 };
-  if (s.endsWith('wikiversity')) return { project: 'Wikiversity', lang: s.slice(0, -11).replace(/_/g, '-'), rank: 4 };
-  if (s.endsWith('wiki')) return { project: 'Wikipedia', lang: s.slice(0, -4).replace(/_/g, '-'), rank: 0 };
-  return { project: 'Wikimedia', lang: s, rank: 9 };
+  if (s === 'commonswiki') return { project: 'Wikimedia Commons', projectUrl: 'https://commons.wikimedia.org/', lang: 'commons', rank: 1 };
+  if (s === 'specieswiki') return { project: 'Wikispecies', projectUrl: 'https://species.wikimedia.org/', lang: 'species', rank: 5 };
+  if (s === 'metawiki') return { project: 'Meta-Wiki', projectUrl: 'https://meta.wikimedia.org/', lang: 'meta', rank: 6 };
+  if (s.endsWith('wikiquote')) return { project: 'Wikiquote', projectUrl: 'https://www.wikiquote.org/', lang: s.slice(0, -9).replace(/_/g, '-'), rank: 2 };
+  if (s.endsWith('wikisource')) return { project: 'Wikisource', projectUrl: 'https://wikisource.org/', lang: s.slice(0, -10).replace(/_/g, '-'), rank: 3 };
+  if (s.endsWith('wikivoyage')) return { project: 'Wikivoyage', projectUrl: 'https://www.wikivoyage.org/', lang: s.slice(0, -10).replace(/_/g, '-'), rank: 4 };
+  if (s.endsWith('wiktionary')) return { project: 'Wiktionary', projectUrl: 'https://www.wiktionary.org/', lang: s.slice(0, -10).replace(/_/g, '-'), rank: 4 };
+  if (s.endsWith('wikibooks')) return { project: 'Wikibooks', projectUrl: 'https://www.wikibooks.org/', lang: s.slice(0, -9).replace(/_/g, '-'), rank: 4 };
+  if (s.endsWith('wikinews')) return { project: 'Wikinews', projectUrl: 'https://www.wikinews.org/', lang: s.slice(0, -8).replace(/_/g, '-'), rank: 4 };
+  if (s.endsWith('wikiversity')) return { project: 'Wikiversity', projectUrl: 'https://www.wikiversity.org/', lang: s.slice(0, -11).replace(/_/g, '-'), rank: 4 };
+  if (s.endsWith('wiki')) return { project: 'Wikipedia', projectUrl: 'https://www.wikipedia.org/', lang: s.slice(0, -4).replace(/_/g, '-'), rank: 0 };
+  return { project: 'Wikimedia', projectUrl: 'https://www.wikimedia.org/', lang: s, rank: 9 };
 }
 
 export function renderPropertySectionsHtml({
@@ -361,27 +361,26 @@ export function renderPropertySectionsHtml({
   html += renderGroup('authority', 'Authority control', 'Q18614948', true, 5);
   html += renderGroup('misc', 'Other', null, false, 0);
 
-  // Sitelinks group (after Other): auto-open on sparse entities (<=6 sitelinks or <=2 properties), collapsed on big entities
+  // Sitelinks group (after Other): collapsed by default like Other, with clickable project keys
   const slEntries = Object.values(sitelinks || {}).filter(sl => sl && sl.site && sl.title);
   if (slEntries.length > 0) {
     const byProject = new Map();
     for (const sl of slEntries) {
-      const { project, lang, rank } = classifySitelinkProject(sl.site);
+      const { project, projectUrl, lang, rank } = classifySitelinkProject(sl.site);
       const url = sitelinkToUrl(sl.site, sl.title, sl.url);
       if (!url) continue;
-      if (!byProject.has(project)) byProject.set(project, { project, rank, items: [] });
+      if (!byProject.has(project)) byProject.set(project, { project, projectUrl, rank, items: [] });
       byProject.get(project).items.push({ lang, title: sl.title, url, isEn: lang === 'en' });
     }
     const projectGroups = Array.from(byProject.values()).sort((a, b) => a.rank - b.rank || a.project.localeCompare(b.project));
     if (projectGroups.length > 0) {
-      const defaultSlOpen = slEntries.length <= 6 || propertyRows.length <= 2;
-      const isSlOpen = expandMode === 'all' ? true : (expandMode === 'none' ? false : defaultSlOpen);
+      const isSlOpen = expandMode === 'all';
       const rowsHtml = projectGroups.map(pg => {
         pg.items.sort((a, b) => (b.isEn ? 1 : 0) - (a.isEn ? 1 : 0) || a.lang.localeCompare(b.lang));
         const linksHtml = pg.items.map(it =>
           `<a href="${escHtml(it.url)}" target="_blank" rel="noopener"><span class="small-id">${escHtml(it.lang)}:</span> ${escHtml(it.title)}</a>`
         ).join(', ');
-        return `<tr><td>${escHtml(pg.project)} <span class="small-id">(${pg.items.length})</span></td><td><div class="prop-val-wrap"><span class="prop-val-text">${linksHtml}</span></div></td></tr>`;
+        return `<tr><td><a href="${escHtml(pg.projectUrl)}" target="_blank" rel="noopener" style="color:inherit;">${escHtml(pg.project)}</a> <span class="small-id">(${pg.items.length})</span></td><td><div class="prop-val-wrap"><span class="prop-val-text">${linksHtml}</span></div></td></tr>`;
       }).join('');
       html += `<div class="prop-section prop-section-sitelinks">
         <details class="group-details is-expanded"${isSlOpen ? ' open' : ''}>

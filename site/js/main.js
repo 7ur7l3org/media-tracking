@@ -481,6 +481,47 @@ async function navigateFromUrl() {
         applyFacetFilter(sectionKey);
       };
 
+      const applyTrendingRank = (algo) => {
+        const sec = homeEl.querySelector('[data-home-section="trending"]');
+        if (!sec) return;
+        const a = (algo === 'breakout' || algo === 'hot' || algo === 'reddit') ? algo : 'views';
+        sec.setAttribute('data-trend-rank', a);
+        sec.querySelectorAll('a[data-trend-rank]').forEach(el => el.classList.toggle('active', el.getAttribute('data-trend-rank') === a));
+        const nowMs = Date.now();
+        const scoreCard = (card) => {
+          const v = Math.max(1, Number(card.getAttribute('data-base-views')) || 0);
+          if (a === 'breakout') {
+            const prev = Math.max(0, Number(card.getAttribute('data-prev-views')) || 0);
+            return v / (prev + 50_000);
+          }
+          if (a === 'hot') {
+            const relStr = card.getAttribute('data-release-date') || '';
+            const relTs = relStr ? Date.parse(relStr) : NaN;
+            const days = !isNaN(relTs) ? Math.max(0, (nowMs - relTs) / 86400_000) : 365;
+            return v / Math.pow(days + 2, 1.5);
+          }
+          if (a === 'reddit') {
+            const relStr = card.getAttribute('data-release-date') || '';
+            const relTs = relStr ? Date.parse(relStr) : (nowMs - 365 * 86400_000);
+            const epochDays = (isNaN(relTs) ? (nowMs - 365 * 86400_000) : relTs) / 86400_000;
+            return Math.log10(v) + (epochDays / 14);
+          }
+          return v;
+        };
+        sec.querySelectorAll('[data-trending-blocks] .home-card-grid').forEach(grid => {
+          const cards = Array.from(grid.querySelectorAll('a.home-card'));
+          cards.sort((c1, c2) => scoreCard(c2) - scoreCard(c1));
+          cards.forEach(c => grid.appendChild(c));
+        });
+      };
+
+      // Restore saved Trending ranking preference (if URL didn't override)
+      try {
+        const u = new URL(location.href);
+        const savedRank = u.searchParams.get('trendRank') || localStorage.getItem('ueue.trendRank') || '';
+        if (savedRank && savedRank !== 'views') applyTrendingRank(savedRank);
+      } catch {}
+
       const loadTrendingTimeline = async (period, val, { append = false, limit = null, count = null } = {}) => {
         const sec = homeEl.querySelector('[data-home-section="trending"]');
         if (!sec) return;
@@ -520,9 +561,11 @@ async function navigateFromUrl() {
                 for (const [qid, addViews] of Object.entries(data.carryover)) {
                   blocksWrap.querySelectorAll(`a.home-card[data-qid="${qid}"]`).forEach(card => {
                     const prevCum = Number(card.getAttribute('data-cum-views') || card.getAttribute('data-base-views')) || 0;
+                    const prevV = Number(card.getAttribute('data-prev-views')) || 0;
                     const baseText = card.getAttribute('data-base-views-text') || '';
                     const nextCum = prevCum + (Number(addViews) || 0);
                     card.setAttribute('data-cum-views', String(nextCum));
+                    card.setAttribute('data-prev-views', String(prevV + (Number(addViews) || 0)));
                     const label = `${baseText} views (${fmtV(nextCum)} since ${data.sinceLabel})`;
                     card.querySelectorAll('.home-card-badge, .home-card-list-badge').forEach(el => { el.textContent = label; });
                   });
@@ -544,6 +587,8 @@ async function navigateFromUrl() {
             moreBtn.textContent = `Load ${data.nextLabel || data.nextVal} ↓`;
           }
           rebuildFacetBar('trending');
+          const curRank = sec.getAttribute('data-trend-rank') || 'views';
+          if (curRank !== 'views') applyTrendingRank(curRank);
           if (!append) {
             try {
               const u = new URL(location.href);
@@ -900,6 +945,21 @@ SELECT DISTINCT ?item WHERE {
             const lbl = sec.querySelector('[data-rel-label]')?.textContent || p;
             if (moreBtn) moreBtn.textContent = p === 'feed' ? `Load older ${cap} ↓` : `Load next ${cap} in ${lbl} ↓`;
           }
+          return;
+        }
+        // Trending ranking algorithm toggle (0ms client re-sort: views / breakout / hot / reddit)
+        const trendRankLink = e.target.closest('a[data-trend-rank]');
+        if (trendRankLink) {
+          e.preventDefault();
+          e.stopPropagation();
+          const algo = trendRankLink.getAttribute('data-trend-rank') || 'views';
+          try { localStorage.setItem('ueue.trendRank', algo); } catch {}
+          applyTrendingRank(algo);
+          try {
+            const u = new URL(location.href);
+            if (algo !== 'views') u.searchParams.set('trendRank', algo); else u.searchParams.delete('trendRank');
+            history.replaceState({}, '', u.pathname + (u.search || ''));
+          } catch {}
           return;
         }
         // Trending timeline cadence / top-N count knob

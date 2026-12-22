@@ -211,6 +211,7 @@ export async function onRequest(context) {
     const trendPeriod = url.searchParams.get('trendPeriod') || 'month';
     const trendVal = url.searchParams.get('trendVal') || url.searchParams.get('trendingDate') || '';
     const trendLimit = Math.max(8, Math.min(100, Number(url.searchParams.get('trendLimit')) || 12));
+    const trendRank = url.searchParams.get('trendRank') || 'views';
     const relPeriod = url.searchParams.get('relPeriod') || 'feed';
     const relVal = url.searchParams.get('relVal') || '';
     const relLimit = Math.max(8, Math.min(250, Number(url.searchParams.get('relLimit')) || 24));
@@ -287,6 +288,7 @@ export async function onRequest(context) {
       buildInfo,
       relTypes,
       trendTypes,
+      trendRank,
     };
     const { readable, writable } = new TransformStream();
     const writer = writable.getWriter();
