@@ -3052,11 +3052,38 @@ footer.git-info {
 .home-ont-filters-wrap {
   display: flex;
   flex-direction: column;
-  gap: 0.35rem;
+  gap: 0.25rem;
   margin-bottom: 0.5rem;
 }
 .home-ont-filters-wrap .home-facets-details {
   margin-bottom: 0;
+}
+.home-other-filters {
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+.home-other-filters-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  cursor: pointer;
+  list-style: none;
+  padding: 0.1rem 0.15rem;
+  opacity: 0.78;
+  user-select: text;
+}
+.home-other-filters-summary::-webkit-details-marker {
+  display: none;
+}
+.home-other-filters-summary:hover {
+  opacity: 1;
+  color: var(--text);
+}
+.home-other-filters[open] > .home-other-filters-summary .chevron {
+  transform: rotate(180deg);
+}
+.home-other-filters-body {
+  margin-top: 0.3rem;
 }
 .home-ont-tree {
   display: flex;

@@ -255,11 +255,11 @@ export async function onRequest(context) {
     };
 
     const pOntology = fetchFullOntologyTree({ sparql, axis: 'type', sliceCache, forceRefresh })
-      .then(t => buildOntologySummaryFromFullTree(t, { maxRoots: 24 }))
-      .catch(() => ({ roots: [], byId: {}, totalNodes: 0, rootCount: 0 }));
+      .then(t => buildOntologySummaryFromFullTree(t, { maxRoots: 24, selectedQids: relClasses }))
+      .catch(() => ({ roots: [], byId: {}, expandedIds: [], totalNodes: 0, rootCount: 0 }));
     const pGenreOntology = fetchFullOntologyTree({ sparql, axis: 'genre', sliceCache, forceRefresh })
-      .then(t => buildOntologySummaryFromFullTree(t, { maxRoots: 24 }))
-      .catch(() => ({ roots: [], byId: {}, totalNodes: 0, rootCount: 0 }));
+      .then(t => buildOntologySummaryFromFullTree(t, { maxRoots: 24, selectedQids: relGenres }))
+      .catch(() => ({ roots: [], byId: {}, expandedIds: [], totalNodes: 0, rootCount: 0 }));
     const pReleased = fetchRecentlyReleased({
       sparql, fetchJson, period: relPeriod, val: relVal, limit: relLimit, classQids: relClasses, genreQids: relGenres, sliceCache, forceRefresh,
     }).catch(() => ({ items: [], window: resolveCalendarWindow(relPeriod, relVal), nextOffset: 0, hasMore: false, classQids: relClasses, genreQids: relGenres }));

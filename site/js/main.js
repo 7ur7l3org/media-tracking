@@ -1025,6 +1025,8 @@ async function navigateFromUrl() {
             : '';
           const typeNote = sec.querySelector('[data-ont-note="type"]');
           if (typeNote) typeNote.textContent = fmtNote(typeNames);
+          const otherNote = sec.querySelector('[data-other-filters-note]');
+          if (otherNote) otherNote.textContent = fmtNote(typeNames);
           const genreNote = sec.querySelector('[data-ont-note="genre"]');
           if (genreNote) genreNote.textContent = fmtNote(genreNames);
           sec.querySelectorAll('a[data-rel-period]').forEach(a => a.classList.toggle('active', a.getAttribute('data-rel-period') === win.period));

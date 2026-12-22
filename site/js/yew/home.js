@@ -540,20 +540,68 @@ SELECT DISTINCT ?c ?p WHERE {
   return { ...result, _cacheTier: 'MISS' };
 }
 
-export function buildOntologySummaryFromFullTree(fullTree, { maxRoots = 24 } = {}) {
+export function buildOntologySummaryFromFullTree(fullTree, { maxRoots = 24, selectedQids = [] } = {}) {
   const raw = fullTree?.nodes || [];
-  if (!raw.length) return { roots: [], byId: {}, totalNodes: 0, rootCount: 0 };
+  if (!raw.length) return { roots: [], byId: {}, expandedIds: [], totalNodes: 0, rootCount: 0 };
   const byId = {};
   const roots = [];
+  const rootSet = new Set();
   for (const row of raw) {
     const [id, label, parentId, count, total, directKids, desc] = row;
-    const obj = { id, label, parentId, count, total, kidCount: directKids, descCount: desc, children: [] };
+    const obj = { id, label, parentId: parentId || '', count, total, kidCount: directKids, descCount: desc, children: [] };
     byId[id] = obj;
-    if (!parentId && roots.length < maxRoots) roots.push(obj);
+    if (!parentId && roots.length < maxRoots) {
+      roots.push(obj);
+      rootSet.add(id);
+    }
   }
+
+  // Pre-expand exact ancestor paths for any selected QIDs so SSR & No-JS render them in place with siblings
+  const cleanSel = Array.from(new Set((selectedQids || []).map(q => String(q).trim()).filter(q => byId[q])));
+  const expandedSet = new Set();
+  const childNeed = new Map(); // parentId -> Set<required child id>
+  for (const q of cleanSel) {
+    let cur = byId[q];
+    const guard = new Set();
+    while (cur && !guard.has(cur.id)) {
+      guard.add(cur.id);
+      if (cur.parentId && byId[cur.parentId]) {
+        expandedSet.add(cur.parentId);
+        if (!childNeed.has(cur.parentId)) childNeed.set(cur.parentId, new Set());
+        childNeed.get(cur.parentId).add(cur.id);
+        cur = byId[cur.parentId];
+      } else {
+        if (!rootSet.has(cur.id)) {
+          roots.push(cur);
+          rootSet.add(cur.id);
+        }
+        break;
+      }
+    }
+  }
+
+  if (expandedSet.size) {
+    const kidsByParent = new Map();
+    for (const row of raw) {
+      const parentId = row[2];
+      if (!parentId || !expandedSet.has(parentId)) continue;
+      if (!kidsByParent.has(parentId)) kidsByParent.set(parentId, []);
+      kidsByParent.get(parentId).push(byId[row[0]]);
+    }
+    for (const [pId, allKids] of kidsByParent.entries()) {
+      const req = childNeed.get(pId) || new Set();
+      let maxIdx = 0;
+      allKids.forEach((k, idx) => { if (req.has(k.id) && idx > maxIdx) maxIdx = idx; });
+      const needCount = Math.max(40, maxIdx + 10);
+      byId[pId].preloadedChildren = allKids.slice(0, needCount);
+      byId[pId].hasMorePreloaded = allKids.length > needCount;
+    }
+  }
+
   return {
     roots,
     byId,
+    expandedIds: Array.from(expandedSet),
     totalNodes: fullTree.totalNodes || raw.length,
     rootCount: fullTree.rootCount || roots.length,
   };
@@ -1728,12 +1776,8 @@ function buildLazyOntologyFilterHtml(ontology, selectedQids = [], {
   const roots = ontology?.roots || [];
   if (!roots.length) return '';
   const selSet = new Set((selectedQids || []).map(q => String(q).trim()).filter(q => /^Q\d+$/.test(q)));
-  const knownIds = new Set();
-  for (const r of roots) {
-    knownIds.add(r.id);
-    for (const c of (r.children || [])) knownIds.add(c.id);
-  }
-  const customSelected = Array.from(selSet).filter(q => !knownIds.has(q));
+  const expandedSet = new Set(ontology?.expandedIds || []);
+  const customSelected = Array.from(selSet).filter(q => !ontology?.byId?.[q]);
 
   // Count how many items in the current view match each label
   const viewByLabel = new Map();
@@ -1750,34 +1794,37 @@ function buildLazyOntologyFilterHtml(ontology, selectedQids = [], {
   }
   const countFor = (label) => viewByLabel.get(String(label || '').trim().toLowerCase()) || 0;
 
-  const enrichedRoots = roots.map(r => {
-    const ownView = countFor(r.label);
-    return { ...r, ownView, totalView: ownView };
-  });
-
   const fmtTot = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1).replace(/\.0$/, '')}M`
     : n >= 1e3 ? `${(n / 1e3).toFixed(1).replace(/\.0$/, '')}K`
     : String(n);
 
   const renderNode = (node) => {
     const checked = selSet.has(node.id) ? ' checked' : '';
-    const vCount = node.totalView ?? node.viewCount ?? countFor(node.label);
+    const vCount = countFor(node.label);
     const lblKey = String(node.label || '').trim().toLowerCase();
     const totalNum = Number(node.total) || Number(node.count) || 0;
     const totBadge = totalNum > 0 ? `<span class="home-ont-tot" title="${totalNum.toLocaleString()} total works in this branch">${fmtTot(totalNum)}</span>` : '';
     const countBadge = `<span class="home-ont-cnt" data-ont-cnt-axis="${escHtml(axis)}" data-ont-cnt-label="${escHtml(lblKey)}">${vCount > 0 ? `(${vCount} shown)` : ''}</span>`;
     const kidCnt = Number(node.kidCount) || 0;
     const canExpand = kidCnt > 0;
-    const expLabel = canExpand ? `▸ ${kidCnt}` : '';
+    const isPreOpen = canExpand && expandedSet.has(node.id) && Array.isArray(node.preloadedChildren) && node.preloadedChildren.length > 0;
+    const expLabel = canExpand ? `${isPreOpen ? '▾' : '▸'} ${kidCnt}` : '';
     const expBtn = canExpand
-      ? `<button type="button" class="home-ont-exp" data-ont-expand="${escHtml(node.id)}" data-ont-axis="${escHtml(axis)}" data-ont-param="${escHtml(paramName)}" title="Expand ${kidCnt} direct subclasses of ${escHtml(node.label)}">${expLabel}</button>`
+      ? `<button type="button" class="home-ont-exp${isPreOpen ? ' is-open' : ''}" data-ont-expand="${escHtml(node.id)}" data-ont-axis="${escHtml(axis)}" data-ont-param="${escHtml(paramName)}" title="Expand ${kidCnt} direct subclasses of ${escHtml(node.label)}">${expLabel}</button>`
       : `<span class="home-ont-leaf">·</span>`;
+    let kidsInner = '';
+    if (isPreOpen) {
+      const moreKidsBtn = node.hasMorePreloaded
+        ? `<button type="button" class="home-ont-more-btn" data-ont-more="${escHtml(node.id)}" data-ont-axis="${escHtml(axis)}" data-ont-param="${escHtml(paramName)}" data-ont-offset="${node.preloadedChildren.length}">Load more (${node.preloadedChildren.length} of ${kidCnt}) ↓</button>`
+        : '';
+      kidsInner = node.preloadedChildren.map(renderNode).join('') + moreKidsBtn;
+    }
     return `<div class="home-ont-row" data-ont-node="${escHtml(node.id)}">
       <div class="home-ont-row-head">
         ${expBtn}
         <label class="home-facet-check"><input type="checkbox" name="${escHtml(paramName)}" value="${escHtml(node.id)}"${checked} data-ont-check="${escHtml(node.id)}" data-ont-axis="${escHtml(axis)}"><span>${escHtml(node.label)} ${totBadge} ${countBadge}</span></label>
       </div>
-      ${canExpand ? `<div class="home-ont-kids" data-ont-kids-for="${escHtml(node.id)}" hidden></div>` : ''}
+      ${canExpand ? `<div class="home-ont-kids" data-ont-kids-for="${escHtml(node.id)}"${isPreOpen ? ' data-ont-loaded="1"' : ' hidden'}>${kidsInner}</div>` : ''}
     </div>`;
   };
 
@@ -1823,7 +1870,7 @@ function buildLazyOntologyFilterHtml(ontology, selectedQids = [], {
         <button type="button" class="home-facet-action-btn" data-ont-clear="${escHtml(axis)}">clear</button>
         <noscript><button type="submit" class="home-facet-apply">Apply</button></noscript>
       </div>
-      <div class="home-ont-tree" data-ont-list="${escHtml(axis)}" data-ont-param="${escHtml(paramName)}" data-ont-offset="${roots.length}">${customChips}${enrichedRoots.map(renderNode).join('')}</div>
+      <div class="home-ont-tree" data-ont-list="${escHtml(axis)}" data-ont-param="${escHtml(paramName)}" data-ont-offset="${roots.length}">${customChips}${roots.map(renderNode).join('')}</div>
     </form>
   </details>`;
 }
@@ -2096,21 +2143,10 @@ export function renderReleasedSectionHtml(releasedData, {
     ? `Load older ${relLimit} ↓`
     : `Load next ${relLimit} in ${relWin.label} ↓`;
 
-  const typeBarHtml = (ontology?.roots?.length)
-    ? buildLazyOntologyFilterHtml(ontology, activeClasses, {
-        axis: 'type',
-        title: 'filter by type / medium (tree)',
-        paramName: 'relClass',
-        placeholder: 'Search any Wikidata type (e.g. anime, visual novel, short film, Q11424)…',
-        items: relItems,
-        extraLabels,
-        noJs,
-      })
-    : buildDynamicTypeFacetsHtml(relItems, 'released', { selectedTypes: relTypes, noJs });
   const genreBarHtml = (genreOntology?.roots?.length)
     ? buildLazyOntologyFilterHtml(genreOntology, activeGenres, {
         axis: 'genre',
-        title: 'filter by genre (tree)',
+        title: 'filter by genre',
         paramName: 'relGenre',
         placeholder: 'Search any Wikidata genre (e.g. gothic fiction, horror, cyberpunk, Q200092)…',
         items: relItems,
@@ -2118,7 +2154,28 @@ export function renderReleasedSectionHtml(releasedData, {
         noJs,
       })
     : '';
-  const filterBarHtml = `<div class="home-ont-filters-wrap">${typeBarHtml}${genreBarHtml}</div>`;
+  const typeBarHtml = (ontology?.roots?.length)
+    ? buildLazyOntologyFilterHtml(ontology, activeClasses, {
+        axis: 'type',
+        title: 'type / medium',
+        paramName: 'relClass',
+        placeholder: 'Search any Wikidata type (e.g. anime, visual novel, short film, Q11424)…',
+        items: relItems,
+        extraLabels,
+        noJs,
+      })
+    : buildDynamicTypeFacetsHtml(relItems, 'released', { selectedTypes: relTypes, noJs });
+  const activeTypeNames = activeClasses.map(q => ontology?.byId?.[q]?.label || extraLabels?.[q] || q);
+  const otherFiltersNote = activeTypeNames.length
+    ? ` · ${activeTypeNames.length <= 2 ? activeTypeNames.join(', ') : `${activeTypeNames.slice(0, 2).join(', ')} +${activeTypeNames.length - 2}`}`
+    : '';
+  const otherFiltersHtml = typeBarHtml
+    ? `<details class="home-other-filters" data-other-filters>
+        <summary class="home-other-filters-summary"><span>other filters (type / medium)<span class="home-facets-active-note" data-other-filters-note>${escHtml(otherFiltersNote)}</span></span><span class="chevron">▾</span></summary>
+        <div class="home-other-filters-body">${typeBarHtml}</div>
+      </details>`
+    : '';
+  const filterBarHtml = `<div class="home-ont-filters-wrap">${genreBarHtml}${otherFiltersHtml}</div>`;
 
   return `<section class="home-section" data-home-section="released" data-rel-period="${escHtml(relWin.period)}" data-rel-val="${escHtml(relWin.val)}" data-rel-limit="${relLimit}" data-rel-classes="${escHtml(activeClasses.join(','))}" data-rel-genres="${escHtml(activeGenres.join(','))}" data-last-month="${escHtml(lastMonth)}" data-bucket-mode="${escHtml(bucketMode)}">
     <details class="home-details" open>
