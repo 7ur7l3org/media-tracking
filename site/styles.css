@@ -3059,6 +3059,20 @@ footer.git-info {
   flex-wrap: nowrap;
   align-items: center;
   gap: 0.35rem;
+  padding: 0.12rem 0.2rem;
+  border-radius: 3px;
+}
+.home-ont-row-head:has(> [data-ont-expand]) {
+  cursor: pointer;
+}
+.home-ont-row-head:has(> [data-ont-expand]):hover {
+  background: var(--surface);
+}
+.home-ont-row-head input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  cursor: pointer;
 }
 .home-ont-exp {
   width: 3.15rem;

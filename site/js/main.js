@@ -989,8 +989,11 @@ SELECT DISTINCT ?item WHERE {
           setLiveUi();
           return;
         }
-        // Lazy-expand any node in the Type or Genre Wikidata P279 tree
-        const expBtn = e.target.closest('[data-ont-expand]');
+        // Lazy-expand any node in the Type or Genre Wikidata P279 tree:
+        // tapping the checkbox ticks/unticks; tapping anywhere else on an expandable row toggles expand!
+        const ontHead = e.target.closest('.home-ont-row-head');
+        const expBtn = e.target.closest('[data-ont-expand]')
+          || (ontHead && !e.target.closest('input[type="checkbox"]') ? ontHead.querySelector(':scope > [data-ont-expand]') : null);
         if (expBtn) {
           e.preventDefault();
           const qid = expBtn.getAttribute('data-ont-expand');
