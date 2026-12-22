@@ -394,6 +394,7 @@ async function navigateFromUrl() {
     if (!homeEl._togglesBound) {
       homeEl._togglesBound = true;
 
+      // 0 checked = show everything; checking 1+ boxes filters to just those checked types
       const applyFacetFilter = (sectionKey) => {
         const sec = homeEl.querySelector(`[data-home-section="${sectionKey}"]`);
         if (!sec) return;
@@ -401,24 +402,38 @@ async function navigateFromUrl() {
         if (!bar) return;
         const boxes = Array.from(bar.querySelectorAll(`input[type="checkbox"][data-facet-section="${sectionKey}"]`));
         const checked = new Set(boxes.filter(b => b.checked).map(b => b.getAttribute('data-facet-type') || ''));
-        const allChecked = checked.size === boxes.length;
-        const note = bar.querySelector('[data-facet-note]');
-        if (note) note.textContent = allChecked ? '' : ` · ${checked.size} of ${boxes.length} selected`;
+        const hasFilter = checked.size > 0;
+        let visibleCount = 0;
+        let totalCount = 0;
         const grids = sectionKey === 'released'
           ? [sec.querySelector('[data-grid="released"]')]
           : Array.from(sec.querySelectorAll('.home-card-grid'));
         grids.forEach(g => {
           if (!g) return;
+          const isVisiblePane = !g.hidden;
           g.querySelectorAll('a.home-card').forEach(card => {
             const t = (card.getAttribute('data-item-type') || '').trim();
-            card.hidden = !allChecked && !checked.has(t);
+            const hide = hasFilter && !checked.has(t);
+            card.hidden = hide;
+            if (isVisiblePane) {
+              totalCount++;
+              if (!hide) visibleCount++;
+            }
           });
         });
+        const note = bar.querySelector('[data-facet-note]');
+        if (note) note.textContent = hasFilter ? ` · ${checked.size} active (${visibleCount} of ${totalCount} shown)` : '';
+        if (sectionKey === 'released') {
+          const countEl = sec.querySelector('[data-rel-count]');
+          if (countEl && hasFilter) countEl.textContent = `showing ${visibleCount} of ${totalCount} loaded`;
+        }
       };
 
       const rebuildFacetBar = (sectionKey) => {
         const sec = homeEl.querySelector(`[data-home-section="${sectionKey}"]`);
         if (!sec) return;
+        // If All Releases uses the hierarchical Wikidata ontology bar, don't overwrite it with flat P31 facets!
+        if (sectionKey === 'released' && sec.querySelector('[data-rel-ontology-bar]')) return;
         const anchor = sectionKey === 'released'
           ? sec.querySelector('[data-grid="released"]')
           : sec.querySelector('[data-trending-blocks]');
@@ -439,8 +454,9 @@ async function navigateFromUrl() {
           return;
         }
         const wasOpen = bar ? bar.hasAttribute('open') : false;
-        const prevUnchecked = new Set(
-          bar ? Array.from(bar.querySelectorAll('input[type="checkbox"]:not(:checked)')).map(b => b.getAttribute('data-facet-type')) : []
+        // Track POSITIVE selected set so newly loaded types stay unchecked!
+        const prevSelected = new Set(
+          bar ? Array.from(bar.querySelectorAll('input[type="checkbox"]:checked')).map(b => b.getAttribute('data-facet-type')) : []
         );
         if (!bar) {
           bar = document.createElement('details');
@@ -452,14 +468,13 @@ async function navigateFromUrl() {
         const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
         const paramName = sectionKey === 'released' ? 'relType' : 'trendType';
         const checks = top.map(([t, n]) =>
-          `<label class="home-facet-check"><input type="checkbox" name="${paramName}" value="${esc(t)}"${prevUnchecked.has(t) ? '' : ' checked'} data-facet-section="${sectionKey}" data-facet-type="${esc(t)}"><span>${esc(t)} <span class="small-id">(${n})</span></span></label>`
+          `<label class="home-facet-check"><input type="checkbox" name="${paramName}" value="${esc(t)}"${prevSelected.has(t) ? ' checked' : ''} data-facet-section="${sectionKey}" data-facet-type="${esc(t)}"><span>${esc(t)} <span class="small-id">(${n})</span></span></label>`
         ).join('');
-        bar.innerHTML = `<summary class="home-facets-summary"><span>filter by type (${top.length})<span class="home-facets-active-note" data-facet-note></span></span><span class="chevron">▼</span></summary>
+        bar.innerHTML = `<summary class="home-facets-summary"><span>filter by type (${top.length} in view)<span class="home-facets-active-note" data-facet-note></span></span><span class="chevron">▼</span></summary>
           <form class="home-facets-form" method="GET" action="/" data-facet-form="${sectionKey}">
             <div class="home-facets-actions">
-              <button type="button" class="home-facet-action-btn" data-facet-section="${sectionKey}" data-facet-action="all">select all</button>
-              <span class="small-id">·</span>
-              <button type="button" class="home-facet-action-btn" data-facet-section="${sectionKey}" data-facet-action="none">deselect all</button>
+              <span class="small-id">tick any to filter (none = all)</span>
+              <button type="button" class="home-facet-action-btn" data-facet-section="${sectionKey}" data-facet-action="clear">clear</button>
             </div>
             <div class="home-facets-checks">${checks}</div>
           </form>`;
@@ -545,30 +560,43 @@ async function navigateFromUrl() {
         }
       };
 
-      const loadReleasedWindow = async (period, val, { append = false, offset = 0, limit = null } = {}) => {
+      const getSelectedRelClasses = () => {
+        const sec = homeEl.querySelector('[data-home-section="released"]');
+        if (!sec) return [];
+        const boxes = sec.querySelectorAll('input[type="checkbox"][data-rel-class]:checked');
+        return Array.from(new Set(Array.from(boxes).map(b => b.getAttribute('data-rel-class')).filter(Boolean)));
+      };
+
+      const loadReleasedWindow = async (period, val, { append = false, offset = 0, limit = null, classes = null } = {}) => {
         const sec = homeEl.querySelector('[data-home-section="released"]');
         if (!sec) return;
         const cap = Number(limit || sec.getAttribute('data-rel-limit')) || 24;
+        const clsList = Array.isArray(classes) ? classes : getSelectedRelClasses();
         const lbl = sec.querySelector('[data-rel-label]');
+        const grid = sec.querySelector('[data-grid="released"]');
         if (!append && lbl) lbl.textContent = 'loading…';
+        if (!append && grid) grid.style.opacity = '0.55';
         try {
           const qs = new URLSearchParams({ section: 'released', period: period || 'feed', offset: String(offset), limit: String(cap) });
           if (val) qs.set('val', val);
+          if (clsList.length) qs.set('classes', clsList.join(','));
           const res = await fetch(`/api/yew/home?${qs.toString()}`);
           if (!res.ok) return;
           const data = await res.json();
           const win = data.window || { period: period || 'feed', val, label: val || period, prevVal: '', nextVal: '' };
-          const grid = sec.querySelector('[data-grid="released"]');
           if (grid) {
             if (append) {
               if (data.html) grid.insertAdjacentHTML('beforeend', data.html);
             } else {
-              grid.innerHTML = data.html || '<p class="small-id" style="grid-column:1/-1;opacity:0.65;">No matching releases recorded for this window yet.</p>';
+              grid.innerHTML = data.html || '<p class="small-id" style="grid-column:1/-1;opacity:0.65;">No matching releases recorded for this filter/window yet.</p>';
             }
           }
           sec.setAttribute('data-rel-period', win.period);
           sec.setAttribute('data-rel-val', win.val || '');
           sec.setAttribute('data-rel-limit', String(cap));
+          sec.setAttribute('data-rel-classes', clsList.join(','));
+          const clsNote = sec.querySelector('[data-rel-class-note]');
+          if (clsNote) clsNote.textContent = clsList.length ? ` · ${clsList.length} active` : '';
           sec.querySelectorAll('a[data-rel-period]').forEach(a => a.classList.toggle('active', a.getAttribute('data-rel-period') === win.period));
           sec.querySelectorAll('a[data-rel-limit]').forEach(a => a.classList.toggle('active', Number(a.getAttribute('data-rel-limit')) === cap));
           const navWrap = sec.querySelector('.home-date-nav');
@@ -597,14 +625,24 @@ async function navigateFromUrl() {
               if (win.period !== 'feed') u.searchParams.set('relPeriod', win.period); else u.searchParams.delete('relPeriod');
               if (!win.isCurrent && win.val) u.searchParams.set('relVal', win.val); else u.searchParams.delete('relVal');
               if (cap !== 24) u.searchParams.set('relLimit', String(cap)); else u.searchParams.delete('relLimit');
+              u.searchParams.delete('relClass');
+              clsList.forEach(q => u.searchParams.append('relClass', q));
               history.replaceState({}, '', u.pathname + (u.search || ''));
             } catch {}
           }
-        } catch {}
+        } catch {} finally {
+          if (grid) grid.style.opacity = '';
+        }
       };
 
-      // Date picker & multi-select type facet checkboxes
+      // Date picker, hierarchical Wikidata class checkboxes (All Releases), & type facet checkboxes (Trending)
       homeEl.addEventListener('change', (e) => {
+        const relClassBox = e.target.closest('input[type="checkbox"][data-rel-class]');
+        if (relClassBox) {
+          const sec = homeEl.querySelector('[data-home-section="released"]');
+          loadReleasedWindow(sec?.getAttribute('data-rel-period') || 'feed', sec?.getAttribute('data-rel-val') || '');
+          return;
+        }
         const facetBox = e.target.closest('input[type="checkbox"][data-facet-section]');
         if (facetBox) {
           applyFacetFilter(facetBox.getAttribute('data-facet-section'));
@@ -612,6 +650,33 @@ async function navigateFromUrl() {
         }
         const tPicker = e.target.closest('[data-trending-date-input]');
         if (tPicker && tPicker.value) { loadTrendingTimeline('day', tPicker.value, { count: 2 }); return; }
+      });
+
+      // Live "Add any Wikidata class" search inside All Releases hierarchical filter
+      let ontSearchTimer = null;
+      homeEl.addEventListener('input', (e) => {
+        const inp = e.target.closest('[data-rel-class-search]');
+        if (!inp) return;
+        const resBox = homeEl.querySelector('[data-rel-class-results]');
+        if (!resBox) return;
+        const q = inp.value.trim();
+        if (ontSearchTimer) clearTimeout(ontSearchTimer);
+        if (q.length < 2) { resBox.hidden = true; resBox.innerHTML = ''; return; }
+        ontSearchTimer = setTimeout(async () => {
+          try {
+            const url = `https://www.wikidata.org/w/api.php?action=wbsearchentities&language=en&limit=6&format=json&origin=*&search=${encodeURIComponent(q)}`;
+            const r = await fetch(url);
+            if (!r.ok) return;
+            const d = await r.json();
+            const hits = d?.search || [];
+            if (!hits.length) { resBox.hidden = true; return; }
+            const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+            resBox.innerHTML = hits.map(h =>
+              `<button type="button" class="home-ont-pick" data-rel-class-pick="${esc(h.id)}" data-rel-class-label="${esc(h.label || h.id)}"><strong>${esc(h.label || h.id)}</strong> <span class="small-id">${esc(h.id)}${h.description ? ' · ' + esc(h.description) : ''}</span></button>`
+            ).join('');
+            resBox.hidden = false;
+          } catch {}
+        }, 220);
       });
 
       // Live Wikimedia EventStreams SSE firehose for Newly Added to Wikidata (ON by default!)
@@ -759,16 +824,47 @@ SELECT DISTINCT ?item WHERE {
           setLiveUi();
           return;
         }
-        // Multi-select type facet "select all" / "deselect all" actions
+        // Clear All Releases hierarchical class filter
+        if (e.target.closest('[data-rel-class-clear]')) {
+          e.preventDefault();
+          const sec = homeEl.querySelector('[data-home-section="released"]');
+          sec?.querySelectorAll('input[type="checkbox"][data-rel-class]').forEach(b => { b.checked = false; });
+          loadReleasedWindow(sec?.getAttribute('data-rel-period') || 'feed', sec?.getAttribute('data-rel-val') || '', { classes: [] });
+          return;
+        }
+        // Pick a custom Wikidata class from search suggestions
+        const pickBtn = e.target.closest('[data-rel-class-pick]');
+        if (pickBtn) {
+          e.preventDefault();
+          const qid = pickBtn.getAttribute('data-rel-class-pick');
+          const lbl = pickBtn.getAttribute('data-rel-class-label') || qid;
+          const sec = homeEl.querySelector('[data-home-section="released"]');
+          const list = sec?.querySelector('[data-rel-class-list]');
+          const inp = sec?.querySelector('[data-rel-class-search]');
+          const resBox = sec?.querySelector('[data-rel-class-results]');
+          if (resBox) { resBox.hidden = true; resBox.innerHTML = ''; }
+          if (inp) inp.value = '';
+          if (list && qid) {
+            let box = list.querySelector(`input[data-rel-class="${qid}"]`);
+            if (box) {
+              box.checked = true;
+            } else {
+              const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+              list.insertAdjacentHTML('beforeend', `<label class="home-facet-check"><input type="checkbox" name="relClass" value="${esc(qid)}" checked data-rel-class="${esc(qid)}"><span>${esc(lbl)} <span class="small-id">(${esc(qid)})</span></span></label>`);
+            }
+            loadReleasedWindow(sec?.getAttribute('data-rel-period') || 'feed', sec?.getAttribute('data-rel-val') || '');
+          }
+          return;
+        }
+        // Clear Trending type facet filter (uncheck all -> show everything)
         const facetAction = e.target.closest('button[data-facet-action]');
         if (facetAction) {
           e.preventDefault();
           const secKey = facetAction.getAttribute('data-facet-section');
-          const act = facetAction.getAttribute('data-facet-action');
           const bar = homeEl.querySelector(`[data-facet-bar="${secKey}"]`);
           if (bar) {
             bar.querySelectorAll(`input[type="checkbox"][data-facet-section="${secKey}"]`).forEach(box => {
-              box.checked = (act === 'all');
+              box.checked = false;
             });
             applyFacetFilter(secKey);
           }

@@ -333,6 +333,98 @@ export function resolveCalendarWindow(period = 'feed', val = '', { minDate = '18
   };
 }
 
+/**
+ * Dynamically builds a 2-level Wikidata creative-work class hierarchy (`P279` under Q17537576)
+ * ordered by recent release volume. Cached 30 days in KV as a single key (`home:ontology:v1`).
+ */
+export async function fetchCreativeWorkOntology({ sparql, sliceCache = null, forceRefresh = false } = {}) {
+  const cacheKey = 'home:ontology:v1';
+  if (sliceCache && !forceRefresh) {
+    const { value } = await sliceCache.get(cacheKey, { l1TtlSec: 2592000 });
+    if (value && Array.isArray(value.roots) && value.roots.length) return value;
+  }
+  if (!sparql?.select) return { roots: [], byId: {} };
+
+  const topQuery = `
+PREFIX schema: <http://schema.org/>
+SELECT ?cls (SAMPLE(?lbl) AS ?label) (COUNT(DISTINCT ?item) AS ?cnt) WHERE {
+  ?item wdt:P577 ?d .
+  FILTER(?d >= "2025-01-01T00:00:00Z"^^xsd:dateTime)
+  ?article schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> .
+  ?item wdt:P31 ?cls .
+  ?cls wdt:P279* wd:Q17537576 .
+  FILTER(?cls NOT IN (wd:Q13442814, wd:Q13406463, wd:Q4167410, wd:Q4167836, wd:Q1338798, wd:Q2334719, wd:Q105774620))
+  ?cls rdfs:label ?lbl . FILTER(LANG(?lbl) = "en")
+}
+GROUP BY ?cls
+ORDER BY DESC(?cnt)
+LIMIT 32`;
+
+  let nodes = [];
+  try {
+    const { bindings } = await sparql.select(topQuery);
+    nodes = (bindings || [])
+      .map(b => ({
+        id: b.cls?.value?.split('/').pop() || '',
+        label: b.label?.value || '',
+        count: Number(b.cnt?.value) || 0,
+        children: [],
+      }))
+      .filter(n => /^Q\d+$/.test(n.id) && n.label);
+  } catch {
+    return { roots: [], byId: {} };
+  }
+  if (!nodes.length) return { roots: [], byId: {} };
+
+  // Find direct/transitive P279 parent relationships among these top classes
+  const byId = Object.fromEntries(nodes.map(n => [n.id, n]));
+  const parentOf = new Map();
+  try {
+    const vals = nodes.map(n => `wd:${n.id}`).join(' ');
+    const relQ = `
+SELECT DISTINCT ?child ?parent WHERE {
+  VALUES ?child { ${vals} }
+  VALUES ?parent { ${vals} }
+  FILTER(?child != ?parent)
+  ?child wdt:P279+ ?parent .
+}`;
+    const { bindings } = await sparql.select(relQ);
+    // If a child has multiple ancestors in the set, attach it to the one with the highest count (broadest umbrella)
+    for (const b of (bindings || [])) {
+      const c = b.child?.value?.split('/').pop();
+      const p = b.parent?.value?.split('/').pop();
+      if (!c || !p || !byId[c] || !byId[p]) continue;
+      const prev = parentOf.get(c);
+      if (!prev || byId[p].count > byId[prev].count) parentOf.set(c, p);
+    }
+  } catch {}
+
+  const roots = [];
+  for (const n of nodes) {
+    const p = parentOf.get(n.id);
+    if (p && byId[p] && p !== n.id && !parentOf.has(p)) {
+      byId[p].children.push({ id: n.id, label: n.label, count: n.count });
+    } else if (!p) {
+      roots.push(n);
+    }
+  }
+  // Any node whose parent also had a parent attaches to that grandparent root
+  for (const n of nodes) {
+    const p = parentOf.get(n.id);
+    if (p && parentOf.has(p)) {
+      let gp = p;
+      while (parentOf.has(gp) && gp !== parentOf.get(gp)) gp = parentOf.get(gp);
+      if (byId[gp] && gp !== n.id) byId[gp].children.push({ id: n.id, label: n.label, count: n.count });
+    }
+  }
+
+  const ontology = { roots: roots.slice(0, 16), byId, _cachedAt: Date.now() };
+  if (sliceCache && ontology.roots.length) {
+    await sliceCache.put(cacheKey, ontology, { l1TtlSec: 2592000, kvTtlSec: 2592000 });
+  }
+  return ontology;
+}
+
 export async function fetchRecentlyReleased({
   sparql,
   fetchJson,
@@ -340,15 +432,20 @@ export async function fetchRecentlyReleased({
   val = '',
   offset = 0,
   limit = 24,
+  classQids = [],
   sliceCache = null,
   forceRefresh = false,
 } = {}) {
   const win = resolveCalendarWindow(period, val);
-  if (!sparql?.select) return { items: [], window: win, nextOffset: 0, hasMore: false };
+  if (!sparql?.select) return { items: [], window: win, nextOffset: 0, hasMore: false, classQids: [] };
 
   const cap = Math.max(8, Math.min(250, Number(limit) || 24));
   const off = Math.max(0, Number(offset) || 0);
-  const cacheKey = `home:rel:v1:${win.period}:${win.val || 'feed'}:${off}:${cap}`;
+  const cleanClasses = Array.from(new Set((classQids || []).map(q => String(q).trim()).filter(q => /^Q\d+$/.test(q)))).sort();
+  const isCustomFilter = cleanClasses.length > 0 || off > 0 || cap !== 24 || win.period !== 'feed';
+  const cacheKey = cleanClasses.length
+    ? `home:rel:v1:${win.period}:${win.val || 'feed'}:${off}:${cap}:c=${cleanClasses.join(',')}`
+    : `home:rel:v1:${win.period}:${win.val || 'feed'}:${off}:${cap}`;
 
   const computeLive = async () => {
     const fromIso = `${win.startIso}T00:00:00Z`;
@@ -357,6 +454,12 @@ export async function fetchRecentlyReleased({
       ? `FILTER(?date <= "${toIso}"^^xsd:dateTime)`
       : `FILTER(?date >= "${fromIso}"^^xsd:dateTime && ?date <= "${toIso}"^^xsd:dateTime)`;
 
+    const classClause = cleanClasses.length
+      ? `VALUES ?rootCls { ${cleanClasses.map(q => `wd:${q}`).join(' ')} }
+  ?p31 wdt:P279* ?rootCls .`
+      : `?p31 wdt:P279* wd:Q17537576 .
+  FILTER(?p31 NOT IN (wd:Q13442814, wd:Q13406463, wd:Q4167410, wd:Q4167836))`;
+
     const query = `
 PREFIX schema: <http://schema.org/>
 SELECT ?item (MAX(?date) AS ?maxDate) (SAMPLE(?p31Label) AS ?typeLabel) (SAMPLE(?article) AS ?enArticle) (GROUP_CONCAT(DISTINCT ?gLabel; SEPARATOR="||") AS ?genreStr) WHERE {
@@ -364,8 +467,7 @@ SELECT ?item (MAX(?date) AS ?maxDate) (SAMPLE(?p31Label) AS ?typeLabel) (SAMPLE(
   ${dateFilter}
   ?article schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> .
   ?item wdt:P31 ?p31 .
-  ?p31 wdt:P279* wd:Q17537576 .
-  FILTER(?p31 NOT IN (wd:Q13442814, wd:Q13406463, wd:Q4167410, wd:Q4167836))
+  ${classClause}
   OPTIONAL { ?p31 rdfs:label ?p31Label . FILTER(LANG(?p31Label) = "en") }
   OPTIONAL { ?item wdt:P136 ?g . ?g rdfs:label ?gLabel . FILTER(LANG(?gLabel) = "en") }
 }
@@ -420,9 +522,15 @@ LIMIT ${cap + 1}`;
       };
     });
 
-    const result = { items, window: win, nextOffset: off + items.length, hasMore, _cachedAt: Date.now() };
+    const result = { items, window: win, nextOffset: off + items.length, hasMore, classQids: cleanClasses, _cachedAt: Date.now() };
     if (sliceCache && items.length > 0) {
-      await sliceCache.put(cacheKey, result, { l1TtlSec: win.isCurrent ? 1800 : 86400, kvTtlSec: 7 * 86400 });
+      // Strict KV discipline: only default unfiltered Home slice writes to durable KV;
+      // custom class filters / deep offsets use L1 caches.default ONLY (0 KV writes!).
+      await sliceCache.put(cacheKey, result, {
+        l1TtlSec: win.isCurrent ? 1800 : 86400,
+        kvTtlSec: isCustomFilter ? 0 : 7 * 86400,
+        l1Only: isCustomFilter,
+      });
     }
     return result;
   };
@@ -1085,25 +1193,81 @@ function buildDynamicTypeFacetsHtml(items, sectionKey, { selectedTypes = null, n
   if (top.length < 2) return '';
   const hasFilter = selectedTypes instanceof Set && selectedTypes.size > 0;
   const paramName = sectionKey === 'released' ? 'relType' : 'trendType';
+  // 0 checked = show all! Checking any box filters to just those checked types in 1 click.
   const checks = top.map(([t, c]) => {
-    const isChecked = !hasFilter || selectedTypes.has(t);
+    const isChecked = hasFilter && selectedTypes.has(t);
     return `<label class="home-facet-check"><input type="checkbox" name="${paramName}" value="${escHtml(t)}"${isChecked ? ' checked' : ''} data-facet-section="${escHtml(sectionKey)}" data-facet-type="${escHtml(t)}"><span>${escHtml(t)} <span class="small-id">(${c})</span></span></label>`;
   }).join('');
-  const activeNote = hasFilter ? ` · ${selectedTypes.size} selected` : '';
+  const activeNote = hasFilter ? ` · ${selectedTypes.size} active` : '';
   return `<details class="home-facets-details" data-facet-bar="${escHtml(sectionKey)}"${hasFilter ? ' open' : ''}>
     <summary class="home-facets-summary">
-      <span>filter by type (${top.length})<span class="home-facets-active-note" data-facet-note>${escHtml(activeNote)}</span></span>
+      <span>filter by type (${top.length} in view)<span class="home-facets-active-note" data-facet-note>${escHtml(activeNote)}</span></span>
       <span class="chevron">▼</span>
     </summary>
     <form class="home-facets-form" method="GET" action="/" data-facet-form="${escHtml(sectionKey)}">
       ${noJs ? '<input type="hidden" name="nojs" value="1">' : ''}
       <div class="home-facets-actions">
-        <button type="button" class="home-facet-action-btn" data-facet-section="${escHtml(sectionKey)}" data-facet-action="all">select all</button>
-        <span class="small-id">·</span>
-        <button type="button" class="home-facet-action-btn" data-facet-section="${escHtml(sectionKey)}" data-facet-action="none">deselect all</button>
+        <span class="small-id">tick any to filter (none = all)</span>
+        <button type="button" class="home-facet-action-btn" data-facet-section="${escHtml(sectionKey)}" data-facet-action="clear">clear</button>
         <noscript><button type="submit" class="home-facet-apply">Apply</button></noscript>
       </div>
       <div class="home-facets-checks">${checks}</div>
+    </form>
+  </details>`;
+}
+
+function buildOntologyClassFilterHtml(ontology, selectedClasses = [], { noJs = false } = {}) {
+  const roots = ontology?.roots || [];
+  if (!roots.length) return '';
+  const selSet = new Set((selectedClasses || []).map(q => String(q).trim()).filter(q => /^Q\d+$/.test(q)));
+  const knownIds = new Set();
+  for (const r of roots) {
+    knownIds.add(r.id);
+    for (const c of (r.children || [])) knownIds.add(c.id);
+  }
+  const customSelected = Array.from(selSet).filter(q => !knownIds.has(q));
+
+  const renderNode = (r) => {
+    const kids = r.children || [];
+    const checked = selSet.has(r.id) ? ' checked' : '';
+    const anyKidChecked = kids.some(k => selSet.has(k.id));
+    if (!kids.length) {
+      return `<label class="home-facet-check"><input type="checkbox" name="relClass" value="${escHtml(r.id)}"${checked} data-rel-class="${escHtml(r.id)}"><span>${escHtml(r.label)}</span></label>`;
+    }
+    const kidHtml = kids.map(k =>
+      `<label class="home-facet-check"><input type="checkbox" name="relClass" value="${escHtml(k.id)}"${selSet.has(k.id) ? ' checked' : ''} data-rel-class="${escHtml(k.id)}"><span>${escHtml(k.label)}</span></label>`
+    ).join('');
+    return `<div class="home-ont-branch">
+      <label class="home-facet-check"><input type="checkbox" name="relClass" value="${escHtml(r.id)}"${checked} data-rel-class="${escHtml(r.id)}"><span>${escHtml(r.label)}</span></label>
+      <details class="home-ont-sub"${anyKidChecked ? ' open' : ''}>
+        <summary class="small-id" title="Show ${kids.length} subclasses">+${kids.length}</summary>
+        <div class="home-ont-kids">${kidHtml}</div>
+      </details>
+    </div>`;
+  };
+
+  const customChips = customSelected.map(q =>
+    `<label class="home-facet-check"><input type="checkbox" name="relClass" value="${escHtml(q)}" checked data-rel-class="${escHtml(q)}"><span>${escHtml(q)}</span></label>`
+  ).join('');
+
+  const activeNote = selSet.size ? ` · ${selSet.size} active` : '';
+  return `<details class="home-facets-details" data-rel-ontology-bar${selSet.size ? ' open' : ''}>
+    <summary class="home-facets-summary">
+      <span>filter by Wikidata type (hierarchical)<span class="home-facets-active-note" data-rel-class-note>${escHtml(activeNote)}</span></span>
+      <span class="chevron">▼</span>
+    </summary>
+    <form class="home-facets-form" method="GET" action="/" data-rel-ontology-form>
+      ${noJs ? '<input type="hidden" name="nojs" value="1">' : ''}
+      <div class="home-facets-actions">
+        <span class="small-id">0 checked = all · checking a parent includes subclasses (P279*)</span>
+        <button type="button" class="home-facet-action-btn" data-rel-class-clear>clear</button>
+        <noscript><button type="submit" class="home-facet-apply">Apply</button></noscript>
+      </div>
+      <div class="home-facets-checks" data-rel-class-list>${roots.map(renderNode).join('')}${customChips}</div>
+      <div class="home-ont-search-row">
+        <input type="text" class="home-ont-search-input" placeholder="Add any Wikidata class (e.g. oil painting, visual novel, Q3305213)…" data-rel-class-search autocomplete="off">
+        <div class="home-ont-search-results" data-rel-class-results hidden></div>
+      </div>
     </form>
   </details>`;
 }
@@ -1261,12 +1425,15 @@ export function renderReleasedSectionHtml(releasedData, {
   noJs = false,
   timeZone = 'UTC',
   relTypes = null,
+  relClasses = [],
+  ontology = null,
 } = {}) {
   const relItems = releasedData?.items || releasedData?.recentlyReleased || [];
   const relWin = releasedData?.window || releasedData?.releasedWindow || resolveCalendarWindow('feed', '');
   const relLimit = Number(releasedData?.limit || releasedData?.releasedLimit) || 24;
   const relNextOffset = releasedData?.nextOffset ?? releasedData?.recentlyReleasedNextOffset ?? relItems.length;
   const relHasMore = Boolean(releasedData?.hasMore ?? releasedData?.recentlyReleasedHasMore);
+  const activeClasses = Array.isArray(releasedData?.classQids) && releasedData.classQids.length ? releasedData.classQids : (relClasses || []);
   const buildHomeHref = makeHomeHrefBuilder({ tScope: trendingScope, nScope: newScope, vMode: viewMode, cSize: cardSize, relLimit, noJs });
   const hasFilter = relTypes instanceof Set && relTypes.size > 0;
 
@@ -1288,7 +1455,11 @@ export function renderReleasedSectionHtml(releasedData, {
     ? `Load older ${relLimit} ↓`
     : `Load next ${relLimit} in ${relWin.label} ↓`;
 
-  return `<section class="home-section" data-home-section="released" data-rel-period="${escHtml(relWin.period)}" data-rel-val="${escHtml(relWin.val)}" data-rel-limit="${relLimit}">
+  const filterBarHtml = (ontology?.roots?.length)
+    ? buildOntologyClassFilterHtml(ontology, activeClasses, { noJs })
+    : buildDynamicTypeFacetsHtml(relItems, 'released', { selectedTypes: relTypes, noJs });
+
+  return `<section class="home-section" data-home-section="released" data-rel-period="${escHtml(relWin.period)}" data-rel-val="${escHtml(relWin.val)}" data-rel-limit="${relLimit}" data-rel-classes="${escHtml(activeClasses.join(','))}">
     <details class="home-details" open>
       <summary class="home-section-head">
         <span class="home-section-left">
@@ -1297,7 +1468,7 @@ export function renderReleasedSectionHtml(releasedData, {
         </span>
         <span class="chevron">▼</span>
       </summary>
-      ${buildDynamicTypeFacetsHtml(relItems, 'released', { selectedTypes: relTypes, noJs })}
+      ${filterBarHtml}
       <div class="home-card-grid" data-grid="released">${recentCards || '<p class="small-id" style="grid-column:1/-1;opacity:0.65;">No matching releases recorded for this window yet.</p>'}</div>
       <div class="home-load-more-row"${!relHasMore ? ' hidden' : ''}><button type="button" class="home-load-more-btn" data-home-more="released" data-offset="${escHtml(String(relNextOffset))}">${escHtml(relMoreLabel)}</button></div>
     </details>
@@ -1318,7 +1489,7 @@ export function renderNewlyAddedSectionHtml(newlyAdded, {
   const renderNewCards = (list) => (list || []).map(item =>
     renderHomeCardHtml(item, { badgeText: formatRelativeOrTime(item.timestamp, timeZone) || item.qid, timeZone })
   ).join('');
-  const newCreativeList = newlyAdded?.creative?.length ? newlyAdded.creative : (newlyAdded?.all || []);
+  const newCreativeList = newlyAdded?.creative || [];
   const newCreativeCards = renderNewCards(newCreativeList);
   const newAllCards = renderNewCards(newlyAdded?.all || []);
   const newRefreshHref = `/?${tScope === 'all' ? 'trending=all&' : ''}${nScope === 'all' ? 'new=all&' : ''}${noJs ? 'nojs=1&' : ''}refresh=new`;
@@ -1333,7 +1504,7 @@ export function renderNewlyAddedSectionHtml(newlyAdded, {
         </span>
         <span class="chevron">▼</span>
       </summary>
-      <div class="home-card-grid" data-toggle-pane="new:creative"${nScope !== 'creative' ? ' hidden' : ''}>${newCreativeCards}</div>
+      <div class="home-card-grid" data-toggle-pane="new:creative"${nScope !== 'creative' ? ' hidden' : ''}>${newCreativeCards || '<p class="small-id" style="grid-column:1/-1;opacity:0.65;">No brand-new creative works in the latest 80 Wikidata edits yet (live stream listening…).</p>'}</div>
       <div class="home-card-grid" data-toggle-pane="new:all"${nScope !== 'all' ? ' hidden' : ''}>${newAllCards}</div>
       ${nextNewBefore ? `<div class="home-load-more-row"><a href="${escHtml(buildHomeHref({ newBefore: nextNewBefore }))}" class="home-load-more-btn" data-home-more="new" data-cursor="${escHtml(nextNewBefore)}">Load older additions ↓</a></div>` : ''}
     </details>

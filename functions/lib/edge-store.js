@@ -52,7 +52,7 @@ export function createEdgeStore(context) {
    * - `kvTtlSec`: omit or pass 0/null for immutable data that should never expire in KV;
    *   otherwise pass >= 60 seconds (Cloudflare KV minimum).
    */
-  async function putJson(key, value, { l1TtlSec = 86400, kvTtlSec = null } = {}) {
+  async function putJson(key, value, { l1TtlSec = 86400, kvTtlSec = null, l1Only = false } = {}) {
     const serialized = JSON.stringify(value);
     const ops = [];
     if (l1) {
@@ -64,7 +64,7 @@ export function createEdgeStore(context) {
       });
       ops.push(l1.put(l1Req(key), resp).catch(() => {}));
     }
-    if (kv) {
+    if (kv && !l1Only) {
       const opts = (kvTtlSec && kvTtlSec >= 60) ? { expirationTtl: kvTtlSec } : undefined;
       ops.push(kv.put(key, serialized, opts).catch(() => {}));
     }

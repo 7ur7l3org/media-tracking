@@ -49,13 +49,16 @@ export async function onRequestGet(context) {
       const val = url.searchParams.get('val') || '';
       const offset = Number(url.searchParams.get('offset')) || 0;
       const cap = Math.max(8, Math.min(250, Number(url.searchParams.get('limit')) || 24));
-      const res = await fetchRecentlyReleased({ sparql, fetchJson, period, val, offset, limit: cap, sliceCache });
+      const rawClasses = url.searchParams.get('classes') || '';
+      const classQids = rawClasses ? rawClasses.split(',').map(s => s.trim()).filter(s => /^Q\d+$/.test(s)) : [];
+      const res = await fetchRecentlyReleased({ sparql, fetchJson, period, val, offset, limit: cap, classQids, sliceCache });
       const html = (res.items || []).map(item => renderHomeCardHtml(item, { badgeText: item.date || '', timeZone })).join('');
       const ttl = res.window?.isCurrent ? 900 : 21600;
       return Response.json({
         section: 'released',
         count: res.items.length,
         limit: cap,
+        classQids: res.classQids || classQids,
         window: res.window,
         nextOffset: res.nextOffset,
         hasMore: res.hasMore,

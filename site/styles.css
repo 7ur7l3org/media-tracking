@@ -3025,6 +3025,79 @@ footer.git-info {
   accent-color: var(--accent);
   margin: 0;
 }
+.home-ont-branch {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+.home-ont-sub {
+  display: inline-block;
+}
+.home-ont-sub > summary {
+  cursor: pointer;
+  list-style: none;
+  padding: 0 0.22rem;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  font-size: 0.68rem;
+  color: var(--muted);
+}
+.home-ont-sub > summary::-webkit-details-marker {
+  display: none;
+}
+.home-ont-sub > summary:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.home-ont-kids {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.6rem;
+  padding: 0.28rem 0.45rem;
+  margin-top: 0.25rem;
+  border-left: 2px solid var(--border);
+  font-size: 0.72rem;
+}
+.home-ont-search-row {
+  margin-top: 0.5rem;
+  position: relative;
+}
+.home-ont-search-input {
+  width: 100%;
+  max-width: 360px;
+  padding: 0.28rem 0.5rem;
+  font-size: 0.76rem;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+}
+.home-ont-search-results {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 0.25rem;
+  max-width: 420px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 0.2rem;
+}
+.home-ont-pick {
+  text-align: left;
+  background: none;
+  border: none;
+  padding: 0.25rem 0.4rem;
+  font-size: 0.75rem;
+  color: var(--text);
+  cursor: pointer;
+  border-radius: 2px;
+}
+.home-ont-pick:hover {
+  background: var(--surface);
+  color: var(--accent);
+}
 
 .home-timeline-blocks {
   display: flex;
