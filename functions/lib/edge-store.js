@@ -1,0 +1,79 @@
+// functions/lib/edge-store.js
+// Two-tier edge cache:
+//   L1: Cloudflare `caches.default` (0ms per-colo RAM/disk, volatile LRU)
+//   L2: Cloudflare KV binding `env.YEW_CACHE` (durable, globally replicated, never randomly evicted)
+//
+// Gracefully falls back to L1-only when `env.YEW_CACHE` is not bound (e.g. local dev or before binding).
+
+const L1_ORIGIN = 'https://yew-edge-cache.internal/';
+
+export function createEdgeStore(context) {
+  const l1 = typeof caches !== 'undefined' ? caches.default : null;
+  const kv = context?.env?.YEW_CACHE || null;
+
+  const l1Req = (key) => new Request(`${L1_ORIGIN}${encodeURIComponent(key)}`, { method: 'GET' });
+
+  /**
+   * Read JSON value from L1 (caches.default) -> L2 (durable KV).
+   * Returns `{ value, tier: 'L1' | 'L2' | 'MISS' }`.
+   */
+  async function getJson(key, { l1TtlSec = 3600 } = {}) {
+    if (l1) {
+      try {
+        const hit = await l1.match(l1Req(key));
+        if (hit) {
+          return { value: await hit.json(), tier: 'L1' };
+        }
+      } catch {}
+    }
+    if (kv) {
+      try {
+        const val = await kv.get(key, 'json');
+        if (val !== null && val !== undefined) {
+          // Backfill L1 in the background so subsequent requests in this POP are ~0ms
+          if (l1 && context?.waitUntil) {
+            const resp = new Response(JSON.stringify(val), {
+              headers: {
+                'Content-Type': 'application/json; charset=utf-8',
+                'Cache-Control': `public, max-age=${l1TtlSec}`,
+              },
+            });
+            context.waitUntil(l1.put(l1Req(key), resp).catch(() => {}));
+          }
+          return { value: val, tier: 'L2-KV' };
+        }
+      } catch {}
+    }
+    return { value: null, tier: 'MISS' };
+  }
+
+  /**
+   * Write JSON value to both L1 (caches.default) and L2 (durable KV).
+   * - `kvTtlSec`: omit or pass 0/null for immutable data that should never expire in KV;
+   *   otherwise pass >= 60 seconds (Cloudflare KV minimum).
+   */
+  async function putJson(key, value, { l1TtlSec = 86400, kvTtlSec = null } = {}) {
+    const serialized = JSON.stringify(value);
+    const ops = [];
+    if (l1) {
+      const resp = new Response(serialized, {
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': `public, max-age=${l1TtlSec}`,
+        },
+      });
+      ops.push(l1.put(l1Req(key), resp).catch(() => {}));
+    }
+    if (kv) {
+      const opts = (kvTtlSec && kvTtlSec >= 60) ? { expirationTtl: kvTtlSec } : undefined;
+      ops.push(kv.put(key, serialized, opts).catch(() => {}));
+    }
+    await Promise.all(ops);
+  }
+
+  return {
+    hasKv: Boolean(kv),
+    getJson,
+    putJson,
+  };
+}

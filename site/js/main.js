@@ -394,6 +394,28 @@ async function navigateFromUrl() {
     if (!homeEl._togglesBound) {
       homeEl._togglesBound = true;
 
+      const applyFacetFilter = (sectionKey) => {
+        const sec = homeEl.querySelector(`[data-home-section="${sectionKey}"]`);
+        if (!sec) return;
+        const bar = sec.querySelector(`[data-facet-bar="${sectionKey}"]`);
+        if (!bar) return;
+        const boxes = Array.from(bar.querySelectorAll(`input[type="checkbox"][data-facet-section="${sectionKey}"]`));
+        const checked = new Set(boxes.filter(b => b.checked).map(b => b.getAttribute('data-facet-type') || ''));
+        const allChecked = checked.size === boxes.length;
+        const note = bar.querySelector('[data-facet-note]');
+        if (note) note.textContent = allChecked ? '' : ` · ${checked.size} of ${boxes.length} selected`;
+        const grids = sectionKey === 'released'
+          ? [sec.querySelector('[data-grid="released"]')]
+          : Array.from(sec.querySelectorAll('.home-card-grid'));
+        grids.forEach(g => {
+          if (!g) return;
+          g.querySelectorAll('a.home-card').forEach(card => {
+            const t = (card.getAttribute('data-item-type') || '').trim();
+            card.hidden = !allChecked && !checked.has(t);
+          });
+        });
+      };
+
       const rebuildFacetBar = (sectionKey) => {
         const sec = homeEl.querySelector(`[data-home-section="${sectionKey}"]`);
         if (!sec) return;
@@ -409,25 +431,39 @@ async function navigateFromUrl() {
           const t = (c.getAttribute('data-item-type') || '').trim();
           if (t) counts.set(t, (counts.get(t) || 0) + 1);
         }
-        const top = Array.from(counts.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 10);
+        const top = Array.from(counts.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 14);
         let bar = sec.querySelector(`[data-facet-bar="${sectionKey}"]`);
         if (top.length < 2) {
           if (bar) bar.remove();
           sec.querySelectorAll('a.home-card').forEach(c => { c.hidden = false; });
           return;
         }
+        const wasOpen = bar ? bar.hasAttribute('open') : false;
+        const prevUnchecked = new Set(
+          bar ? Array.from(bar.querySelectorAll('input[type="checkbox"]:not(:checked)')).map(b => b.getAttribute('data-facet-type')) : []
+        );
         if (!bar) {
-          bar = document.createElement('div');
-          bar.className = 'home-filter-bar';
+          bar = document.createElement('details');
+          bar.className = 'home-facets-details';
           bar.setAttribute('data-facet-bar', sectionKey);
           anchor.insertAdjacentElement('beforebegin', bar);
         }
+        if (wasOpen) bar.setAttribute('open', '');
         const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-        bar.innerHTML = `<span class="small-id">types in view:</span> ` + [
-          `<button type="button" class="home-facet-btn active" data-facet-section="${sectionKey}" data-facet-type="">all (${cards.length})</button>`,
-          ...top.map(([t, n]) => `<button type="button" class="home-facet-btn" data-facet-section="${sectionKey}" data-facet-type="${esc(t)}">${esc(t)} (${n})</button>`),
-        ].join(' · ');
-        sec.querySelectorAll('a.home-card').forEach(c => { c.hidden = false; });
+        const paramName = sectionKey === 'released' ? 'relType' : 'trendType';
+        const checks = top.map(([t, n]) =>
+          `<label class="home-facet-check"><input type="checkbox" name="${paramName}" value="${esc(t)}"${prevUnchecked.has(t) ? '' : ' checked'} data-facet-section="${sectionKey}" data-facet-type="${esc(t)}"><span>${esc(t)} <span class="small-id">(${n})</span></span></label>`
+        ).join('');
+        bar.innerHTML = `<summary class="home-facets-summary"><span>filter by type (${top.length})<span class="home-facets-active-note" data-facet-note></span></span><span class="chevron">▼</span></summary>
+          <form class="home-facets-form" method="GET" action="/" data-facet-form="${sectionKey}">
+            <div class="home-facets-actions">
+              <button type="button" class="home-facet-action-btn" data-facet-section="${sectionKey}" data-facet-action="all">select all</button>
+              <span class="small-id">·</span>
+              <button type="button" class="home-facet-action-btn" data-facet-section="${sectionKey}" data-facet-action="none">deselect all</button>
+            </div>
+            <div class="home-facets-checks">${checks}</div>
+          </form>`;
+        applyFacetFilter(sectionKey);
       };
 
       const loadTrendingTimeline = async (period, val, { append = false, limit = null, count = null } = {}) => {
@@ -567,8 +603,13 @@ async function navigateFromUrl() {
         } catch {}
       };
 
-      // Date picker input change (Trending day mode)
+      // Date picker & multi-select type facet checkboxes
       homeEl.addEventListener('change', (e) => {
+        const facetBox = e.target.closest('input[type="checkbox"][data-facet-section]');
+        if (facetBox) {
+          applyFacetFilter(facetBox.getAttribute('data-facet-section'));
+          return;
+        }
         const tPicker = e.target.closest('[data-trending-date-input]');
         if (tPicker && tPicker.value) { loadTrendingTimeline('day', tPicker.value, { count: 2 }); return; }
       });
@@ -718,26 +759,19 @@ SELECT DISTINCT ?item WHERE {
           setLiveUi();
           return;
         }
-        // Dynamic data-driven "types in view" facet filter (0ms client filter, zero hardcoded types!)
-        const facetBtn = e.target.closest('button[data-facet-section]');
-        if (facetBtn) {
+        // Multi-select type facet "select all" / "deselect all" actions
+        const facetAction = e.target.closest('button[data-facet-action]');
+        if (facetAction) {
           e.preventDefault();
-          const secKey = facetBtn.getAttribute('data-facet-section');
-          const wanted = facetBtn.getAttribute('data-facet-type') || '';
-          const sec = homeEl.querySelector(`[data-home-section="${secKey}"]`);
-          if (!sec) return;
-          sec.querySelectorAll(`button[data-facet-section="${secKey}"]`).forEach(b => {
-            b.classList.toggle('active', b === facetBtn);
-          });
-          const grids = secKey === 'released'
-            ? [sec.querySelector('[data-grid="released"]')]
-            : Array.from(sec.querySelectorAll('.home-card-grid'));
-          grids.forEach(g => {
-            if (!g) return;
-            g.querySelectorAll('a.home-card').forEach(card => {
-              card.hidden = Boolean(wanted && (card.getAttribute('data-item-type') || '') !== wanted);
+          const secKey = facetAction.getAttribute('data-facet-section');
+          const act = facetAction.getAttribute('data-facet-action');
+          const bar = homeEl.querySelector(`[data-facet-bar="${secKey}"]`);
+          if (bar) {
+            bar.querySelectorAll(`input[type="checkbox"][data-facet-section="${secKey}"]`).forEach(box => {
+              box.checked = (act === 'all');
             });
-          });
+            applyFacetFilter(secKey);
+          }
           return;
         }
         // All Releases period / prev-next / batch-size knob

@@ -2955,6 +2955,77 @@ footer.git-info {
   margin-top: 0.12rem;
 }
 
+.home-facets-details {
+  margin: 0.35rem 0 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--surface);
+}
+.home-facets-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.32rem 0.55rem;
+  font-size: 0.76rem;
+  color: var(--muted);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+.home-facets-summary::-webkit-details-marker {
+  display: none;
+}
+.home-facets-details[open] > .home-facets-summary .chevron {
+  transform: rotate(180deg);
+}
+.home-facets-active-note {
+  color: var(--accent);
+  font-weight: 500;
+}
+.home-facets-form {
+  padding: 0.35rem 0.55rem 0.55rem;
+  border-top: 1px solid var(--border);
+}
+.home-facets-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 0.4rem;
+  font-size: 0.74rem;
+}
+.home-facet-action-btn,
+.home-facet-apply {
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  padding: 0.1rem 0.4rem;
+  font-size: 0.72rem;
+  color: var(--muted);
+  cursor: pointer;
+}
+.home-facet-action-btn:hover,
+.home-facet-apply:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.home-facets-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.75rem;
+  font-size: 0.76rem;
+}
+.home-facet-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  cursor: pointer;
+  color: var(--text);
+}
+.home-facet-check input[type="checkbox"] {
+  accent-color: var(--accent);
+  margin: 0;
+}
+
 .home-timeline-blocks {
   display: flex;
   flex-direction: column;

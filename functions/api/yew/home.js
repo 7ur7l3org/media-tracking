@@ -6,6 +6,7 @@
 
 import { createTransport } from '../../../site/js/yew/transport.js';
 import { createSparqlClient } from '../../../site/js/yew/sparql.js';
+import { createEdgeStore } from '../../lib/edge-store.js';
 import {
   fetchRecentlyReleased,
   fetchWikipediaTrending,
@@ -35,7 +36,12 @@ export async function onRequestGet(context) {
     return res.json();
   };
 
-  const cache = typeof caches !== 'undefined' ? caches.default : null;
+  const store = createEdgeStore(context);
+  const sliceCache = {
+    get: (k, opts) => store.getJson(k, opts),
+    put: (k, v, opts) => store.putJson(k, v, opts),
+    waitUntil: (p) => context.waitUntil(p),
+  };
 
   try {
     if (section === 'released') {
@@ -43,15 +49,10 @@ export async function onRequestGet(context) {
       const val = url.searchParams.get('val') || '';
       const offset = Number(url.searchParams.get('offset')) || 0;
       const cap = Math.max(8, Math.min(250, Number(url.searchParams.get('limit')) || 24));
-      const cacheKey = new Request(`https://yew-edge-cache.internal/home-released/v3/${period}/${val || 'current'}/${offset}/${cap}`, { method: 'GET' });
-      if (cache) {
-        const hit = await cache.match(cacheKey);
-        if (hit) return hit;
-      }
-      const res = await fetchRecentlyReleased({ sparql, fetchJson, period, val, offset, limit: cap });
+      const res = await fetchRecentlyReleased({ sparql, fetchJson, period, val, offset, limit: cap, sliceCache });
       const html = (res.items || []).map(item => renderHomeCardHtml(item, { badgeText: item.date || '', timeZone })).join('');
-      const ttl = res.window?.isCurrent ? 1800 : 21600;
-      const resp = Response.json({
+      const ttl = res.window?.isCurrent ? 900 : 21600;
+      return Response.json({
         section: 'released',
         count: res.items.length,
         limit: cap,
@@ -59,9 +60,7 @@ export async function onRequestGet(context) {
         nextOffset: res.nextOffset,
         hasMore: res.hasMore,
         html,
-      }, { headers: { 'Cache-Control': `public, max-age=${ttl}` } });
-      if (cache) context.waitUntil(cache.put(cacheKey, resp.clone()));
-      return resp;
+      }, { headers: { 'Cache-Control': `public, max-age=${ttl}`, 'X-Yew-Cache-Tier': res._cacheTier || 'MISS' } });
     }
 
     if (section === 'trending') {
@@ -74,16 +73,12 @@ export async function onRequestGet(context) {
       const excludeQids = rawExcl
         ? new Set(rawExcl.split(',').map(s => s.trim()).filter(s => /^Q\d+$/.test(s)).slice(0, 250))
         : null;
-      const cacheKey = new Request(`https://yew-edge-cache.internal/home-trending/v5/${period}/${val || 'latest'}/${count}/${cap}/${scope}`, { method: 'GET' });
-      if (cache && val && !excludeQids) {
-        const hit = await cache.match(cacheKey);
-        if (hit) return hit;
-      }
-      const timeline = await fetchWikipediaTrendingTimeline({ sparql, fetchJson, period, val, limit: cap, count, excludeQids });
+      const timeline = await fetchWikipediaTrendingTimeline({ sparql, fetchJson, period, val, limit: cap, count, excludeQids, sliceCache });
       const blocksHtml = (timeline.blocks || []).map(b => renderTrendingBlockHtml(b, { trendingScope: scope, timeZone })).join('');
       const isCurrentAny = (timeline.blocks || []).some(b => b?.window?.isCurrent);
-      const ttl = isCurrentAny ? 1800 : 2592000; // 30 days for immutable historical months/quarters/years!
-      const resp = Response.json({
+      const ttl = isCurrentAny ? 900 : 2592000;
+      const tiers = (timeline.blocks || []).map(b => b._cacheTier || 'MISS').join(',');
+      return Response.json({
         section: 'trending',
         period: timeline.period,
         limit: cap,
@@ -93,9 +88,7 @@ export async function onRequestGet(context) {
         sinceLabel: timeline.sinceLabel || '',
         blockCount: (timeline.blocks || []).length,
         blocksHtml,
-      }, { headers: { 'Cache-Control': excludeQids ? 'private, max-age=300' : `public, max-age=${ttl}` } });
-      if (cache && val && !excludeQids) context.waitUntil(cache.put(cacheKey, resp.clone()));
-      return resp;
+      }, { headers: { 'Cache-Control': excludeQids ? 'private, max-age=300' : `public, max-age=${ttl}`, 'X-Yew-Cache-Tier': tiers } });
     }
 
     if (section === 'new') {

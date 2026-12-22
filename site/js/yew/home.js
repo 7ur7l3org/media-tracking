@@ -340,20 +340,24 @@ export async function fetchRecentlyReleased({
   val = '',
   offset = 0,
   limit = 24,
+  sliceCache = null,
+  forceRefresh = false,
 } = {}) {
   const win = resolveCalendarWindow(period, val);
   if (!sparql?.select) return { items: [], window: win, nextOffset: 0, hasMore: false };
 
   const cap = Math.max(8, Math.min(250, Number(limit) || 24));
   const off = Math.max(0, Number(offset) || 0);
-  const fromIso = `${win.startIso}T00:00:00Z`;
-  const toIso = `${win.endIso}T23:59:59Z`;
+  const cacheKey = `home:rel:v1:${win.period}:${win.val || 'feed'}:${off}:${cap}`;
 
-  const dateFilter = win.period === 'feed'
-    ? `FILTER(?date <= "${toIso}"^^xsd:dateTime)`
-    : `FILTER(?date >= "${fromIso}"^^xsd:dateTime && ?date <= "${toIso}"^^xsd:dateTime)`;
+  const computeLive = async () => {
+    const fromIso = `${win.startIso}T00:00:00Z`;
+    const toIso = `${win.endIso}T23:59:59Z`;
+    const dateFilter = win.period === 'feed'
+      ? `FILTER(?date <= "${toIso}"^^xsd:dateTime)`
+      : `FILTER(?date >= "${fromIso}"^^xsd:dateTime && ?date <= "${toIso}"^^xsd:dateTime)`;
 
-  const query = `
+    const query = `
 PREFIX schema: <http://schema.org/>
 SELECT ?item (MAX(?date) AS ?maxDate) (SAMPLE(?p31Label) AS ?typeLabel) (SAMPLE(?article) AS ?enArticle) (GROUP_CONCAT(DISTINCT ?gLabel; SEPARATOR="||") AS ?genreStr) WHERE {
   ?item wdt:P577 ?date .
@@ -370,53 +374,73 @@ ORDER BY DESC(?maxDate) DESC(?item)
 OFFSET ${off}
 LIMIT ${cap + 1}`;
 
-  const { bindings } = await sparql.select(query);
-  const rows = (bindings || []).slice(0, cap);
-  const hasMore = (bindings || []).length > cap;
-  const list = rows
-    .map(b => {
-      const artUrl = b.enArticle?.value || '';
-      const rawTitle = artUrl.includes('/wiki/') ? artUrl.split('/wiki/')[1] : '';
-      let enTitle = '';
-      try { enTitle = decodeURIComponent(rawTitle).replace(/_/g, ' '); } catch { enTitle = rawTitle.replace(/_/g, ' '); }
-      const genres = (b.genreStr?.value || '').split('||').map(s => s.trim()).filter(Boolean).slice(0, 3);
+    const { bindings } = await sparql.select(query);
+    const rows = (bindings || []).slice(0, cap);
+    const hasMore = (bindings || []).length > cap;
+    const list = rows
+      .map(b => {
+        const artUrl = b.enArticle?.value || '';
+        const rawTitle = artUrl.includes('/wiki/') ? artUrl.split('/wiki/')[1] : '';
+        let enTitle = '';
+        try { enTitle = decodeURIComponent(rawTitle).replace(/_/g, ' '); } catch { enTitle = rawTitle.replace(/_/g, ' '); }
+        const genres = (b.genreStr?.value || '').split('||').map(s => s.trim()).filter(Boolean).slice(0, 3);
+        return {
+          qid: b.item?.value?.split('/').pop() || '',
+          date: (b.maxDate?.value || '').slice(0, 10),
+          type: b.typeLabel?.value || '',
+          enTitle,
+          genres,
+        };
+      })
+      .filter(x => /^Q\d+$/.test(x.qid));
+
+    const enTitles = list.map(x => x.enTitle).filter(Boolean);
+    const [ents, thumbs] = await Promise.all([
+      fetchEntitiesBatch(list.map(x => x.qid), 'labels|descriptions|claims', fetchJson),
+      fetchWikiThumbsBatch(enTitles, fetchJson),
+    ]);
+
+    const items = list.map(x => {
+      const e = ents[x.qid] || {};
+      const label = pickAnyLabel(e.labels, x.enTitle || x.qid);
+      const description = pickAnyLabel(e.descriptions, '');
+      const year = extractEntityYear(e) || (x.date ? x.date.slice(0, 4) : '');
+      const slug = buildEntitySlug(label, year);
+      const path = formatEntityPath(x.qid, { slug });
       return {
-        qid: b.item?.value?.split('/').pop() || '',
-        date: (b.maxDate?.value || '').slice(0, 10),
-        type: b.typeLabel?.value || '',
-        enTitle,
-        genres,
+        qid: x.qid,
+        label,
+        description,
+        path,
+        date: x.date,
+        type: x.type || '',
+        extent: extractExtentText(e),
+        genres: x.genres,
+        thumbUrl: thumbs[x.enTitle] || '',
       };
-    })
-    .filter(x => /^Q\d+$/.test(x.qid));
+    });
 
-  const enTitles = list.map(x => x.enTitle).filter(Boolean);
-  const [ents, thumbs] = await Promise.all([
-    fetchEntitiesBatch(list.map(x => x.qid), 'labels|descriptions|claims', fetchJson),
-    fetchWikiThumbsBatch(enTitles, fetchJson),
-  ]);
+    const result = { items, window: win, nextOffset: off + items.length, hasMore, _cachedAt: Date.now() };
+    if (sliceCache && items.length > 0) {
+      await sliceCache.put(cacheKey, result, { l1TtlSec: win.isCurrent ? 1800 : 86400, kvTtlSec: 7 * 86400 });
+    }
+    return result;
+  };
 
-  const items = list.map(x => {
-    const e = ents[x.qid] || {};
-    const label = pickAnyLabel(e.labels, x.enTitle || x.qid);
-    const description = pickAnyLabel(e.descriptions, '');
-    const year = extractEntityYear(e) || (x.date ? x.date.slice(0, 4) : '');
-    const slug = buildEntitySlug(label, year);
-    const path = formatEntityPath(x.qid, { slug });
-    return {
-      qid: x.qid,
-      label,
-      description,
-      path,
-      date: x.date,
-      type: x.type || '',
-      extent: extractExtentText(e),
-      genres: x.genres,
-      thumbUrl: thumbs[x.enTitle] || '',
-    };
-  });
+  if (sliceCache && !forceRefresh) {
+    const { value, tier } = await sliceCache.get(cacheKey, { l1TtlSec: win.isCurrent ? 1800 : 86400 });
+    if (value && Array.isArray(value.items)) {
+      const ageMs = value._cachedAt ? Date.now() - value._cachedAt : Infinity;
+      const staleAfter = win.isCurrent ? 15 * 60_000 : 6 * 3600_000;
+      if (ageMs > staleAfter && sliceCache.waitUntil) {
+        sliceCache.waitUntil(computeLive().catch(() => {}));
+      }
+      return { ...value, _cacheTier: tier };
+    }
+  }
 
-  return { items, window: win, nextOffset: off + items.length, hasMore };
+  const live = await computeLive();
+  return { ...live, _cacheTier: 'MISS' };
 }
 
 async function fetchTopArticlesForPeriod(win, fetchJson) {
@@ -542,6 +566,8 @@ export async function fetchWikipediaTrending({
   limit = 12,
   offset = 0,
   excludeQids = null,
+  sliceCache = null,
+  forceRefresh = false,
 } = {}) {
   const cap = Math.max(8, Math.min(100, Number(limit) || 12));
   const off = Math.max(0, Number(offset) || 0);
@@ -550,46 +576,81 @@ export async function fetchWikipediaTrending({
   const p = (period === 'day' || period === 'month' || period === 'quarter' || period === 'year') ? period : 'month';
   const initWin = resolveCalendarWindow(p, val, { minDate: '2015-07-01', maxDate: yesterdayIso, completedMonthOnly: p === 'quarter' || p === 'year' });
 
-  const { articles: filtered, window: win } = await fetchTopArticlesForPeriod(initWin, fetchJson);
-  if (!filtered.length) {
-    return { window: win, date: win.val, creative: [], all: [], carryover: {}, sinceLabel: shortPeriodLabel(win), limit: cap, scanSpan: 0, totalPool: 0, scannedTo: 0, hasMore: false, nextOffset: 0 };
-  }
+  // Cache the raw unfiltered upstream slice per (period, val, poolCap) — immutable past periods live forever in KV!
+  const poolCap = Math.max(cap, excl.size > 0 ? Math.min(60, cap + 16) : cap);
+  const cacheKey = `home:trend:v1:${initWin.period}:${initWin.val}:${poolCap}`;
 
-  // Scan enough top-1,000 ranks to yield ~cap unique creative works even after excluding already-shown QIDs
-  const scanSpan = Math.min(350, Math.max(96, (cap + Math.min(24, excl.size)) * 4));
-  const windowArticles = filtered.slice(off, off + scanSpan);
-  const scannedTo = Math.min(filtered.length, off + windowArticles.length);
-  const hasMore = scannedTo < filtered.length;
-
-  const qidByArticle = {};
-  const thumbByArticle = {};
-  const artBatches = [];
-  for (let i = 0; i < windowArticles.length; i += 50) artBatches.push(windowArticles.slice(i, i + 50));
-  await Promise.all(artBatches.map(async (batch) => {
-    const titles = batch.map(a => a.article).join('|');
-    const url = `https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&prop=pageprops|pageimages&ppprop=wikibase_item&piprop=thumbnail&pithumbsize=320&pilicense=any&titles=${encodeURIComponent(titles)}`;
-    try {
-      const res = await fetchJson(url, 10000);
-      for (const p of Object.values(res?.query?.pages || {})) {
-        const key = (p.title || '').replace(/ /g, '_');
-        const qid = p?.pageprops?.wikibase_item;
-        if (key && qid && /^Q\d+$/.test(qid)) {
-          qidByArticle[key] = qid;
-          if (p?.thumbnail?.source) thumbByArticle[key] = p.thumbnail.source;
+  const applyExclude = (rawBlock) => {
+    if (!excl.size) {
+      return {
+        ...rawBlock,
+        creative: (rawBlock.creative || []).slice(0, cap),
+        all: (rawBlock.all || []).slice(0, cap),
+        carryover: {},
+        limit: cap,
+      };
+    }
+    const carryover = {};
+    const filterList = (list) => {
+      const out = [];
+      for (const item of (list || [])) {
+        if (excl.has(item.qid)) {
+          if (!carryover[item.qid]) carryover[item.qid] = item.views || 0;
+          continue;
         }
+        if (out.length < cap) out.push({ ...item, cumViews: item.views || 0, sinceLabel: '' });
       }
-    } catch {}
-  }));
+      return out;
+    };
+    return {
+      ...rawBlock,
+      creative: filterList(rawBlock.creative),
+      all: filterList(rawBlock.all),
+      carryover,
+      limit: cap,
+    };
+  };
 
-  const allQids = Array.from(new Set(Object.values(qidByArticle)));
-  const cwTypes = new Map();
-  const genresByQid = new Map();
-  const excluded = new Set();
+  const computeLive = async () => {
+    const { articles: filtered, window: win } = await fetchTopArticlesForPeriod(initWin, fetchJson);
+    if (!filtered.length) {
+      return { window: win, date: win.val, creative: [], all: [], carryover: {}, sinceLabel: shortPeriodLabel(win), limit: poolCap, scanSpan: 0, totalPool: 0, scannedTo: 0, hasMore: false, nextOffset: 0, _cachedAt: Date.now() };
+    }
 
-  if (sparql?.select && allQids.length) {
-    try {
-      const vals = allQids.map(q => `wd:${q}`).join(' ');
-      const query = `
+    const scanSpan = Math.min(350, Math.max(96, poolCap * 4));
+    const windowArticles = filtered.slice(off, off + scanSpan);
+    const scannedTo = Math.min(filtered.length, off + windowArticles.length);
+    const hasMore = scannedTo < filtered.length;
+
+    const qidByArticle = {};
+    const thumbByArticle = {};
+    const artBatches = [];
+    for (let i = 0; i < windowArticles.length; i += 50) artBatches.push(windowArticles.slice(i, i + 50));
+    await Promise.all(artBatches.map(async (batch) => {
+      const titles = batch.map(a => a.article).join('|');
+      const url = `https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&prop=pageprops|pageimages&ppprop=wikibase_item&piprop=thumbnail&pithumbsize=320&pilicense=any&titles=${encodeURIComponent(titles)}`;
+      try {
+        const res = await fetchJson(url, 10000);
+        for (const p of Object.values(res?.query?.pages || {})) {
+          const key = (p.title || '').replace(/ /g, '_');
+          const qid = p?.pageprops?.wikibase_item;
+          if (key && qid && /^Q\d+$/.test(qid)) {
+            qidByArticle[key] = qid;
+            if (p?.thumbnail?.source) thumbByArticle[key] = p.thumbnail.source;
+          }
+        }
+      } catch {}
+    }));
+
+    const allQids = Array.from(new Set(Object.values(qidByArticle)));
+    const cwTypes = new Map();
+    const genresByQid = new Map();
+    const excluded = new Set();
+
+    if (sparql?.select && allQids.length) {
+      try {
+        const vals = allQids.map(q => `wd:${q}`).join(' ');
+        const query = `
 SELECT DISTINCT ?item ?p31Label ?gLabel ?isExcl WHERE {
   VALUES ?item { ${vals} }
   OPTIONAL {
@@ -607,78 +668,108 @@ SELECT DISTINCT ?item ?p31Label ?gLabel ?isExcl WHERE {
     ?g rdfs:label ?gLabel . FILTER(LANG(?gLabel) = "en")
   }
 }`;
-      const { bindings } = await sparql.select(query);
-      for (const b of (bindings || [])) {
-        const q = b.item?.value?.split('/').pop();
-        if (!q) continue;
-        if (b.isExcl?.value === '1') excluded.add(q);
-        const lbl = b.p31Label?.value || '';
-        if (lbl) {
-          if (!cwTypes.has(q)) cwTypes.set(q, []);
-          if (!cwTypes.get(q).includes(lbl)) cwTypes.get(q).push(lbl);
+        const { bindings } = await sparql.select(query);
+        for (const b of (bindings || [])) {
+          const q = b.item?.value?.split('/').pop();
+          if (!q) continue;
+          if (b.isExcl?.value === '1') excluded.add(q);
+          const lbl = b.p31Label?.value || '';
+          if (lbl) {
+            if (!cwTypes.has(q)) cwTypes.set(q, []);
+            if (!cwTypes.get(q).includes(lbl)) cwTypes.get(q).push(lbl);
+          }
+          const gl = b.gLabel?.value || '';
+          if (gl) {
+            if (!genresByQid.has(q)) genresByQid.set(q, []);
+            const arr = genresByQid.get(q);
+            if (arr.length < 3 && !arr.includes(gl)) arr.push(gl);
+          }
         }
-        const gl = b.gLabel?.value || '';
-        if (gl) {
-          if (!genresByQid.has(q)) genresByQid.set(q, []);
-          const arr = genresByQid.get(q);
-          if (arr.length < 3 && !arr.includes(gl)) arr.push(gl);
-        }
+      } catch {}
+    }
+
+    const creative = [];
+    const all = [];
+    const seenC = new Set();
+    const seenA = new Set();
+
+    for (const a of windowArticles) {
+      const qid = qidByArticle[a.article];
+      if (!qid || excluded.has(qid)) continue;
+      const title = a.article.replace(/_/g, ' ');
+      const item = {
+        qid,
+        label: title,
+        description: '',
+        path: formatEntityPath(qid, { slug: buildEntitySlug(title) }),
+        views: a.views,
+        viewsText: formatViews(a.views),
+        cumViews: a.views,
+        sinceLabel: '',
+        type: (cwTypes.get(qid) || [])[0] || '',
+        extent: '',
+        genres: genresByQid.get(qid) || [],
+        thumbUrl: thumbByArticle[a.article] || '',
+      };
+      if (!seenA.has(qid) && all.length < poolCap) {
+        seenA.add(qid);
+        all.push(item);
       }
-    } catch {}
-  }
-
-  const creative = [];
-  const all = [];
-  const carryover = {};
-  const seenC = new Set();
-  const seenA = new Set();
-
-  for (const a of windowArticles) {
-    const qid = qidByArticle[a.article];
-    if (!qid || excluded.has(qid)) continue;
-    if (excl.has(qid)) {
-      if (!carryover[qid]) carryover[qid] = a.views;
-      continue;
+      if (cwTypes.has(qid) && !seenC.has(qid) && creative.length < poolCap) {
+        seenC.add(qid);
+        creative.push({ ...item });
+      }
+      if (all.length >= poolCap && creative.length >= poolCap) break;
     }
-    const title = a.article.replace(/_/g, ' ');
-    const item = {
-      qid,
-      label: title,
-      description: '',
-      path: formatEntityPath(qid, { slug: buildEntitySlug(title) }),
-      views: a.views,
-      viewsText: formatViews(a.views),
-      cumViews: a.views,
-      sinceLabel: '',
-      type: (cwTypes.get(qid) || [])[0] || '',
-      extent: '',
-      genres: genresByQid.get(qid) || [],
-      thumbUrl: thumbByArticle[a.article] || '',
+
+    const visibleQids = Array.from(new Set([...creative.map(x => x.qid), ...all.map(x => x.qid)]));
+    const ents = await fetchEntitiesBatch(visibleQids, 'descriptions|claims', fetchJson);
+    for (const list of [creative, all]) {
+      for (const item of list) {
+        const e = ents[item.qid];
+        if (!e) continue;
+        item.description = pickAnyLabel(e.descriptions, '');
+        item.extent = extractExtentText(e);
+      }
+    }
+
+    const rawResult = {
+      window: win,
+      date: win.val,
+      creative,
+      all,
+      sinceLabel: shortPeriodLabel(win),
+      limit: poolCap,
+      scanSpan,
+      totalPool: filtered.length,
+      scannedTo,
+      hasMore,
+      nextOffset: scannedTo,
+      _cachedAt: Date.now(),
     };
-    if (!seenA.has(qid) && all.length < cap) {
-      seenA.add(qid);
-      all.push(item);
+    if (sliceCache && off === 0 && (creative.length > 0 || all.length > 0)) {
+      // Past completed periods are 100% immutable -> cache forever in KV (no expirationTtl)!
+      const kvTtlSec = win.isCurrent ? 7 * 86400 : null;
+      const l1TtlSec = win.isCurrent ? 1800 : 2592000;
+      await sliceCache.put(cacheKey, rawResult, { l1TtlSec, kvTtlSec });
     }
-    if (cwTypes.has(qid) && !seenC.has(qid) && creative.length < cap) {
-      seenC.add(qid);
-      creative.push({ ...item });
+    return rawResult;
+  };
+
+  if (sliceCache && off === 0 && !(forceRefresh && initWin.isCurrent)) {
+    const { value, tier } = await sliceCache.get(cacheKey, { l1TtlSec: initWin.isCurrent ? 1800 : 2592000 });
+    if (value && (Array.isArray(value.creative) || Array.isArray(value.all))) {
+      // Only background-revalidate current incomplete periods; past periods are immutable!
+      if (initWin.isCurrent && sliceCache.waitUntil) {
+        const ageMs = value._cachedAt ? Date.now() - value._cachedAt : Infinity;
+        if (ageMs > 15 * 60_000) sliceCache.waitUntil(computeLive().catch(() => {}));
+      }
+      return { ...applyExclude(value), _cacheTier: tier };
     }
-    if (all.length >= cap && creative.length >= cap) break;
   }
 
-  // Single parallel batch for descriptions + extent (genres already came from QLever!)
-  const visibleQids = Array.from(new Set([...creative.map(x => x.qid), ...all.map(x => x.qid)]));
-  const ents = await fetchEntitiesBatch(visibleQids, 'descriptions|claims', fetchJson);
-  for (const list of [creative, all]) {
-    for (const item of list) {
-      const e = ents[item.qid];
-      if (!e) continue;
-      item.description = pickAnyLabel(e.descriptions, '');
-      item.extent = extractExtentText(e);
-    }
-  }
-
-  return { window: win, date: win.val, creative, all, carryover, sinceLabel: shortPeriodLabel(win), limit: cap, scanSpan, totalPool: filtered.length, scannedTo, hasMore, nextOffset: scannedTo };
+  const liveRaw = await computeLive();
+  return { ...applyExclude(liveRaw), _cacheTier: 'MISS' };
 }
 
 /**
@@ -695,6 +786,8 @@ export async function fetchWikipediaTrendingTimeline({
   limit = 12,
   count = 2,
   excludeQids = null,
+  sliceCache = null,
+  forceRefresh = false,
 } = {}) {
   const yesterdayIso = new Date(Date.now() - 86400_000).toISOString().slice(0, 10);
   const p = (period === 'day' || period === 'month' || period === 'quarter' || period === 'year') ? period : 'month';
@@ -714,6 +807,8 @@ export async function fetchWikipediaTrendingTimeline({
       val: w.val,
       limit: idx === 0 ? limit : limit + 12, // overfetch older blocks so dedup still fills a full `limit`
       excludeQids: idx === 0 ? excludeQids : null,
+      sliceCache,
+      forceRefresh,
     }).catch(() => ({
       window: w,
       date: w.val,
@@ -779,31 +874,33 @@ export async function fetchWikipediaTrendingTimeline({
   };
 }
 
-export async function fetchNewlyAdded({ sparql, fetchJson, beforeTs = '', limit = 12 } = {}) {
+export async function fetchNewlyAdded({ sparql, fetchJson, beforeTs = '', limit = 12, sliceCache = null, forceRefresh = false } = {}) {
   const cap = Math.max(6, Math.min(30, Number(limit) || 12));
-  const startParam = beforeTs ? `&rcstart=${encodeURIComponent(beforeTs)}` : '';
-  const rc = await fetchJson(
-    `https://www.wikidata.org/w/api.php?action=query&list=recentchanges&rctype=new&rcnamespace=0&rclimit=80${startParam}&format=json&origin=*`,
-    6000
-  );
-  const recentItems = (rc?.query?.recentchanges || [])
-    .filter(x => x?.title && /^Q\d+$/.test(x.title));
-  const tsByQid = new Map();
-  const orderedQids = [];
-  for (const x of recentItems) {
-    if (beforeTs && x.timestamp === beforeTs) continue;
-    if (!tsByQid.has(x.title)) {
-      tsByQid.set(x.title, x.timestamp || '');
-      orderedQids.push(x.title);
-    }
-  }
+  const cacheKey = `home:new:v1:latest:${cap}`;
 
-  // Fast single-hop P31 check on the 80 newest QIDs (avoids slow 4x P279* FILTER NOT EXISTS on QLever!)
-  const cwTypeByQid = new Map();
-  if (sparql?.select && orderedQids.length) {
-    try {
-      const vals = orderedQids.map(q => `wd:${q}`).join(' ');
-      const { bindings } = await sparql.select(`
+  const computeLive = async () => {
+    const startParam = beforeTs ? `&rcstart=${encodeURIComponent(beforeTs)}` : '';
+    const rc = await fetchJson(
+      `https://www.wikidata.org/w/api.php?action=query&list=recentchanges&rctype=new&rcnamespace=0&rclimit=80${startParam}&format=json&origin=*`,
+      6000
+    );
+    const recentItems = (rc?.query?.recentchanges || [])
+      .filter(x => x?.title && /^Q\d+$/.test(x.title));
+    const tsByQid = new Map();
+    const orderedQids = [];
+    for (const x of recentItems) {
+      if (beforeTs && x.timestamp === beforeTs) continue;
+      if (!tsByQid.has(x.title)) {
+        tsByQid.set(x.title, x.timestamp || '');
+        orderedQids.push(x.title);
+      }
+    }
+
+    const cwTypeByQid = new Map();
+    if (sparql?.select && orderedQids.length) {
+      try {
+        const vals = orderedQids.map(q => `wd:${q}`).join(' ');
+        const { bindings } = await sparql.select(`
 SELECT DISTINCT ?item ?p31 ?p31Label WHERE {
   VALUES ?item { ${vals} }
   ?item wdt:P31 ?p31 .
@@ -811,47 +908,66 @@ SELECT DISTINCT ?item ?p31 ?p31Label WHERE {
   ?p31 wdt:P279* wd:Q17537576 .
   OPTIONAL { ?p31 rdfs:label ?p31Label . FILTER(LANG(?p31Label) = "en") }
 }`);
-      for (const b of (bindings || [])) {
-        const q = b.item?.value?.split('/').pop();
-        if (q && !cwTypeByQid.has(q)) cwTypeByQid.set(q, b.p31Label?.value || '');
-      }
-    } catch {}
-  }
+        for (const b of (bindings || [])) {
+          const q = b.item?.value?.split('/').pop();
+          if (q && !cwTypeByQid.has(q)) cwTypeByQid.set(q, b.p31Label?.value || '');
+        }
+      } catch {}
+    }
 
-  const cwQids = orderedQids.filter(q => cwTypeByQid.has(q)).slice(0, cap + 4);
-  const allCandidateQids = orderedQids.slice(0, cap + 12);
-  const needQids = Array.from(new Set([...cwQids, ...allCandidateQids]));
-  const ents = await fetchEntitiesBatch(needQids, 'labels|descriptions|claims|sitelinks', fetchJson);
-  const enTitles = needQids.map(q => ents[q]?.sitelinks?.enwiki?.title).filter(Boolean);
-  const thumbs = enTitles.length ? await fetchWikiThumbsBatch(enTitles, fetchJson) : {};
+    const cwQids = orderedQids.filter(q => cwTypeByQid.has(q)).slice(0, cap + 4);
+    const allCandidateQids = orderedQids.slice(0, cap + 12);
+    const needQids = Array.from(new Set([...cwQids, ...allCandidateQids]));
+    const ents = await fetchEntitiesBatch(needQids, 'labels|descriptions|claims|sitelinks', fetchJson);
+    const enTitles = needQids.map(q => ents[q]?.sitelinks?.enwiki?.title).filter(Boolean);
+    const thumbs = enTitles.length ? await fetchWikiThumbsBatch(enTitles, fetchJson) : {};
 
-  const buildItem = (qid) => {
-    const e = ents[qid];
-    if (!e || e.missing !== undefined) return null;
-    const label = pickAnyLabel(e.labels, '');
-    if (!label) return null;
-    const description = pickAnyLabel(e.descriptions, '');
-    const year = extractEntityYear(e);
-    const enTitle = e.sitelinks?.enwiki?.title || '';
-    return {
-      qid,
-      label,
-      description,
-      type: cwTypeByQid.get(qid) || '',
-      extent: extractExtentText(e),
-      genres: [],
-      timestamp: tsByQid.get(qid) || '',
-      thumbUrl: thumbs[enTitle] || '',
-      path: formatEntityPath(qid, { slug: buildEntitySlug(label, year) }),
+    const buildItem = (qid) => {
+      const e = ents[qid];
+      if (!e || e.missing !== undefined) return null;
+      const label = pickAnyLabel(e.labels, '');
+      if (!label) return null;
+      const description = pickAnyLabel(e.descriptions, '');
+      const year = extractEntityYear(e);
+      const enTitle = e.sitelinks?.enwiki?.title || '';
+      return {
+        qid,
+        label,
+        description,
+        type: cwTypeByQid.get(qid) || '',
+        extent: extractExtentText(e),
+        genres: [],
+        timestamp: tsByQid.get(qid) || '',
+        thumbUrl: thumbs[enTitle] || '',
+        path: formatEntityPath(qid, { slug: buildEntitySlug(label, year) }),
+      };
     };
+
+    const creative = cwQids.map(buildItem).filter(Boolean).slice(0, cap);
+    const all = allCandidateQids.map(buildItem).filter(Boolean).slice(0, cap);
+    await hydrateGenresOnItems([...creative, ...all], ents, fetchJson);
+
+    const oldestTs = recentItems.length ? (recentItems[recentItems.length - 1].timestamp || '') : '';
+    const result = { creative, all, nextBeforeTs: oldestTs, _cachedAt: Date.now() };
+    if (sliceCache && !beforeTs && (creative.length > 0 || all.length > 0)) {
+      await sliceCache.put(cacheKey, result, { l1TtlSec: 300, kvTtlSec: 3600 });
+    }
+    return result;
   };
 
-  const creative = cwQids.map(buildItem).filter(Boolean).slice(0, cap);
-  const all = allCandidateQids.map(buildItem).filter(Boolean).slice(0, cap);
-  await hydrateGenresOnItems([...creative, ...all], ents, fetchJson);
+  if (sliceCache && !beforeTs && !forceRefresh) {
+    const { value, tier } = await sliceCache.get(cacheKey, { l1TtlSec: 300 });
+    if (value && (Array.isArray(value.creative) || Array.isArray(value.all))) {
+      const ageMs = value._cachedAt ? Date.now() - value._cachedAt : Infinity;
+      if (ageMs > 2 * 60_000 && sliceCache.waitUntil) {
+        sliceCache.waitUntil(computeLive().catch(() => {}));
+      }
+      return { ...value, _cacheTier: tier };
+    }
+  }
 
-  const oldestTs = recentItems.length ? (recentItems[recentItems.length - 1].timestamp || '') : '';
-  return { creative, all, nextBeforeTs: oldestTs };
+  const live = await computeLive();
+  return { ...live, _cacheTier: 'MISS' };
 }
 
 export async function fetchHomeBundle({
@@ -917,7 +1033,7 @@ function typographicHue(seed) {
   return h;
 }
 
-export function renderHomeCardHtml(item, { badgeText = '', timeZone = 'UTC' } = {}) {
+export function renderHomeCardHtml(item, { badgeText = '', timeZone = 'UTC', hidden = false } = {}) {
   const metaBits = [item.type, item.extent].filter(Boolean).join(' · ');
   const genreLine = (item.genres || []).join(', ');
   const hue = typographicHue(item.type || item.qid);
@@ -933,7 +1049,7 @@ export function renderHomeCardHtml(item, { badgeText = '', timeZone = 'UTC' } = 
     ? ` data-qid="${escHtml(item.qid)}" data-base-views="${escHtml(String(item.views))}" data-base-views-text="${escHtml(item.viewsText || '')}" data-cum-views="${escHtml(String(item.cumViews || item.views))}"`
     : (item.qid ? ` data-qid="${escHtml(item.qid)}"` : '');
 
-  return `<a class="home-card" href="${escHtml(item.path)}" data-item-type="${escHtml((item.type || '').toLowerCase())}"${viewAttrs} title="${escHtml(item.description || item.label)}">
+  return `<a class="home-card" href="${escHtml(item.path)}" data-item-type="${escHtml((item.type || '').toLowerCase())}"${viewAttrs}${hidden ? ' hidden' : ''} title="${escHtml(item.description || item.label)}">
     <div class="home-card-poster">${posterInner}${badgeText ? `<span class="home-card-badge">${escHtml(badgeText)}</span>` : ''}</div>
     <div class="home-card-body">
       <div class="home-card-title">${escHtml(item.label)}</div>
@@ -956,7 +1072,7 @@ export function formatRelativeOrTime(iso, timeZone = 'UTC') {
   return formatSnapshotTimestamp(ts, timeZone);
 }
 
-function buildDynamicTypeFacetsHtml(items, sectionKey) {
+function buildDynamicTypeFacetsHtml(items, sectionKey, { selectedTypes = null, noJs = false } = {}) {
   const counts = new Map();
   for (const item of (items || [])) {
     const t = String(item.type || '').trim().toLowerCase();
@@ -965,13 +1081,31 @@ function buildDynamicTypeFacetsHtml(items, sectionKey) {
   }
   const top = Array.from(counts.entries())
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .slice(0, 10);
+    .slice(0, 14);
   if (top.length < 2) return '';
-  const chips = [
-    `<button type="button" class="home-facet-btn active" data-facet-section="${escHtml(sectionKey)}" data-facet-type="">all (${items.length})</button>`,
-    ...top.map(([t, c]) => `<button type="button" class="home-facet-btn" data-facet-section="${escHtml(sectionKey)}" data-facet-type="${escHtml(t)}">${escHtml(t)} (${c})</button>`),
-  ].join(' · ');
-  return `<div class="home-filter-bar" data-facet-bar="${escHtml(sectionKey)}"><span class="small-id">types in view:</span> ${chips}</div>`;
+  const hasFilter = selectedTypes instanceof Set && selectedTypes.size > 0;
+  const paramName = sectionKey === 'released' ? 'relType' : 'trendType';
+  const checks = top.map(([t, c]) => {
+    const isChecked = !hasFilter || selectedTypes.has(t);
+    return `<label class="home-facet-check"><input type="checkbox" name="${paramName}" value="${escHtml(t)}"${isChecked ? ' checked' : ''} data-facet-section="${escHtml(sectionKey)}" data-facet-type="${escHtml(t)}"><span>${escHtml(t)} <span class="small-id">(${c})</span></span></label>`;
+  }).join('');
+  const activeNote = hasFilter ? ` · ${selectedTypes.size} selected` : '';
+  return `<details class="home-facets-details" data-facet-bar="${escHtml(sectionKey)}"${hasFilter ? ' open' : ''}>
+    <summary class="home-facets-summary">
+      <span>filter by type (${top.length})<span class="home-facets-active-note" data-facet-note>${escHtml(activeNote)}</span></span>
+      <span class="chevron">▼</span>
+    </summary>
+    <form class="home-facets-form" method="GET" action="/" data-facet-form="${escHtml(sectionKey)}">
+      ${noJs ? '<input type="hidden" name="nojs" value="1">' : ''}
+      <div class="home-facets-actions">
+        <button type="button" class="home-facet-action-btn" data-facet-section="${escHtml(sectionKey)}" data-facet-action="all">select all</button>
+        <span class="small-id">·</span>
+        <button type="button" class="home-facet-action-btn" data-facet-section="${escHtml(sectionKey)}" data-facet-action="none">deselect all</button>
+        <noscript><button type="submit" class="home-facet-apply">Apply</button></noscript>
+      </div>
+      <div class="home-facets-checks">${checks}</div>
+    </form>
+  </details>`;
 }
 
 function makeHomeHrefBuilder({
@@ -1045,9 +1179,10 @@ export function renderHomeShellOpenHtml({
     </div>`;
 }
 
-export function renderTrendingBlockHtml(block, { trendingScope = 'creative', timeZone = 'UTC' } = {}) {
+export function renderTrendingBlockHtml(block, { trendingScope = 'creative', timeZone = 'UTC', selectedTypes = null } = {}) {
   const tScope = trendingScope === 'all' ? 'all' : 'creative';
   const win = block?.window || { period: 'month', val: '', label: 'Recent' };
+  const hasFilter = selectedTypes instanceof Set && selectedTypes.size > 0;
   const formatTrendBadge = (item) => {
     const base = `${item.viewsText} views`;
     if (item.sinceLabel && item.cumViews && item.cumViews > item.views) {
@@ -1056,10 +1191,10 @@ export function renderTrendingBlockHtml(block, { trendingScope = 'creative', tim
     return base;
   };
   const creativeCards = (block?.creative || []).map(item =>
-    renderHomeCardHtml(item, { badgeText: formatTrendBadge(item), timeZone })
+    renderHomeCardHtml(item, { badgeText: formatTrendBadge(item), timeZone, hidden: hasFilter && !selectedTypes.has((item.type || '').toLowerCase()) })
   ).join('');
   const allCards = (block?.all || []).map(item =>
-    renderHomeCardHtml(item, { badgeText: formatTrendBadge(item), timeZone })
+    renderHomeCardHtml(item, { badgeText: formatTrendBadge(item), timeZone, hidden: hasFilter && !selectedTypes.has((item.type || '').toLowerCase()) })
   ).join('');
   const rankMeta = block?.totalPool ? `ranks 1–${block.scannedTo || 0} of ${block.totalPool}` : '';
   return `<div class="home-period-block" data-period-val="${escHtml(win.val || '')}">
@@ -1079,6 +1214,7 @@ export function renderTrendingSectionHtml(trending, {
   cardSize = 'm',
   noJs = false,
   timeZone = 'UTC',
+  trendTypes = null,
 } = {}) {
   const tScope = trendingScope === 'all' ? 'all' : 'creative';
   const blocks = Array.isArray(trending?.blocks) && trending.blocks.length
@@ -1097,7 +1233,7 @@ export function renderTrendingSectionHtml(trending, {
   ).join('/');
 
   const allCreativeItems = blocks.flatMap(b => b.creative || []);
-  const blocksHtml = blocks.map(b => renderTrendingBlockHtml(b, { trendingScope: tScope, timeZone })).join('');
+  const blocksHtml = blocks.map(b => renderTrendingBlockHtml(b, { trendingScope: tScope, timeZone, selectedTypes: trendTypes })).join('');
   const nextVal = trending?.nextVal || blocks[blocks.length - 1]?.window?.prevVal || '';
   const nextLabel = trending?.nextLabel || nextVal || `previous ${trendPeriod}`;
 
@@ -1110,7 +1246,7 @@ export function renderTrendingSectionHtml(trending, {
         </span>
         <span class="chevron">▼</span>
       </summary>
-      ${buildDynamicTypeFacetsHtml(allCreativeItems, 'trending')}
+      ${buildDynamicTypeFacetsHtml(allCreativeItems, 'trending', { selectedTypes: trendTypes, noJs })}
       <div class="home-timeline-blocks" data-trending-blocks>${blocksHtml || '<p class="small-id" style="opacity:0.65;">No matching Wikipedia pageviews loaded.</p>'}</div>
       <div class="home-load-more-row"${!nextVal ? ' hidden' : ''}><button type="button" class="home-load-more-btn" data-home-more="trending" data-next-val="${escHtml(nextVal)}">Load ${escHtml(nextLabel)} ↓</button></div>
     </details>
@@ -1124,6 +1260,7 @@ export function renderReleasedSectionHtml(releasedData, {
   cardSize = 'm',
   noJs = false,
   timeZone = 'UTC',
+  relTypes = null,
 } = {}) {
   const relItems = releasedData?.items || releasedData?.recentlyReleased || [];
   const relWin = releasedData?.window || releasedData?.releasedWindow || resolveCalendarWindow('feed', '');
@@ -1131,9 +1268,10 @@ export function renderReleasedSectionHtml(releasedData, {
   const relNextOffset = releasedData?.nextOffset ?? releasedData?.recentlyReleasedNextOffset ?? relItems.length;
   const relHasMore = Boolean(releasedData?.hasMore ?? releasedData?.recentlyReleasedHasMore);
   const buildHomeHref = makeHomeHrefBuilder({ tScope: trendingScope, nScope: newScope, vMode: viewMode, cSize: cardSize, relLimit, noJs });
+  const hasFilter = relTypes instanceof Set && relTypes.size > 0;
 
   const recentCards = relItems.map(item =>
-    renderHomeCardHtml(item, { badgeText: item.date || '', timeZone })
+    renderHomeCardHtml(item, { badgeText: item.date || '', timeZone, hidden: hasFilter && !relTypes.has((item.type || '').toLowerCase()) })
   ).join('');
   const periodLinks = ['feed', 'month', 'quarter', 'year'].map(p =>
     `<a href="${escHtml(buildHomeHref({ relPeriod: p, relVal: '' }))}" data-rel-period="${p}" class="home-scope-link${relWin.period === p ? ' active' : ''}">${p}</a>`
@@ -1159,7 +1297,7 @@ export function renderReleasedSectionHtml(releasedData, {
         </span>
         <span class="chevron">▼</span>
       </summary>
-      ${buildDynamicTypeFacetsHtml(relItems, 'released')}
+      ${buildDynamicTypeFacetsHtml(relItems, 'released', { selectedTypes: relTypes, noJs })}
       <div class="home-card-grid" data-grid="released">${recentCards || '<p class="small-id" style="grid-column:1/-1;opacity:0.65;">No matching releases recorded for this window yet.</p>'}</div>
       <div class="home-load-more-row"${!relHasMore ? ' hidden' : ''}><button type="button" class="home-load-more-btn" data-home-more="released" data-offset="${escHtml(String(relNextOffset))}">${escHtml(relMoreLabel)}</button></div>
     </details>
