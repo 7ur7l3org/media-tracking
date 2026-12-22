@@ -1096,7 +1096,8 @@ ORDER BY DESC(?maxDate) DESC(?item)`;
 
 async function fetchTopArticlesForPeriod(win, fetchJson) {
   const base = 'https://wikimedia.org/api/rest_v1/metrics/pageviews/top/en.wikipedia/all-access';
-  const cleanFilter = (arr) => (arr || []).filter(a => a?.article && !a.article.includes(':') && a.article !== 'Main_Page');
+  const WIKI_NS_RE = /^(?:Special|Wikipedia|Portal|File|Image|Help|Category|Template|Talk|User|Module|Draft|MediaWiki|TimedText|Book|Gadget|Gadget_definition|Topic|Project)(?:_talk)?:/i;
+  const cleanFilter = (arr) => (arr || []).filter(a => a?.article && !WIKI_NS_RE.test(a.article) && a.article !== 'Main_Page' && a.article !== '-');
 
   if (win.period === 'day') {
     const [y, m, d] = win.val.split('-');
@@ -1229,7 +1230,7 @@ export async function fetchWikipediaTrending({
 
   // Cache the raw unfiltered upstream slice per (period, val, poolCap) — immutable past periods live forever in KV!
   const poolCap = Math.max(cap, excl.size > 0 ? Math.min(60, cap + 16) : cap);
-  const cacheKey = `home:trend:v1:${initWin.period}:${initWin.val}:${poolCap}`;
+  const cacheKey = `home:trend:v2:${initWin.period}:${initWin.val}:${poolCap}`;
 
   const applyExclude = (rawBlock) => {
     if (!excl.size) {
