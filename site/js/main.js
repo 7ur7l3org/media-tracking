@@ -905,7 +905,11 @@ async function navigateFromUrl() {
             if (!r.ok) return;
             const d = await r.json();
             const hits = d?.items || [];
-            if (!hits.length) { resBox.hidden = true; return; }
+            if (!hits.length) {
+              resBox.innerHTML = `<div class="small-id" style="padding:0.3rem 0.4rem;opacity:0.7;">No matching ${axis === 'genre' ? 'genres' : 'creative-work types'} found (you can also paste a QID like Q11424).</div>`;
+              resBox.hidden = false;
+              return;
+            }
             const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
             resBox.innerHTML = hits.map(h => {
               const badge = h.inAxis ? `<span class="home-ont-tag">${axis === 'genre' ? 'genre' : 'work'}</span>` : '';

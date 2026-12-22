@@ -671,7 +671,9 @@ export async function searchOntologyClasses({
   const q = String(query || '').trim();
   if (q.length < 2 || !fetchJson) return [];
   const cap = Math.max(5, Math.min(25, Number(limit) || 15));
-  const url = `https://www.wikidata.org/w/api.php?action=wbsearchentities&language=en&limit=${cap}&format=json&origin=*&search=${encodeURIComponent(q)}`;
+  const isRawQid = /^Q\d+$/i.test(q);
+  const fetchLimit = isRawQid ? 5 : Math.min(50, Math.max(30, cap * 2));
+  const url = `https://www.wikidata.org/w/api.php?action=wbsearchentities&language=en&limit=${fetchLimit}&format=json&origin=*&search=${encodeURIComponent(q)}`;
   const d = await fetchJson(url, 6000);
   const hits = (d?.search || []).map(h => ({
     id: h.id,
@@ -680,10 +682,11 @@ export async function searchOntologyClasses({
     inAxis: false,
     kidCount: 0,
   })).filter(h => /^Q\d+$/.test(h.id));
-  if (!hits.length || !sparql?.select) return hits;
+  if (!hits.length || !sparql?.select) return hits.slice(0, cap);
 
   const vals = hits.map(h => `wd:${h.id}`).join(' ');
   const byId = Object.fromEntries(hits.map(h => [h.id, h]));
+  let verified = false;
   try {
     const checkQ = axis === 'genre'
       ? `SELECT ?x (COUNT(DISTINCT ?kid) AS ?kcnt) (EXISTS { ?it wdt:P136 ?x } AS ?ok) WHERE {
@@ -701,9 +704,15 @@ export async function searchOntologyClasses({
       byId[id].kidCount = Number(b.kcnt?.value) || 0;
       byId[id].inAxis = b.ok?.value === 'true' || b.ok?.value === '1';
     }
+    verified = true;
   } catch {}
 
-  return hits.sort((a, b) => Number(b.inAxis) - Number(a.inAxis) || (b.kidCount > 0 ? 1 : 0) - (a.kidCount > 0 ? 1 : 0));
+  const filtered = (verified && !isRawQid)
+    ? hits.filter(h => h.inAxis)
+    : hits;
+  return filtered
+    .sort((a, b) => Number(b.inAxis) - Number(a.inAxis) || (b.kidCount - a.kidCount))
+    .slice(0, cap);
 }
 
 export async function fetchRecentlyReleased({
