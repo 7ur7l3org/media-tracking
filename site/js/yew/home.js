@@ -284,7 +284,7 @@ const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'S
  * feed (reverse-chronological up to today), day (YYYY-MM-DD), month (YYYY-MM), quarter (YYYY-QN), or year (YYYY).
  */
 export function resolveCalendarWindow(period = 'feed', val = '', { minDate = '1800-01-01', maxDate = '', completedMonthOnly = false } = {}) {
-  const p = (period === 'feed' || period === 'day' || period === 'month' || period === 'quarter' || period === 'year') ? period : 'feed';
+  const p = (period === 'feed' || period === 'day' || period === 'week' || period === 'month' || period === 'quarter' || period === 'year') ? period : 'feed';
   const now = new Date();
   const todayIso = maxDate || now.toISOString().slice(0, 10);
 
@@ -320,6 +320,49 @@ export function resolveCalendarWindow(period = 'feed', val = '', { minDate = '18
       endIso: iso,
       prevVal: prevIso >= minDate ? prevIso : '',
       nextVal: !isCurrent && nextIso <= todayIso ? nextIso : '',
+      isCurrent,
+    };
+  }
+
+  if (p === 'week') {
+    const capDt = new Date(`${todayIso}T12:00:00Z`);
+    const mondayOf = (dt) => {
+      const dow = (dt.getUTCDay() + 6) % 7; // Mon=0 .. Sun=6
+      return new Date(dt.getTime() - dow * 86400_000);
+    };
+    const curMon = mondayOf(capDt);
+    let mon = curMon;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(val)) {
+      const parsed = new Date(`${val}T12:00:00Z`);
+      if (!isNaN(parsed.getTime())) {
+        const m = mondayOf(parsed);
+        if (m.getTime() <= curMon.getTime()) mon = m;
+      }
+    }
+    const sun = new Date(mon.getTime() + 6 * 86400_000);
+    const startIso = mon.toISOString().slice(0, 10);
+    const isCurrent = startIso >= curMon.toISOString().slice(0, 10);
+    const endDt = isCurrent ? capDt : sun;
+    const endIso = endDt.toISOString().slice(0, 10);
+    const prevIso = new Date(mon.getTime() - 7 * 86400_000).toISOString().slice(0, 10);
+    const nextIso = new Date(mon.getTime() + 7 * 86400_000).toISOString().slice(0, 10);
+    const m1 = MONTHS_SHORT[mon.getUTCMonth()];
+    const m2 = MONTHS_SHORT[endDt.getUTCMonth()];
+    const y1 = mon.getUTCFullYear();
+    const y2 = endDt.getUTCFullYear();
+    let label;
+    if (startIso === endIso) label = `${m1} ${mon.getUTCDate()}, ${y1}`;
+    else if (y1 === y2 && m1 === m2) label = `${m1} ${mon.getUTCDate()}–${endDt.getUTCDate()}, ${y1}`;
+    else if (y1 === y2) label = `${m1} ${mon.getUTCDate()}–${m2} ${endDt.getUTCDate()}, ${y1}`;
+    else label = `${m1} ${mon.getUTCDate()}, ${y1}–${m2} ${endDt.getUTCDate()}, ${y2}`;
+    return {
+      period: 'week',
+      val: startIso,
+      label,
+      startIso,
+      endIso,
+      prevVal: prevIso >= minDate ? prevIso : '',
+      nextVal: !isCurrent && nextIso <= curMon.toISOString().slice(0, 10) ? nextIso : '',
       isCurrent,
     };
   }
@@ -1122,6 +1165,34 @@ async function fetchTopArticlesForPeriod(win, fetchJson) {
     }
   }
 
+  if (win.period === 'week') {
+    const startDt = new Date(`${win.startIso}T12:00:00Z`);
+    const endDt = new Date(`${win.endIso}T12:00:00Z`);
+    const dayPaths = [];
+    for (let t = startDt.getTime(); t <= endDt.getTime() && dayPaths.length < 7; t += 86400_000) {
+      const iso = new Date(t).toISOString().slice(0, 10);
+      const [y, m, d] = iso.split('-');
+      dayPaths.push(`${y}/${m}/${d}`);
+    }
+    const results = await Promise.all(
+      dayPaths.map(dp => fetchJson(`${base}/${dp}`, 8000).catch(() => null))
+    );
+    const totals = new Map();
+    for (const data of results) {
+      for (const a of cleanFilter(data?.items?.[0]?.articles)) {
+        totals.set(a.article, (totals.get(a.article) || 0) + (Number(a.views) || 0));
+      }
+    }
+    const articles = Array.from(totals.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 1000)
+      .map(([article, views]) => ({ article, views }));
+    return {
+      articles,
+      window: win.isCurrent ? { ...win, label: `${win.label} (to date)` } : win,
+    };
+  }
+
   if (win.period === 'month') {
     const [y, m] = win.val.split('-');
     // For completed months, Wikimedia's single all-days endpoint is instant!
@@ -1204,7 +1275,7 @@ export function shortPeriodLabel(win) {
   if (win.period === 'quarter') {
     return (win.label || win.val || '').replace(` ${curY}`, '');
   }
-  if (win.period === 'day') {
+  if (win.period === 'day' || win.period === 'week') {
     return (win.label || win.val || '').replace(`, ${curY}`, '');
   }
   return win.label || win.val || '';
@@ -1225,7 +1296,7 @@ export async function fetchWikipediaTrending({
   const off = Math.max(0, Number(offset) || 0);
   const excl = excludeQids instanceof Set ? excludeQids : new Set();
   const yesterdayIso = new Date(Date.now() - 86400_000).toISOString().slice(0, 10);
-  const p = (period === 'day' || period === 'month' || period === 'quarter' || period === 'year') ? period : 'month';
+  const p = (period === 'day' || period === 'week' || period === 'month' || period === 'quarter' || period === 'year') ? period : 'month';
   const initWin = resolveCalendarWindow(p, val, { minDate: '2015-07-01', maxDate: yesterdayIso, completedMonthOnly: p === 'quarter' || p === 'year' });
 
   // Cache the raw unfiltered upstream slice per (period, val, poolCap) — immutable past periods live forever in KV!
@@ -1443,7 +1514,7 @@ export async function fetchWikipediaTrendingTimeline({
   forceRefresh = false,
 } = {}) {
   const yesterdayIso = new Date(Date.now() - 86400_000).toISOString().slice(0, 10);
-  const p = (period === 'day' || period === 'month' || period === 'quarter' || period === 'year') ? period : 'month';
+  const p = (period === 'day' || period === 'week' || period === 'month' || period === 'quarter' || period === 'year') ? period : 'month';
   const wins = [];
   let curVal = val;
   for (let i = 0; i < Math.max(1, Math.min(4, count)); i++) {
@@ -2005,8 +2076,8 @@ export function renderTrendingSectionHtml(trending, {
   const trendLimit = Number(trending?.limit) || 12;
   const buildHomeHref = makeHomeHrefBuilder({ tScope, nScope: newScope, vMode: viewMode, cSize: cardSize, trendPeriod, trendLimit, noJs });
 
-  const cadenceLabels = { month: 'months', quarter: 'quarters', year: 'years', day: 'days' };
-  const trendPeriodLinks = ['month', 'quarter', 'year', 'day'].map(p =>
+  const cadenceLabels = { month: 'months', week: 'weeks', quarter: 'quarters', year: 'years', day: 'days' };
+  const trendPeriodLinks = ['month', 'week', 'quarter', 'year', 'day'].map(p =>
     `<a href="${escHtml(buildHomeHref({ trendPeriod: p, trendVal: '' }))}" data-trend-period="${p}" class="home-scope-link${trendPeriod === p ? ' active' : ''}">${cadenceLabels[p]}</a>`
   ).join(' / ');
   const trendLimitLinks = [12, 24, 48].map(n =>
