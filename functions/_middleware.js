@@ -312,30 +312,44 @@ export async function onRequest(context) {
         await writer.write(enc.encode(beforeInfo + renderHomeShellOpenHtml(renderOpts)));
 
         // Flush 2: All Releases first (leads the page)
-        const [releasedRes, ontology, genreOntology] = await Promise.all([pReleased, pOntology, pGenreOntology]);
-        const missingFilterQids = [
-          ...relClasses.filter(q => !ontology?.byId?.[q]?.label),
-          ...relGenres.filter(q => !genreOntology?.byId?.[q]?.label),
-        ];
-        const extraLabels = missingFilterQids.length
-          ? await fetchQidLabels(missingFilterQids, fetchJson).catch(() => ({}))
-          : {};
-        await writer.write(enc.encode('\n' + renderReleasedSectionHtml({
-          items: releasedRes.items,
-          window: releasedRes.window,
-          limit: relLimit,
-          classQids: releasedRes.classQids || relClasses,
-          genreQids: releasedRes.genreQids || relGenres,
-          nextOffset: releasedRes.nextOffset,
-          hasMore: releasedRes.hasMore,
-        }, { ...renderOpts, relClasses, relGenres, ontology, genreOntology, extraLabels })));
+        let releasedRes = { items: [], window: resolveCalendarWindow(relPeriod, relVal), nextOffset: 0, hasMore: false, classQids: relClasses, genreQids: relGenres };
+        try {
+          const [relOut, ontology, genreOntology] = await Promise.all([pReleased, pOntology, pGenreOntology]);
+          releasedRes = relOut || releasedRes;
+          const missingFilterQids = [
+            ...relClasses.filter(q => !ontology?.byId?.[q]?.label),
+            ...relGenres.filter(q => !genreOntology?.byId?.[q]?.label),
+          ];
+          const extraLabels = missingFilterQids.length
+            ? await fetchQidLabels(missingFilterQids, fetchJson).catch(() => ({}))
+            : {};
+          await writer.write(enc.encode('\n' + renderReleasedSectionHtml({
+            items: releasedRes.items,
+            window: releasedRes.window,
+            limit: relLimit,
+            classQids: releasedRes.classQids || relClasses,
+            genreQids: releasedRes.genreQids || relGenres,
+            nextOffset: releasedRes.nextOffset,
+            hasMore: releasedRes.hasMore,
+          }, { ...renderOpts, relClasses, relGenres, ontology, genreOntology, extraLabels })));
+        } catch (err) {
+          await writer.write(enc.encode(`\n<p class="small-id" style="color:#ffb4a9;">All Releases stream error: ${String(err?.message || err).replace(/</g, '&lt;')}</p>`));
+        }
 
         // Flush 3: Trending on Wikipedia timeline
-        const trending = await pTrending;
-        await writer.write(enc.encode('\n' + renderTrendingSectionHtml(trending, renderOpts)));
+        let trending = { period: trendPeriod, limit: trendLimit, blocks: [], nextVal: '', nextLabel: '', creative: [], all: [] };
+        try {
+          trending = (await pTrending) || trending;
+          await writer.write(enc.encode('\n' + renderTrendingSectionHtml(trending, renderOpts)));
+        } catch (err) {
+          await writer.write(enc.encode('\n' + renderTrendingSectionHtml(trending, renderOpts)));
+        }
 
-        // Flush 4: Newly Added + footer + closing HTML
-        const newlyAdded = await pNew;
+        // Flush 4: Newly Added + footer + closing HTML (always closes DOM & scripts cleanly)
+        let newlyAdded = { creative: [], all: [], nextBeforeTs: '' };
+        try {
+          newlyAdded = (await pNew) || newlyAdded;
+        } catch {}
         const assembled = {
           recentlyReleased: releasedRes.items || [],
           releasedWindow: releasedRes.window || resolveCalendarWindow(relPeriod, relVal),
@@ -352,7 +366,11 @@ export async function onRequest(context) {
           renderHomeFooterHtml(assembled, renderOpts) +
           afterFooter
         ));
-      } catch {} finally {
+      } catch (err) {
+        try {
+          await writer.write(enc.encode(`\n</div>` + betweenInfoAndFooter + afterFooter));
+        } catch {}
+      } finally {
         try { await writer.close(); } catch {}
       }
     })();

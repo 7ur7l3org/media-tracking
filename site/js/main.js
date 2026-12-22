@@ -561,6 +561,14 @@ async function navigateFromUrl() {
         if (savedRank && savedRank !== 'views') applyTrendingRank(savedRank);
       } catch {}
 
+      // Self-heal if SSR Trending came back empty on a cold subrequest spike
+      setTimeout(() => {
+        const tSec = homeEl.querySelector('[data-home-section="trending"]');
+        if (tSec && tSec.querySelectorAll('a.home-card').length === 0) {
+          loadTrendingTimeline(tSec.getAttribute('data-trend-period') || 'month', '', { count: 2 });
+        }
+      }, 50);
+
       const setSectionLoading = (sec, beforeEl, msg, { isError = false } = {}) => {
         if (!sec || !beforeEl) return;
         let banner = sec.querySelector('.home-loading-status');
