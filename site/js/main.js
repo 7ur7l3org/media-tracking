@@ -508,10 +508,42 @@ async function navigateFromUrl() {
           }
           return v;
         };
+        const formatScore = (s) => {
+          if (!isFinite(s) || a === 'views') return '';
+          if (a === 'breakout') return `${s >= 10 ? s.toFixed(1) : s.toFixed(2)}×`;
+          if (a === 'hot') {
+            const txt = s >= 1e6 ? `${(s / 1e6).toFixed(1)}M`
+              : s >= 1e3 ? `${(s / 1e3).toFixed(1)}k`
+              : s >= 10 ? String(Math.round(s))
+              : s.toFixed(1);
+            return `hot ${txt}`;
+          }
+          if (a === 'reddit') return `score ${s.toFixed(1)}`;
+          return '';
+        };
         sec.querySelectorAll('[data-trending-blocks] .home-card-grid').forEach(grid => {
           const cards = Array.from(grid.querySelectorAll('a.home-card'));
-          cards.sort((c1, c2) => scoreCard(c2) - scoreCard(c1));
-          cards.forEach(c => grid.appendChild(c));
+          const scored = cards.map(c => ({ card: c, score: scoreCard(c) }));
+          scored.sort((x, y) => y.score - x.score);
+          scored.forEach(({ card, score }) => {
+            grid.appendChild(card);
+            const scoreStr = formatScore(score);
+            const baseBadge = card.getAttribute('data-base-badge')
+              || card.querySelector('.home-card-badge')?.firstChild?.textContent?.trim()
+              || '';
+            if (baseBadge) {
+              card.querySelectorAll('.home-card-badge, .home-card-list-badge').forEach(el => {
+                el.textContent = baseBadge;
+                if (scoreStr) {
+                  el.appendChild(document.createTextNode(' '));
+                  const sp = document.createElement('span');
+                  sp.className = 'home-card-score';
+                  sp.textContent = `· ${scoreStr}`;
+                  el.appendChild(sp);
+                }
+              });
+            }
+          });
         });
       };
 
@@ -567,6 +599,7 @@ async function navigateFromUrl() {
                     card.setAttribute('data-cum-views', String(nextCum));
                     card.setAttribute('data-prev-views', String(prevV + (Number(addViews) || 0)));
                     const label = `${baseText} views (${fmtV(nextCum)} since ${data.sinceLabel})`;
+                    card.setAttribute('data-base-badge', label);
                     card.querySelectorAll('.home-card-badge, .home-card-list-badge').forEach(el => { el.textContent = label; });
                   });
                 }

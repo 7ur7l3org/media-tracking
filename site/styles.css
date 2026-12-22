@@ -2881,6 +2881,16 @@ footer.git-info {
   word-break: break-word;
 }
 
+.home-card-score {
+  color: #f7d58b;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.home-card-list-badge .home-card-score {
+  color: var(--accent, var(--text));
+}
+
 .home-card-title {
   margin-top: 0.4rem;
   font-size: 0.8rem;
