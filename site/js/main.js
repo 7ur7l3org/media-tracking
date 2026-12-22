@@ -802,10 +802,13 @@ async function navigateFromUrl() {
           sec.setAttribute('data-rel-genres', genreList.join(','));
           if (data.lastMonth) sec.setAttribute('data-last-month', data.lastMonth);
           else if (!append) sec.setAttribute('data-last-month', '');
+          const fmtNote = (names) => names.length
+            ? ` · ${names.length <= 3 ? names.join(', ') : `${names.slice(0, 3).join(', ')} +${names.length - 3}`}`
+            : '';
           const typeNote = sec.querySelector('[data-ont-note="type"]');
-          if (typeNote) typeNote.textContent = clsList.length ? ` · ${clsList.length} active` : '';
+          if (typeNote) typeNote.textContent = fmtNote(typeNames);
           const genreNote = sec.querySelector('[data-ont-note="genre"]');
-          if (genreNote) genreNote.textContent = genreList.length ? ` · ${genreList.length} active` : '';
+          if (genreNote) genreNote.textContent = fmtNote(genreNames);
           sec.querySelectorAll('a[data-rel-period]').forEach(a => a.classList.toggle('active', a.getAttribute('data-rel-period') === win.period));
           sec.querySelectorAll('a[data-rel-limit]').forEach(a => a.classList.toggle('active', Number(a.getAttribute('data-rel-limit')) === cap));
           const navWrap = sec.querySelector('.home-date-nav');

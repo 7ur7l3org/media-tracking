@@ -1586,7 +1586,10 @@ function buildLazyOntologyFilterHtml(ontology, selectedQids = [], {
     </div>`
   ).join('');
 
-  const activeNote = selSet.size ? ` · ${selSet.size} active` : '';
+  const activeLabels = Array.from(selSet).map(q => ontology?.byId?.[q]?.label || q);
+  const activeNote = activeLabels.length
+    ? ` · ${activeLabels.length <= 3 ? activeLabels.join(', ') : `${activeLabels.slice(0, 3).join(', ')} +${activeLabels.length - 3}`}`
+    : '';
   return `<details class="home-facets-details" data-ont-bar="${escHtml(axis)}"${selSet.size ? ' open' : ''}>
     <summary class="home-facets-summary">
       <span>${escHtml(title)}<span class="home-facets-active-note" data-ont-note="${escHtml(axis)}">${escHtml(activeNote)}</span></span>
