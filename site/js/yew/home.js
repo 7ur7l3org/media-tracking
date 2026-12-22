@@ -205,6 +205,18 @@ async function fetchEntitiesBatch(qids, props, fetchJson) {
   return out;
 }
 
+export async function fetchQidLabels(qids, fetchJson) {
+  const uniq = Array.from(new Set((qids || []).map(q => String(q).trim()).filter(q => /^Q\d+$/.test(q))));
+  if (!uniq.length || !fetchJson) return {};
+  const ents = await fetchEntitiesBatch(uniq, 'labels', fetchJson);
+  const out = {};
+  for (const q of uniq) {
+    const lbl = pickAnyLabel(ents[q]?.labels, '');
+    if (lbl) out[q] = lbl;
+  }
+  return out;
+}
+
 async function hydrateGenresOnItems(items, entitiesMap, fetchJson) {
   const genreQids = new Set();
   const itemGenreIds = new Map();
@@ -1569,6 +1581,7 @@ function buildLazyOntologyFilterHtml(ontology, selectedQids = [], {
   paramName = 'relClass',
   placeholder = 'Search any Wikidata type (e.g. visual novel, anime, short film, Q11424)…',
   items = [],
+  extraLabels = {},
   noJs = false,
 } = {}) {
   const roots = ontology?.roots || [];
@@ -1625,17 +1638,20 @@ function buildLazyOntologyFilterHtml(ontology, selectedQids = [], {
     </div>`;
   };
 
-  const customChips = customSelected.map(q =>
-    `<div class="home-ont-row" data-ont-node="${escHtml(q)}">
+  const labelForQid = (q) => ontology?.byId?.[q]?.label || extraLabels?.[q] || q;
+  const customChips = customSelected.map(q => {
+    const lbl = labelForQid(q);
+    const lblKey = String(lbl).trim().toLowerCase();
+    return `<div class="home-ont-row" data-ont-node="${escHtml(q)}">
       <div class="home-ont-row-head">
         <button type="button" class="home-ont-exp" data-ont-expand="${escHtml(q)}" data-ont-axis="${escHtml(axis)}" data-ont-param="${escHtml(paramName)}" title="Expand subclasses">▸</button>
-        <label class="home-facet-check"><input type="checkbox" name="${escHtml(paramName)}" value="${escHtml(q)}" checked data-ont-check="${escHtml(q)}" data-ont-axis="${escHtml(axis)}"><span>${escHtml(q)}</span></label>
+        <label class="home-facet-check"><input type="checkbox" name="${escHtml(paramName)}" value="${escHtml(q)}" checked data-ont-check="${escHtml(q)}" data-ont-axis="${escHtml(axis)}"><span>${escHtml(lbl)}${lbl !== q ? ` <span class="small-id">(${escHtml(q)})</span>` : ''} <span class="home-ont-cnt" data-ont-cnt-axis="${escHtml(axis)}" data-ont-cnt-label="${escHtml(lblKey)}"></span></span></label>
       </div>
       <div class="home-ont-kids" data-ont-kids-for="${escHtml(q)}" hidden></div>
-    </div>`
-  ).join('');
+    </div>`;
+  }).join('');
 
-  const activeLabels = Array.from(selSet).map(q => ontology?.byId?.[q]?.label || q);
+  const activeLabels = Array.from(selSet).map(labelForQid);
   const activeNote = activeLabels.length
     ? ` · ${activeLabels.length <= 3 ? activeLabels.join(', ') : `${activeLabels.slice(0, 3).join(', ')} +${activeLabels.length - 3}`}`
     : '';
@@ -1858,6 +1874,7 @@ export function renderReleasedSectionHtml(releasedData, {
   relGenres = [],
   ontology = null,
   genreOntology = null,
+  extraLabels = {},
 } = {}) {
   const relItems = releasedData?.items || releasedData?.recentlyReleased || [];
   const relWin = releasedData?.window || releasedData?.releasedWindow || resolveCalendarWindow('feed', '');
@@ -1891,6 +1908,7 @@ export function renderReleasedSectionHtml(releasedData, {
         paramName: 'relClass',
         placeholder: 'Search any Wikidata type (e.g. anime, visual novel, short film, Q11424)…',
         items: relItems,
+        extraLabels,
         noJs,
       })
     : buildDynamicTypeFacetsHtml(relItems, 'released', { selectedTypes: relTypes, noJs });
@@ -1901,6 +1919,7 @@ export function renderReleasedSectionHtml(releasedData, {
         paramName: 'relGenre',
         placeholder: 'Search any Wikidata genre (e.g. gothic fiction, horror, cyberpunk, Q200092)…',
         items: relItems,
+        extraLabels,
         noJs,
       })
     : '';

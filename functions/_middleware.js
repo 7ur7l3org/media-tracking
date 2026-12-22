@@ -27,6 +27,7 @@ import {
   fetchHomeBundle,
   fetchCreativeWorkOntology,
   fetchGenreOntology,
+  fetchQidLabels,
   fetchRecentlyReleased,
   fetchWikipediaTrendingTimeline,
   fetchNewlyAdded,
@@ -304,6 +305,13 @@ export async function onRequest(context) {
 
         // Flush 2: All Releases first (leads the page)
         const [releasedRes, ontology, genreOntology] = await Promise.all([pReleased, pOntology, pGenreOntology]);
+        const missingFilterQids = [
+          ...relClasses.filter(q => !ontology?.byId?.[q]?.label),
+          ...relGenres.filter(q => !genreOntology?.byId?.[q]?.label),
+        ];
+        const extraLabels = missingFilterQids.length
+          ? await fetchQidLabels(missingFilterQids, fetchJson).catch(() => ({}))
+          : {};
         await writer.write(enc.encode('\n' + renderReleasedSectionHtml({
           items: releasedRes.items,
           window: releasedRes.window,
@@ -312,7 +320,7 @@ export async function onRequest(context) {
           genreQids: releasedRes.genreQids || relGenres,
           nextOffset: releasedRes.nextOffset,
           hasMore: releasedRes.hasMore,
-        }, { ...renderOpts, relClasses, relGenres, ontology, genreOntology })));
+        }, { ...renderOpts, relClasses, relGenres, ontology, genreOntology, extraLabels })));
 
         // Flush 3: Trending on Wikipedia timeline
         const trending = await pTrending;
