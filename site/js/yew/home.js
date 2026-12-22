@@ -2171,7 +2171,7 @@ export function renderReleasedSectionHtml(releasedData, {
     : '';
   const otherFiltersHtml = typeBarHtml
     ? `<details class="home-other-filters" data-other-filters>
-        <summary class="home-other-filters-summary"><span>other filters (type / medium)<span class="home-facets-active-note" data-other-filters-note>${escHtml(otherFiltersNote)}</span></span><span class="chevron">▾</span></summary>
+        <summary class="home-other-filters-summary"><span>other filters<span class="home-facets-active-note" data-other-filters-note>${escHtml(otherFiltersNote)}</span></span><span class="chevron">▾</span></summary>
         <div class="home-other-filters-body">${typeBarHtml}</div>
       </details>`
     : '';
