@@ -3057,10 +3057,14 @@ footer.git-info {
 .home-ont-row-head {
   display: flex;
   flex-wrap: nowrap;
-  align-items: baseline;
+  align-items: center;
   gap: 0.35rem;
 }
 .home-ont-exp {
+  width: 3.15rem;
+  box-sizing: border-box;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
   background: none;
   border: 1px solid var(--border);
   border-radius: 2px;
@@ -3079,10 +3083,12 @@ footer.git-info {
 }
 .home-ont-leaf {
   display: inline-block;
-  width: 1.2rem;
-  text-align: center;
+  width: 3.15rem;
+  box-sizing: border-box;
+  padding-left: 0.28rem;
+  text-align: left;
   color: var(--muted);
-  opacity: 0.4;
+  opacity: 0.35;
   flex-shrink: 0;
 }
 .home-ont-cnt {
