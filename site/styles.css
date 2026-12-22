@@ -2994,7 +2994,7 @@ footer.git-info {
   color: var(--muted);
   cursor: pointer;
   list-style: none;
-  user-select: none;
+  user-select: text;
 }
 .home-facets-summary::-webkit-details-marker {
   display: none;

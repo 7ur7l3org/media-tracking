@@ -742,7 +742,6 @@ export async function fetchRecentlyReleased({
     const fromIso = `${win.startIso}T00:00:00Z`;
     const toIso = `${win.endIso}T23:59:59Z`;
     const endYear = Number(win.endIso.slice(0, 4)) || new Date().getUTCFullYear();
-    const rollingFloorIso = `${endYear - 1}-01-01T00:00:00Z`;
 
     const classClause = cleanClasses.length
       ? `VALUES ?rootCls { ${cleanClasses.map(q => `wd:${q}`).join(' ')} }
@@ -785,16 +784,29 @@ ORDER BY DESC(?maxDate) DESC(?item)`;
 
     let bindings = [];
     if (win.period === 'feed') {
-      // Fast path: bound feed to rolling 2-year window so broad P279* filters (e.g. science fiction)
-      // don't scan all of history; widen automatically if fewer than `cap` items match.
-      const boundedFilter = `FILTER(?date >= "${rollingFloorIso}"^^xsd:dateTime && ?date <= "${toIso}"^^xsd:dateTime)`;
-      const resBounded = await sparql.select(buildQuery(boundedFilter));
-      bindings = resBounded.bindings || [];
-      if (bindings.length < cap) {
+      // Progressive date-floor widening: 2y -> 10y -> 40y -> unbounded.
+      // Keeps broad P279* queries (e.g. science fiction) fast (~100ms–3s) while ensuring
+      // sparser genres (e.g. disaster film) still fill a full page without timing out on all-of-history!
+      const floors = [
+        `${endYear - 1}-01-01T00:00:00Z`,
+        `${endYear - 10}-01-01T00:00:00Z`,
+        `${endYear - 40}-01-01T00:00:00Z`,
+        '',
+      ];
+      for (let i = 0; i < floors.length; i++) {
+        const fl = floors[i];
+        const df = fl
+          ? `FILTER(?date >= "${fl}"^^xsd:dateTime && ?date <= "${toIso}"^^xsd:dateTime)`
+          : `FILTER(?date <= "${toIso}"^^xsd:dateTime)`;
         try {
-          const resWide = await sparql.select(buildQuery(`FILTER(?date <= "${toIso}"^^xsd:dateTime)`));
-          if ((resWide.bindings || []).length > bindings.length) bindings = resWide.bindings;
-        } catch {}
+          const r = await sparql.select(buildQuery(df));
+          const b = r.bindings || [];
+          if (b.length > bindings.length) bindings = b;
+          if (bindings.length >= cap) break;
+        } catch (err) {
+          if (i === 0 && bindings.length === 0) throw err;
+          break;
+        }
       }
     } else {
       const dateFilter = `FILTER(?date >= "${fromIso}"^^xsd:dateTime && ?date <= "${toIso}"^^xsd:dateTime)`;
