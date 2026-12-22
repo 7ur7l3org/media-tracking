@@ -243,7 +243,7 @@ export async function onRequest(context) {
       await cache.put(homeCacheKey, new Response(JSON.stringify(stored), {
         headers: {
           'Content-Type': 'application/json; charset=utf-8',
-          'Cache-Control': 'public, max-age=3600',
+          'Cache-Control': `public, max-age=${EDGE_TTL_SECONDS}`,
         },
       }));
       return stored;
@@ -287,7 +287,7 @@ export async function onRequest(context) {
             }
           } else {
             const ageMs = homeBundle._edgeStoredAt ? Date.now() - homeBundle._edgeStoredAt : 0;
-            if (ageMs > 5 * 60_000) {
+            if (ageMs > 10 * 60_000) {
               context.waitUntil(fetchAndStoreHome().catch(() => {}));
             }
           }
@@ -363,11 +363,7 @@ export async function onRequest(context) {
             // Flush 1 (~50ms): <head> + header + search bar + Home utility bar
             await writer.write(enc.encode(beforeInfo + renderHomeShellOpenHtml(renderOpts)));
 
-            // Flush 2: Trending on Wikipedia timeline
-            const trending = await pTrending;
-            await writer.write(enc.encode('\n' + renderTrendingSectionHtml(trending, renderOpts)));
-
-            // Flush 3: All Releases
+            // Flush 2: All Releases first (faster & leads the page)
             const releasedRes = await pReleased;
             await writer.write(enc.encode('\n' + renderReleasedSectionHtml({
               items: releasedRes.items,
@@ -376,6 +372,10 @@ export async function onRequest(context) {
               nextOffset: releasedRes.nextOffset,
               hasMore: releasedRes.hasMore,
             }, renderOpts)));
+
+            // Flush 3: Trending on Wikipedia timeline
+            const trending = await pTrending;
+            await writer.write(enc.encode('\n' + renderTrendingSectionHtml(trending, renderOpts)));
 
             // Flush 4: Newly Added + footer + closing HTML
             const newlyAdded = await pNew;

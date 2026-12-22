@@ -1233,8 +1233,8 @@ export function renderHomeFooterHtml(bundle, {
 export function renderHomeHtml(bundle, opts = {}) {
   const mainHtml = [
     renderHomeShellOpenHtml(opts),
-    renderTrendingSectionHtml(bundle?.trending, opts),
     renderReleasedSectionHtml(bundle, opts),
+    renderTrendingSectionHtml(bundle?.trending, opts),
     renderNewlyAddedSectionHtml(bundle?.newlyAdded, opts),
     '</div>',
   ].join('\n');
