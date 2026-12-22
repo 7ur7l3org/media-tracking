@@ -739,12 +739,49 @@ async function navigateFromUrl() {
         return fullOntPending[ax];
       };
 
-      // Pre-warm the full rolled-up tree (~55KB gzipped) the instant the user opens a filter drawer
+      const appendMoreOntRoots = async (listEl, chunk = 80) => {
+        if (!listEl || listEl.getAttribute('data-ont-exhausted') === '1' || listEl.getAttribute('data-ont-appending') === '1') return;
+        const axis = listEl.getAttribute('data-ont-list') || 'type';
+        const paramName = listEl.getAttribute('data-ont-param') || (axis === 'genre' ? 'relGenre' : 'relClass');
+        const off = Number(listEl.getAttribute('data-ont-offset')) || 24;
+        listEl.setAttribute('data-ont-appending', '1');
+        try {
+          const tree = await ensureFullOntTree(axis);
+          if (!tree || !tree.roots.length) return;
+          const selectedSet = new Set(getSelectedOnt(axis));
+          const existing = new Set(Array.from(listEl.querySelectorAll(':scope > [data-ont-node]')).map(el => el.getAttribute('data-ont-node')));
+          const slice = tree.roots.slice(off, off + chunk).filter(n => !existing.has(n.id));
+          if (slice.length) {
+            listEl.insertAdjacentHTML('beforeend', slice.map(n =>
+              renderLazyOntRowHtml(n, axis, paramName, { checked: selectedSet.has(n.id) })
+            ).join(''));
+          }
+          const nextOff = off + chunk;
+          listEl.setAttribute('data-ont-offset', String(nextOff));
+          if (nextOff >= tree.roots.length) listEl.setAttribute('data-ont-exhausted', '1');
+          refreshOntShownCounts();
+        } finally {
+          listEl.removeAttribute('data-ont-appending');
+        }
+      };
+
+      // Pre-warm the full rolled-up tree (~55KB gzipped) & fill initial scrollable pane on open
       homeEl.addEventListener('toggle', (e) => {
         const det = e.target;
         if (det && det.matches && det.matches('details[data-ont-bar]') && det.open) {
           const ax = det.getAttribute('data-ont-bar');
-          if (ax) ensureFullOntTree(ax);
+          if (ax) {
+            const listEl = det.querySelector(`[data-ont-list="${ax}"]`);
+            if (listEl && !listEl.getAttribute('data-ont-scroll-wired')) {
+              listEl.setAttribute('data-ont-scroll-wired', '1');
+              listEl.addEventListener('scroll', () => {
+                if (listEl.scrollTop + listEl.clientHeight >= listEl.scrollHeight - 180) {
+                  appendMoreOntRoots(listEl, 80);
+                }
+              }, { passive: true });
+            }
+            appendMoreOntRoots(listEl, 60);
+          }
         }
       }, true);
 

@@ -3063,6 +3063,10 @@ footer.git-info {
   flex-direction: column;
   gap: 0.22rem;
   font-size: 0.78rem;
+  max-height: 340px;
+  overflow-y: auto;
+  padding-right: 0.35rem;
+  overscroll-behavior: contain;
 }
 .home-ont-row {
   display: flex;

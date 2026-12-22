@@ -1807,9 +1807,6 @@ function buildLazyOntologyFilterHtml(ontology, selectedQids = [], {
     : '';
   const totalNodes = Number(ontology?.totalNodes) || roots.length;
   const rootCount = Number(ontology?.rootCount) || roots.length;
-  const moreRootsHtml = rootCount > roots.length
-    ? `<div class="home-ont-roots-more"><button type="button" class="home-ont-more-btn" data-ont-more-roots="${escHtml(axis)}" data-ont-param="${escHtml(paramName)}" data-ont-offset="${roots.length}">Load more (${roots.length} of ${rootCount.toLocaleString()} roots · ${totalNodes.toLocaleString()} total) ↓</button></div>`
-    : '';
   return `<details class="home-facets-details" data-ont-bar="${escHtml(axis)}" data-ont-param="${escHtml(paramName)}">
     <summary class="home-facets-summary">
       <span>${escHtml(title)}<span class="home-facets-active-note" data-ont-note="${escHtml(axis)}">${escHtml(activeNote)}</span></span>
@@ -1822,12 +1819,11 @@ function buildLazyOntologyFilterHtml(ontology, selectedQids = [], {
         <div class="home-ont-search-results" data-ont-results="${escHtml(axis)}" hidden></div>
       </div>
       <div class="home-facets-actions">
-        <span class="small-id">0 checked = all · tap row to expand · sorted by rolled-up works</span>
+        <span class="small-id">0 checked = all · tap row to expand · ${rootCount.toLocaleString()} roots (${totalNodes.toLocaleString()} total)</span>
         <button type="button" class="home-facet-action-btn" data-ont-clear="${escHtml(axis)}">clear</button>
         <noscript><button type="submit" class="home-facet-apply">Apply</button></noscript>
       </div>
-      <div class="home-ont-tree" data-ont-list="${escHtml(axis)}">${customChips}${enrichedRoots.map(renderNode).join('')}</div>
-      ${moreRootsHtml}
+      <div class="home-ont-tree" data-ont-list="${escHtml(axis)}" data-ont-param="${escHtml(paramName)}" data-ont-offset="${roots.length}">${customChips}${enrichedRoots.map(renderNode).join('')}</div>
     </form>
   </details>`;
 }
