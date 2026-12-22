@@ -3221,6 +3221,15 @@ footer.git-info {
 .home-loading-status[hidden] {
   display: none;
 }
+.home-loading-status.is-error {
+  color: #ffb4a9;
+  background: rgba(220, 76, 62, 0.14);
+  border-color: rgba(220, 76, 62, 0.45);
+}
+.home-loading-status.is-error::before {
+  background: #ff6b57;
+  animation: none;
+}
 .home-loading-status::before {
   content: "";
   width: 7px;

@@ -554,7 +554,7 @@ async function navigateFromUrl() {
         if (savedRank && savedRank !== 'views') applyTrendingRank(savedRank);
       } catch {}
 
-      const setSectionLoading = (sec, beforeEl, msg) => {
+      const setSectionLoading = (sec, beforeEl, msg, { isError = false } = {}) => {
         if (!sec || !beforeEl) return;
         let banner = sec.querySelector('.home-loading-status');
         if (!banner) {
@@ -564,6 +564,7 @@ async function navigateFromUrl() {
           banner.setAttribute('aria-live', 'polite');
           beforeEl.parentNode?.insertBefore(banner, beforeEl);
         }
+        banner.classList.toggle('is-error', Boolean(isError));
         if (msg) {
           banner.textContent = msg;
           banner.hidden = false;
@@ -606,7 +607,12 @@ async function navigateFromUrl() {
             if (shownQids.length) qs.set('exclude', shownQids.join(','));
           }
           const res = await fetch(`/api/yew/home?${qs.toString()}`);
-          if (!res.ok) return;
+          if (!res.ok) {
+            let errDetail = `HTTP ${res.status}`;
+            try { const ej = await res.json(); if (ej?.error) errDetail = ej.error; } catch {}
+            setSectionLoading(sec, blocksWrap, `Failed: ${trendMsg.replace(/…$/, '')} (${errDetail})`, { isError: true });
+            return;
+          }
           const data = await res.json();
           if (blocksWrap && data.blocksHtml != null) {
             if (append) {
@@ -657,8 +663,10 @@ async function navigateFromUrl() {
               history.replaceState({}, '', u.pathname + (u.search || ''));
             } catch {}
           }
-        } catch {} finally {
           setSectionLoading(sec, blocksWrap, '');
+        } catch (err) {
+          setSectionLoading(sec, blocksWrap, `Failed: ${trendMsg.replace(/…$/, '')} (${err?.message || 'network error / timeout'})`, { isError: true });
+        } finally {
           if (blocksWrap) blocksWrap.style.opacity = '';
         }
       };
@@ -775,6 +783,7 @@ async function navigateFromUrl() {
         const relMsg = append
           ? `Loading next ${cap} ${whereTxt} ${subject}…`
           : (pNorm === 'feed' ? `Loading ${cap} most recent ${subject}…` : `Loading ${cap} ${subject} ${whereTxt}…`);
+        const prevLabel = lbl?.textContent || '';
         setSectionLoading(sec, grid, relMsg);
         if (!append && lbl) lbl.textContent = 'loading…';
         if (!append && grid) grid.style.opacity = '0.55';
@@ -785,7 +794,13 @@ async function navigateFromUrl() {
           if (genreList.length) qs.set('genres', genreList.join(','));
           if (prevMonth) qs.set('prevMonth', prevMonth);
           const res = await fetch(`/api/yew/home?${qs.toString()}`);
-          if (!res.ok) return;
+          if (!res.ok) {
+            let errDetail = `HTTP ${res.status}`;
+            try { const ej = await res.json(); if (ej?.error) errDetail = ej.error; } catch {}
+            if (!append && lbl) lbl.textContent = prevLabel;
+            setSectionLoading(sec, grid, `Failed: ${relMsg.replace(/…$/, '')} (${errDetail})`, { isError: true });
+            return;
+          }
           const data = await res.json();
           const win = data.window || { period: period || 'feed', val, label: val || period, prevVal: '', nextVal: '' };
           if (grid) {
@@ -845,8 +860,11 @@ async function navigateFromUrl() {
               history.replaceState({}, '', u.pathname + (u.search || ''));
             } catch {}
           }
-        } catch {} finally {
           setSectionLoading(sec, grid, '');
+        } catch (err) {
+          if (!append && lbl) lbl.textContent = prevLabel;
+          setSectionLoading(sec, grid, `Failed: ${relMsg.replace(/…$/, '')} (${err?.message || 'network error / timeout'})`, { isError: true });
+        } finally {
           if (grid) grid.style.opacity = '';
         }
       };

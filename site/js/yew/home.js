@@ -732,40 +732,66 @@ export async function fetchRecentlyReleased({
   const computeLive = async () => {
     const fromIso = `${win.startIso}T00:00:00Z`;
     const toIso = `${win.endIso}T23:59:59Z`;
-    const dateFilter = win.period === 'feed'
-      ? `FILTER(?date <= "${toIso}"^^xsd:dateTime)`
-      : `FILTER(?date >= "${fromIso}"^^xsd:dateTime && ?date <= "${toIso}"^^xsd:dateTime)`;
+    const endYear = Number(win.endIso.slice(0, 4)) || new Date().getUTCFullYear();
+    const rollingFloorIso = `${endYear - 1}-01-01T00:00:00Z`;
 
     const classClause = cleanClasses.length
       ? `VALUES ?rootCls { ${cleanClasses.map(q => `wd:${q}`).join(' ')} }
-  ?p31 wdt:P279* ?rootCls .`
-      : `?p31 wdt:P279* wd:Q17537576 .
-  FILTER(?p31 NOT IN (wd:Q13442814, wd:Q13406463, wd:Q4167410, wd:Q4167836))`;
+      ?p31 wdt:P279* ?rootCls .
+      ?item wdt:P31 ?p31 .`
+      : (cleanGenres.length
+          ? ''
+          : `?item wdt:P31 ?p31 .
+      ?p31 wdt:P279* wd:Q17537576 .
+      FILTER(?p31 NOT IN (wd:Q13442814, wd:Q13406463, wd:Q4167410, wd:Q4167836))`);
 
     const genreClause = cleanGenres.length
       ? `VALUES ?rootGenre { ${cleanGenres.map(q => `wd:${q}`).join(' ')} }
-  ?gFilter wdt:P279* ?rootGenre .
-  ?item wdt:P136 ?gFilter .`
+      ?gFilter wdt:P279* ?rootGenre .
+      ?item wdt:P136 ?gFilter .`
       : '';
 
-    const query = `
+    const buildQuery = (dateFilter) => `
 PREFIX schema: <http://schema.org/>
-SELECT ?item (MAX(?date) AS ?maxDate) (SAMPLE(?p31Label) AS ?typeLabel) (SAMPLE(?article) AS ?enArticle) (GROUP_CONCAT(DISTINCT ?gLabel; SEPARATOR="||") AS ?genreStr) WHERE {
-  ?item wdt:P577 ?date .
-  ${dateFilter}
+SELECT ?item ?maxDate (SAMPLE(?p31Label) AS ?typeLabel) (SAMPLE(?article) AS ?enArticle) (GROUP_CONCAT(DISTINCT ?gLabel; SEPARATOR="||") AS ?genreStr) WHERE {
+  {
+    SELECT ?item (MAX(?date) AS ?maxDate) WHERE {
+      ${genreClause}
+      ${classClause}
+      ?item wdt:P577 ?date .
+      ${dateFilter}
+      ?article schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> .
+    }
+    GROUP BY ?item
+    ORDER BY DESC(?maxDate) DESC(?item)
+    OFFSET ${off}
+    LIMIT ${cap + 1}
+  }
   ?article schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> .
-  ?item wdt:P31 ?p31 .
-  ${classClause}
-  ${genreClause}
-  OPTIONAL { ?p31 rdfs:label ?p31Label . FILTER(LANG(?p31Label) = "en") }
+  OPTIONAL { ?item wdt:P31 ?p31 . ?p31 rdfs:label ?p31Label . FILTER(LANG(?p31Label) = "en") }
   OPTIONAL { ?item wdt:P136 ?g . ?g rdfs:label ?gLabel . FILTER(LANG(?gLabel) = "en") }
 }
-GROUP BY ?item
-ORDER BY DESC(?maxDate) DESC(?item)
-OFFSET ${off}
-LIMIT ${cap + 1}`;
+GROUP BY ?item ?maxDate
+ORDER BY DESC(?maxDate) DESC(?item)`;
 
-    const { bindings } = await sparql.select(query);
+    let bindings = [];
+    if (win.period === 'feed') {
+      // Fast path: bound feed to rolling 2-year window so broad P279* filters (e.g. science fiction)
+      // don't scan all of history; widen automatically if fewer than `cap` items match.
+      const boundedFilter = `FILTER(?date >= "${rollingFloorIso}"^^xsd:dateTime && ?date <= "${toIso}"^^xsd:dateTime)`;
+      const resBounded = await sparql.select(buildQuery(boundedFilter));
+      bindings = resBounded.bindings || [];
+      if (bindings.length < cap) {
+        try {
+          const resWide = await sparql.select(buildQuery(`FILTER(?date <= "${toIso}"^^xsd:dateTime)`));
+          if ((resWide.bindings || []).length > bindings.length) bindings = resWide.bindings;
+        } catch {}
+      }
+    } else {
+      const dateFilter = `FILTER(?date >= "${fromIso}"^^xsd:dateTime && ?date <= "${toIso}"^^xsd:dateTime)`;
+      const res = await sparql.select(buildQuery(dateFilter));
+      bindings = res.bindings || [];
+    }
     const rows = (bindings || []).slice(0, cap);
     const hasMore = (bindings || []).length > cap;
     const list = rows
