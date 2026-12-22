@@ -1702,7 +1702,7 @@ export function renderHomeCardHtml(item, { badgeText = '', badgeSubText = '', sc
     ? ` data-qid="${escHtml(item.qid)}" data-base-views="${escHtml(String(item.views))}" data-base-views-text="${escHtml(item.viewsText || '')}" data-cum-views="${escHtml(String(item.cumViews || item.views))}" data-prev-views="${escHtml(String(item.prevViews || 0))}" data-release-date="${escHtml(item.releaseDate || '')}" data-base-badge="${escHtml(badgeText)}"`
     : (item.qid ? ` data-qid="${escHtml(item.qid)}"` : '');
   const badgeInner = (badgeText || badgeSubText)
-    ? `${badgeText ? escHtml(badgeText) : ''}${badgeSubText ? `<span class="home-card-badge-sub">${escHtml(badgeSubText)}</span>` : ''}${scoreText ? ` <span class="home-card-score">· ${escHtml(scoreText)}</span>` : ''}`
+    ? `${badgeText ? escHtml(badgeText) : ''}${scoreText ? ` <span class="home-card-score">· ${escHtml(scoreText)}</span>` : ''}${badgeSubText ? `<span class="home-card-badge-sub">${escHtml(badgeSubText)}</span>` : ''}`
     : '';
 
   return `<a class="home-card" href="${escHtml(item.path)}" data-item-type="${escHtml((item.type || '').toLowerCase())}"${viewAttrs}${hidden ? ' hidden' : ''} title="${escHtml(item.description || item.label)}">
@@ -1969,10 +1969,10 @@ export function renderTrendingBlockHtml(block, { trendingScope = 'creative', tim
     ? formatTrendingScore(scoreTrendingItem(item, trendRank, nowMs), trendRank)
     : '';
   const creativeCards = sortList(block?.creative).map(item =>
-    renderHomeCardHtml(item, { badgeText: formatTrendBadge(item), scoreText: scoreTextFor(item), timeZone, hidden: hasFilter && !selectedTypes.has((item.type || '').toLowerCase()) })
+    renderHomeCardHtml(item, { badgeText: formatTrendBadge(item), badgeSubText: item.releaseDate || '', scoreText: scoreTextFor(item), timeZone, hidden: hasFilter && !selectedTypes.has((item.type || '').toLowerCase()) })
   ).join('');
   const allCards = sortList(block?.all).map(item =>
-    renderHomeCardHtml(item, { badgeText: formatTrendBadge(item), scoreText: scoreTextFor(item), timeZone, hidden: hasFilter && !selectedTypes.has((item.type || '').toLowerCase()) })
+    renderHomeCardHtml(item, { badgeText: formatTrendBadge(item), badgeSubText: item.releaseDate || '', scoreText: scoreTextFor(item), timeZone, hidden: hasFilter && !selectedTypes.has((item.type || '').toLowerCase()) })
   ).join('');
   const rankMeta = block?.totalPool ? `ranks 1–${block.scannedTo || 0} of ${block.totalPool}` : '';
   return `<div class="home-period-block" data-period-val="${escHtml(win.val || '')}">

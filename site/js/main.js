@@ -532,6 +532,7 @@ async function navigateFromUrl() {
               || card.querySelector('.home-card-badge')?.firstChild?.textContent?.trim()
               || '';
             if (baseBadge) {
+              const relDate = card.getAttribute('data-release-date') || '';
               card.querySelectorAll('.home-card-badge, .home-card-list-badge').forEach(el => {
                 el.textContent = baseBadge;
                 if (scoreStr) {
@@ -540,6 +541,12 @@ async function navigateFromUrl() {
                   sp.className = 'home-card-score';
                   sp.textContent = `· ${scoreStr}`;
                   el.appendChild(sp);
+                }
+                if (relDate) {
+                  const sub = document.createElement('span');
+                  sub.className = 'home-card-badge-sub';
+                  sub.textContent = relDate;
+                  el.appendChild(sub);
                 }
               });
             }
@@ -629,8 +636,17 @@ async function navigateFromUrl() {
                     card.setAttribute('data-cum-views', String(nextCum));
                     card.setAttribute('data-prev-views', String(prevV + (Number(addViews) || 0)));
                     const label = `${baseText} views (${fmtV(nextCum)} since ${data.sinceLabel})`;
+                    const relDate = card.getAttribute('data-release-date') || '';
                     card.setAttribute('data-base-badge', label);
-                    card.querySelectorAll('.home-card-badge, .home-card-list-badge').forEach(el => { el.textContent = label; });
+                    card.querySelectorAll('.home-card-badge, .home-card-list-badge').forEach(el => {
+                      el.textContent = label;
+                      if (relDate) {
+                        const sub = document.createElement('span');
+                        sub.className = 'home-card-badge-sub';
+                        sub.textContent = relDate;
+                        el.appendChild(sub);
+                      }
+                    });
                   });
                 }
               }
