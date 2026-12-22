@@ -3086,6 +3086,10 @@ footer.git-info {
 .home-ont-row-head:has(> [data-ont-expand]):hover {
   background: var(--surface);
 }
+.home-ont-row-head.is-highlighted {
+  background: rgba(247, 213, 139, 0.22);
+  transition: background 0.6s ease;
+}
 .home-ont-row-head input[type="checkbox"] {
   width: 15px;
   height: 15px;

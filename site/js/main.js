@@ -1305,7 +1305,8 @@ SELECT DISTINCT ?item WHERE {
           );
           return;
         }
-        // Pick a Wikidata class / genre from search suggestions (inserts at top with lazy ▸ expand)
+        // Pick a Wikidata class / genre from search suggestions:
+        // auto-expand its real ancestor path in the tree so you see its parent & siblings, check it in place, and scroll to it!
         const pickBtn = e.target.closest('[data-ont-pick]');
         if (pickBtn) {
           e.preventDefault();
@@ -1322,13 +1323,77 @@ SELECT DISTINCT ?item WHERE {
           if (resBox) { resBox.hidden = true; resBox.innerHTML = ''; }
           if (inp) inp.value = '';
           if (list && qid) {
-            const box = list.querySelector(`input[data-ont-check="${qid}"][data-ont-axis="${axis}"]`);
-            if (box) {
-              box.checked = true;
-            } else {
-              list.insertAdjacentHTML('afterbegin', renderLazyOntRowHtml({ id: qid, label: lbl, kidCount, total }, axis, paramName, { checked: true, showQid: true }));
-            }
-            loadReleasedWindow(sec?.getAttribute('data-rel-period') || 'feed', sec?.getAttribute('data-rel-val') || '');
+            (async () => {
+              const tree = await ensureFullOntTree(axis);
+              const targetNode = tree?.byId?.get(qid);
+              let box = list.querySelector(`input[data-ont-check="${qid}"][data-ont-axis="${axis}"]`);
+              if (targetNode && !box) {
+                // Build path from root down to targetNode
+                const chain = [];
+                let cur = targetNode;
+                const guard = new Set();
+                while (cur && !guard.has(cur.id)) {
+                  guard.add(cur.id);
+                  chain.unshift(cur);
+                  cur = cur.parentId ? tree.byId.get(cur.parentId) : null;
+                }
+                const rootNode = chain[0];
+                // Ensure root node is in the scrollable pane
+                let rootRow = list.querySelector(`:scope > [data-ont-node="${rootNode.id}"]`);
+                if (!rootRow) {
+                  list.insertAdjacentHTML('beforeend', renderLazyOntRowHtml(rootNode, axis, paramName, { checked: rootNode.id === qid }));
+                  rootRow = list.querySelector(`:scope > [data-ont-node="${rootNode.id}"]`);
+                }
+                // Expand each ancestor down to the target node's parent
+                const selectedSet = new Set(getSelectedOnt(axis));
+                selectedSet.add(qid);
+                let parentRow = rootRow;
+                for (let i = 0; i < chain.length - 1; i++) {
+                  const anc = chain[i];
+                  const nextChild = chain[i + 1];
+                  const kidsEl = parentRow?.querySelector(`:scope > [data-ont-kids-for="${anc.id}"]`);
+                  const expBtn = parentRow?.querySelector(`:scope > .home-ont-row-head > [data-ont-expand="${anc.id}"]`);
+                  if (!kidsEl) break;
+                  kidsEl.hidden = false;
+                  if (expBtn) {
+                    expBtn.textContent = expBtn.textContent.replace(/^▸/, '▾');
+                    expBtn.classList.add('is-open');
+                  }
+                  const allKids = tree.childrenOf.get(anc.id) || [];
+                  const targetIdx = allKids.findIndex(k => k.id === nextChild.id);
+                  const needCount = Math.max(40, targetIdx + 10);
+                  if (kidsEl.getAttribute('data-ont-loaded') !== '1' || !kidsEl.querySelector(`:scope > [data-ont-node="${nextChild.id}"]`)) {
+                    const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+                    const slice = allKids.slice(0, needCount);
+                    const hasMore = slice.length < allKids.length;
+                    const rowsHtml = slice.map(k =>
+                      renderLazyOntRowHtml(k, axis, paramName, { checked: selectedSet.has(k.id) })
+                    ).join('');
+                    const moreHtml = hasMore
+                      ? `<button type="button" class="home-ont-more-btn" data-ont-more="${esc(anc.id)}" data-ont-axis="${esc(axis)}" data-ont-param="${esc(paramName)}" data-ont-offset="${slice.length}">Load more (${slice.length} of ${allKids.length}) ↓</button>`
+                      : '';
+                    kidsEl.innerHTML = rowsHtml + moreHtml;
+                    kidsEl.setAttribute('data-ont-loaded', '1');
+                  }
+                  parentRow = kidsEl.querySelector(`:scope > [data-ont-node="${nextChild.id}"]`);
+                }
+                box = list.querySelector(`input[data-ont-check="${qid}"][data-ont-axis="${axis}"]`);
+              }
+              if (box) {
+                box.checked = true;
+                const rowHead = box.closest('.home-ont-row-head');
+                if (rowHead) {
+                  rowHead.classList.add('is-highlighted');
+                  rowHead.scrollIntoView({ block: 'center', behavior: 'smooth' });
+                  setTimeout(() => rowHead.classList.remove('is-highlighted'), 1600);
+                }
+              } else {
+                // Fallback for custom raw QID not present in the rolled-up tree
+                list.insertAdjacentHTML('afterbegin', renderLazyOntRowHtml({ id: qid, label: lbl, kidCount, total }, axis, paramName, { checked: true, showQid: true }));
+              }
+              refreshOntShownCounts();
+              loadReleasedWindow(sec?.getAttribute('data-rel-period') || 'feed', sec?.getAttribute('data-rel-val') || '');
+            })();
           }
           return;
         }
