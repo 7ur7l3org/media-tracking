@@ -712,7 +712,7 @@ export async function fetchRecentlyReleased({
   period = 'feed',
   val = '',
   offset = 0,
-  limit = 25,
+  limit = 50,
   classQids = [],
   genreQids = [],
   sliceCache = null,
@@ -721,11 +721,11 @@ export async function fetchRecentlyReleased({
   const win = resolveCalendarWindow(period, val);
   if (!sparql?.select) return { items: [], window: win, nextOffset: 0, hasMore: false, classQids: [], genreQids: [] };
 
-  const cap = Math.max(8, Math.min(250, Number(limit) || 25));
+  const cap = Math.max(8, Math.min(250, Number(limit) || 50));
   const off = Math.max(0, Number(offset) || 0);
   const cleanClasses = Array.from(new Set((classQids || []).map(q => String(q).trim()).filter(q => /^Q\d+$/.test(q)))).sort();
   const cleanGenres = Array.from(new Set((genreQids || []).map(q => String(q).trim()).filter(q => /^Q\d+$/.test(q)))).sort();
-  const isCustomFilter = cleanClasses.length > 0 || cleanGenres.length > 0 || off > 0 || cap !== 25 || win.period !== 'feed';
+  const isCustomFilter = cleanClasses.length > 0 || cleanGenres.length > 0 || off > 0 || cap !== 50 || win.period !== 'feed';
   const keySuffix = `${cleanClasses.length ? `:c=${cleanClasses.join(',')}` : ''}${cleanGenres.length ? `:g=${cleanGenres.join(',')}` : ''}`;
   const cacheKey = `home:rel:v2:${win.period}:${win.val || 'feed'}:${off}:${cap}${keySuffix}`;
 
@@ -1381,7 +1381,7 @@ export async function fetchHomeBundle({
   trendingLimit = 12,
   relPeriod = 'feed',
   relVal = '',
-  relLimit = 25,
+  relLimit = 50,
   newBefore = '',
 } = {}) {
   const fetchJson = async (url, timeoutMs = 10000) => {
@@ -1615,7 +1615,7 @@ function makeHomeHrefBuilder({
   cSize = 'm',
   trendPeriod = 'month',
   trendLimit = 12,
-  relLimit = 25,
+  relLimit = 50,
   noJs = false,
 } = {}) {
   return (overrides = {}) => {
@@ -1626,7 +1626,7 @@ function makeHomeHrefBuilder({
     const ns = overrides.size !== undefined ? overrides.size : cSize;
     const ntp = overrides.trendPeriod !== undefined ? overrides.trendPeriod : (overrides.keepTrend ? trendPeriod : '');
     const ntl = overrides.trendLimit !== undefined ? overrides.trendLimit : (trendLimit !== 12 ? trendLimit : '');
-    const nrl = overrides.relLimit !== undefined ? overrides.relLimit : (relLimit !== 25 ? relLimit : '');
+    const nrl = overrides.relLimit !== undefined ? overrides.relLimit : (relLimit !== 50 ? relLimit : '');
     if (nt === 'all') p.set('trending', 'all');
     if (nn === 'all') p.set('new', 'all');
     if (nv === 'list') p.set('view', 'list');
@@ -1636,7 +1636,7 @@ function makeHomeHrefBuilder({
     if (ntl && Number(ntl) !== 12) p.set('trendLimit', String(ntl));
     if (overrides.relPeriod && overrides.relPeriod !== 'feed') p.set('relPeriod', overrides.relPeriod);
     if (overrides.relVal) p.set('relVal', overrides.relVal);
-    if (nrl && Number(nrl) !== 25) p.set('relLimit', String(nrl));
+    if (nrl && Number(nrl) !== 50) p.set('relLimit', String(nrl));
     if (overrides.newBefore) p.set('newBefore', overrides.newBefore);
     if (noJs) p.set('nojs', '1');
     const qs = p.toString();
@@ -1809,7 +1809,7 @@ export function renderReleasedSectionHtml(releasedData, {
 } = {}) {
   const relItems = releasedData?.items || releasedData?.recentlyReleased || [];
   const relWin = releasedData?.window || releasedData?.releasedWindow || resolveCalendarWindow('feed', '');
-  const relLimit = Number(releasedData?.limit || releasedData?.releasedLimit) || 25;
+  const relLimit = Number(releasedData?.limit || releasedData?.releasedLimit) || 50;
   const relNextOffset = releasedData?.nextOffset ?? releasedData?.recentlyReleasedNextOffset ?? relItems.length;
   const relHasMore = Boolean(releasedData?.hasMore ?? releasedData?.recentlyReleasedHasMore);
   const activeClasses = Array.isArray(releasedData?.classQids) && releasedData.classQids.length ? releasedData.classQids : (relClasses || []);

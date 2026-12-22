@@ -51,7 +51,7 @@ export async function onRequestGet(context) {
       const period = url.searchParams.get('period') || 'feed';
       const val = url.searchParams.get('val') || '';
       const offset = Number(url.searchParams.get('offset')) || 0;
-      const cap = Math.max(8, Math.min(250, Number(url.searchParams.get('limit')) || 25));
+      const cap = Math.max(8, Math.min(250, Number(url.searchParams.get('limit')) || 50));
       const prevMonth = url.searchParams.get('prevMonth') || '';
       const rawClasses = url.searchParams.get('classes') || '';
       const rawGenres = url.searchParams.get('genres') || '';

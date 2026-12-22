@@ -719,7 +719,7 @@ async function navigateFromUrl() {
       const loadReleasedWindow = async (period, val, { append = false, offset = 0, limit = null, classes = null, genres = null } = {}) => {
         const sec = homeEl.querySelector('[data-home-section="released"]');
         if (!sec) return;
-        const cap = Number(limit || sec.getAttribute('data-rel-limit')) || 25;
+        const cap = Number(limit || sec.getAttribute('data-rel-limit')) || 50;
         const clsList = Array.isArray(classes) ? classes : getSelectedOnt('type');
         const genreList = Array.isArray(genres) ? genres : getSelectedOnt('genre');
         const prevMonth = append ? (sec.getAttribute('data-last-month') || '') : '';
@@ -783,7 +783,7 @@ async function navigateFromUrl() {
               const u = new URL(location.href);
               if (win.period !== 'feed') u.searchParams.set('relPeriod', win.period); else u.searchParams.delete('relPeriod');
               if (!win.isCurrent && win.val) u.searchParams.set('relVal', win.val); else u.searchParams.delete('relVal');
-              if (cap !== 25) u.searchParams.set('relLimit', String(cap)); else u.searchParams.delete('relLimit');
+              if (cap !== 50) u.searchParams.set('relLimit', String(cap)); else u.searchParams.delete('relLimit');
               u.searchParams.delete('relClass');
               clsList.forEach(q => u.searchParams.append('relClass', q));
               u.searchParams.delete('relGenre');
@@ -1106,7 +1106,7 @@ SELECT DISTINCT ?item WHERE {
           e.preventDefault();
           e.stopPropagation();
           const sec = homeEl.querySelector('[data-home-section="released"]');
-          const cap = Number(relLimitLink.getAttribute('data-rel-limit')) || 25;
+          const cap = Number(relLimitLink.getAttribute('data-rel-limit')) || 50;
           if (sec) {
             loadReleasedWindow(
               sec.getAttribute('data-rel-period') || 'feed',
