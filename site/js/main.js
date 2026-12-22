@@ -554,6 +554,25 @@ async function navigateFromUrl() {
         if (savedRank && savedRank !== 'views') applyTrendingRank(savedRank);
       } catch {}
 
+      const setSectionLoading = (sec, beforeEl, msg) => {
+        if (!sec || !beforeEl) return;
+        let banner = sec.querySelector('.home-loading-status');
+        if (!banner) {
+          banner = document.createElement('div');
+          banner.className = 'home-loading-status';
+          banner.setAttribute('role', 'status');
+          banner.setAttribute('aria-live', 'polite');
+          beforeEl.parentNode?.insertBefore(banner, beforeEl);
+        }
+        if (msg) {
+          banner.textContent = msg;
+          banner.hidden = false;
+        } else {
+          banner.hidden = true;
+          banner.textContent = '';
+        }
+      };
+
       const loadTrendingTimeline = async (period, val, { append = false, limit = null, count = null } = {}) => {
         const sec = homeEl.querySelector('[data-home-section="trending"]');
         if (!sec) return;
@@ -561,6 +580,11 @@ async function navigateFromUrl() {
         const blocksWrap = sec.querySelector('[data-trending-blocks]');
         const activeScope = sec.querySelector('a[data-toggle-group="trending"].active')?.getAttribute('data-toggle-val') || 'creative';
         const cnt = count || (append ? 1 : 2);
+        const scopeWord = activeScope === 'all' ? 'everything' : 'creative works';
+        const trendMsg = append
+          ? `Loading top ${cap} trending ${scopeWord} for ${val || period || 'older period'}…`
+          : `Loading top ${cap} trending ${scopeWord} (${val || period || 'month'})…`;
+        setSectionLoading(sec, blocksWrap, trendMsg);
         if (!append && blocksWrap) {
           blocksWrap.style.opacity = '0.55';
         }
@@ -634,6 +658,7 @@ async function navigateFromUrl() {
             } catch {}
           }
         } catch {} finally {
+          setSectionLoading(sec, blocksWrap, '');
           if (blocksWrap) blocksWrap.style.opacity = '';
         }
       };
@@ -716,6 +741,19 @@ async function navigateFromUrl() {
         }
       };
 
+      const getSelectedOntLabels = (axis) => {
+        const sec = homeEl.querySelector('[data-home-section="released"]');
+        if (!sec) return [];
+        const boxes = sec.querySelectorAll(`input[type="checkbox"][data-ont-axis="${axis}"]:checked`);
+        const names = [];
+        boxes.forEach(b => {
+          const span = b.closest('label')?.querySelector('span');
+          const raw = span?.firstChild?.textContent?.trim() || b.getAttribute('data-ont-check') || '';
+          if (raw && !names.includes(raw)) names.push(raw);
+        });
+        return names;
+      };
+
       const loadReleasedWindow = async (period, val, { append = false, offset = 0, limit = null, classes = null, genres = null } = {}) => {
         const sec = homeEl.querySelector('[data-home-section="released"]');
         if (!sec) return;
@@ -725,6 +763,19 @@ async function navigateFromUrl() {
         const prevMonth = append ? (sec.getAttribute('data-last-month') || '') : '';
         const lbl = sec.querySelector('[data-rel-label]');
         const grid = sec.querySelector('[data-grid="released"]');
+        const typeNames = Array.isArray(classes) && !classes.length ? [] : getSelectedOntLabels('type');
+        const genreNames = Array.isArray(genres) && !genres.length ? [] : getSelectedOntLabels('genre');
+        const fmtList = (arr) => arr.length <= 2 ? arr.join(' / ') : `${arr.slice(0, 2).join(', ')} +${arr.length - 2}`;
+        const subjectParts = [];
+        if (genreNames.length) subjectParts.push(fmtList(genreNames));
+        if (typeNames.length) subjectParts.push(fmtList(typeNames));
+        const subject = subjectParts.length ? `${subjectParts.join(' ')} releases` : 'creative works';
+        const pNorm = period || 'feed';
+        const whereTxt = pNorm === 'feed' ? (append ? 'older' : 'most recent') : `in ${val || pNorm}`;
+        const relMsg = append
+          ? `Loading next ${cap} ${whereTxt} ${subject}…`
+          : (pNorm === 'feed' ? `Loading ${cap} most recent ${subject}…` : `Loading ${cap} ${subject} ${whereTxt}…`);
+        setSectionLoading(sec, grid, relMsg);
         if (!append && lbl) lbl.textContent = 'loading…';
         if (!append && grid) grid.style.opacity = '0.55';
         try {
@@ -792,6 +843,7 @@ async function navigateFromUrl() {
             } catch {}
           }
         } catch {} finally {
+          setSectionLoading(sec, grid, '');
           if (grid) grid.style.opacity = '';
         }
       };

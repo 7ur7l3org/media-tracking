@@ -3205,6 +3205,36 @@ footer.git-info {
   vertical-align: middle;
 }
 
+.home-loading-status {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0.35rem 0 0.55rem;
+  padding: 0.4rem 0.65rem;
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: #f7d58b;
+  background: rgba(247, 213, 139, 0.1);
+  border: 1px solid rgba(247, 213, 139, 0.35);
+  border-radius: 4px;
+}
+.home-loading-status[hidden] {
+  display: none;
+}
+.home-loading-status::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f7d58b;
+  flex-shrink: 0;
+  animation: home-pulse 1.1s ease-in-out infinite;
+}
+@keyframes home-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.8); }
+}
+
 .home-month-divider {
   grid-column: 1 / -1;
   display: flex;
