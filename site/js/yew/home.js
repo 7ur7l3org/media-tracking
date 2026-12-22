@@ -2076,8 +2076,8 @@ export function renderTrendingSectionHtml(trending, {
   const trendLimit = Number(trending?.limit) || 12;
   const buildHomeHref = makeHomeHrefBuilder({ tScope, nScope: newScope, vMode: viewMode, cSize: cardSize, trendPeriod, trendLimit, noJs });
 
-  const cadenceLabels = { month: 'months', week: 'weeks', quarter: 'quarters', year: 'years', day: 'days' };
-  const trendPeriodLinks = ['month', 'week', 'quarter', 'year', 'day'].map(p =>
+  const cadenceLabels = { day: 'days', week: 'weeks', month: 'months', quarter: 'quarters', year: 'years' };
+  const trendPeriodLinks = ['day', 'week', 'month', 'quarter', 'year'].map(p =>
     `<a href="${escHtml(buildHomeHref({ trendPeriod: p, trendVal: '' }))}" data-trend-period="${p}" class="home-scope-link${trendPeriod === p ? ' active' : ''}">${cadenceLabels[p]}</a>`
   ).join(' / ');
   const trendLimitLinks = [12, 24, 48].map(n =>
