@@ -419,6 +419,147 @@ export function resolveCalendarWindow(period = 'feed', val = '', { minDate = '18
 }
 
 /**
+ * Builds and caches the FULL rolled-up Wikidata `P279` tree for either:
+ *   - axis='type'  (all P31 creative-work classes under Q17537576 on enwiki releases)
+ *   - axis='genre' (all P136 genres on enwiki releases)
+ * Compact tuple format: [id, label, parentId, directCount, totalCount, directKidCount, descCount]
+ * Sorted by rolled-up totalCount DESC. Cached 30 days in L1 + KV (`home:full-tree:v1:<axis>`).
+ */
+export async function fetchFullOntologyTree({ sparql, axis = 'type', sliceCache = null, forceRefresh = false } = {}) {
+  const ax = axis === 'genre' ? 'genre' : 'type';
+  const cacheKey = `home:full-tree:v1:${ax}`;
+  if (sliceCache && !forceRefresh) {
+    const { value, tier } = await sliceCache.get(cacheKey, { l1TtlSec: 2592000 });
+    if (value && Array.isArray(value.nodes) && value.nodes.length) {
+      return { ...value, _cacheTier: tier };
+    }
+  }
+  if (!sparql?.select) return { axis: ax, totalNodes: 0, rootCount: 0, nodes: [] };
+
+  const nodesQuery = ax === 'genre'
+    ? `PREFIX schema: <http://schema.org/>
+SELECT ?x (SAMPLE(?lbl) AS ?label) (COUNT(DISTINCT ?it) AS ?cnt) WHERE {
+  ?it wdt:P136 ?x ; wdt:P577 ?d .
+  ?a schema:about ?it ; schema:isPartOf <https://en.wikipedia.org/> .
+  ?x rdfs:label ?lbl . FILTER(LANG(?lbl) = "en")
+} GROUP BY ?x`
+    : `PREFIX schema: <http://schema.org/>
+SELECT ?x (SAMPLE(?lbl) AS ?label) (COUNT(DISTINCT ?it) AS ?cnt) WHERE {
+  ?x wdt:P279* wd:Q17537576 .
+  FILTER(?x NOT IN (wd:Q13442814, wd:Q13406463, wd:Q4167410, wd:Q4167836, wd:Q1338798, wd:Q2334719, wd:Q105774620, wd:Q91615393))
+  ?it wdt:P31 ?x ; wdt:P577 ?d .
+  ?a schema:about ?it ; schema:isPartOf <https://en.wikipedia.org/> .
+  ?x rdfs:label ?lbl . FILTER(LANG(?lbl) = "en")
+} GROUP BY ?x`;
+
+  const edgesQuery = ax === 'genre'
+    ? `PREFIX schema: <http://schema.org/>
+SELECT DISTINCT ?c ?p WHERE {
+  { SELECT DISTINCT ?c WHERE { ?it wdt:P136 ?c ; wdt:P577 ?d . ?a schema:about ?it ; schema:isPartOf <https://en.wikipedia.org/> . } }
+  ?c wdt:P279 ?p .
+  FILTER(?c != ?p)
+}`
+    : `PREFIX schema: <http://schema.org/>
+SELECT DISTINCT ?c ?p WHERE {
+  { SELECT DISTINCT ?c WHERE { ?c wdt:P279* wd:Q17537576 . ?it wdt:P31 ?c ; wdt:P577 ?d . ?a schema:about ?it ; schema:isPartOf <https://en.wikipedia.org/> . } }
+  ?c wdt:P279 ?p .
+  FILTER(?c != ?p)
+}`;
+
+  const [nodeRes, edgeRes] = await Promise.all([
+    sparql.select(nodesQuery),
+    sparql.select(edgesQuery).catch(() => ({ bindings: [] })),
+  ]);
+
+  const byId = new Map();
+  for (const b of (nodeRes.bindings || [])) {
+    const id = b.x?.value?.split('/').pop() || '';
+    const label = b.label?.value || '';
+    if (!/^Q\d+$/.test(id) || !label) continue;
+    if (ax === 'type' && id === 'Q17537576') continue;
+    byId.set(id, { id, label, count: Number(b.cnt?.value) || 0, kids: [] });
+  }
+  if (!byId.size) return { axis: ax, totalNodes: 0, rootCount: 0, nodes: [] };
+
+  const parentOf = new Map();
+  for (const b of (edgeRes.bindings || [])) {
+    const c = b.c?.value?.split('/').pop();
+    const p = b.p?.value?.split('/').pop();
+    if (!c || !p || c === p || !byId.has(c) || !byId.has(p)) continue;
+    const prev = parentOf.get(c);
+    // Attach to broadest parent in the set (highest direct count)
+    if (!prev || byId.get(p).count > byId.get(prev).count) parentOf.set(c, p);
+  }
+
+  // Break any P279 cycles safely
+  for (const id of byId.keys()) {
+    const seen = new Set();
+    let cur = id;
+    while (parentOf.has(cur)) {
+      if (seen.has(cur)) { parentOf.delete(cur); break; }
+      seen.add(cur);
+      cur = parentOf.get(cur);
+    }
+  }
+
+  const roots = [];
+  for (const n of byId.values()) {
+    const p = parentOf.get(n.id);
+    if (p && byId.has(p)) byId.get(p).kids.push(n);
+    else roots.push(n);
+  }
+
+  const rollup = (n) => {
+    let tot = n.count;
+    let desc = 0;
+    for (const k of n.kids) {
+      const r = rollup(k);
+      tot += r.tot;
+      desc += 1 + r.desc;
+    }
+    n.total = tot;
+    n.desc = desc;
+    return { tot, desc };
+  };
+  roots.forEach(rollup);
+
+  const flat = Array.from(byId.values())
+    .sort((a, b) => b.total - a.total || b.count - a.count || a.label.localeCompare(b.label))
+    .map(n => [n.id, n.label, parentOf.get(n.id) || '', n.count, n.total, n.kids.length, n.desc]);
+
+  const result = {
+    axis: ax,
+    totalNodes: flat.length,
+    rootCount: roots.length,
+    nodes: flat,
+    _cachedAt: Date.now(),
+  };
+  if (sliceCache && flat.length) {
+    await sliceCache.put(cacheKey, result, { l1TtlSec: 2592000, kvTtlSec: 2592000 });
+  }
+  return { ...result, _cacheTier: 'MISS' };
+}
+
+export function buildOntologySummaryFromFullTree(fullTree, { maxRoots = 24 } = {}) {
+  const raw = fullTree?.nodes || [];
+  if (!raw.length) return { roots: [], byId: {}, totalNodes: 0, rootCount: 0 };
+  const byId = {};
+  const roots = [];
+  for (const row of raw) {
+    const [id, label, parentId, count, total, directKids, desc] = row;
+    const obj = { id, label, parentId, count, total, kidCount: directKids, descCount: desc, children: [] };
+    byId[id] = obj;
+    if (!parentId && roots.length < maxRoots) roots.push(obj);
+  }
+  return {
+    roots,
+    byId,
+    totalNodes: fullTree.totalNodes || raw.length,
+    rootCount: fullTree.rootCount || roots.length,
+  };
+}
+
+/**
  * Dynamically builds the top-level Wikidata creative-work class tree (`P279` under Q17537576)
  * ordered by recent release volume, with `kidCount` on every node for lazy infinite drill-down.
  * Cached 30 days in KV (`home:ontology:v2`, refreshed on `?refresh=1`).
@@ -1610,29 +1751,31 @@ function buildLazyOntologyFilterHtml(ontology, selectedQids = [], {
   const countFor = (label) => viewByLabel.get(String(label || '').trim().toLowerCase()) || 0;
 
   const enrichedRoots = roots.map(r => {
-    const kids = (r.children || []).map(k => ({ ...k, viewCount: countFor(k.label) }))
-      .sort((a, b) => b.viewCount - a.viewCount || (b.count || 0) - (a.count || 0));
     const ownView = countFor(r.label);
-    const totalView = ownView + kids.reduce((acc, k) => acc + k.viewCount, 0);
-    return { ...r, kids, ownView, totalView };
-  }).sort((a, b) => b.totalView - a.totalView || (b.count || 0) - (a.count || 0));
+    return { ...r, ownView, totalView: ownView };
+  });
+
+  const fmtTot = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1).replace(/\.0$/, '')}M`
+    : n >= 1e3 ? `${(n / 1e3).toFixed(1).replace(/\.0$/, '')}K`
+    : String(n);
 
   const renderNode = (node) => {
     const checked = selSet.has(node.id) ? ' checked' : '';
     const vCount = node.totalView ?? node.viewCount ?? countFor(node.label);
     const lblKey = String(node.label || '').trim().toLowerCase();
+    const totalNum = Number(node.total) || Number(node.count) || 0;
+    const totBadge = totalNum > 0 ? `<span class="home-ont-tot" title="${totalNum.toLocaleString()} total works in this branch">${fmtTot(totalNum)}</span>` : '';
     const countBadge = `<span class="home-ont-cnt" data-ont-cnt-axis="${escHtml(axis)}" data-ont-cnt-label="${escHtml(lblKey)}">${vCount > 0 ? `(${vCount} shown)` : ''}</span>`;
     const kidCnt = Number(node.kidCount) || 0;
-    const preKids = node.kids || [];
-    const canExpand = kidCnt > 0 || preKids.length > 0;
-    const expLabel = kidCnt > 0 ? `▸ ${kidCnt}` : `▸ ${preKids.length}`;
+    const canExpand = kidCnt > 0;
+    const expLabel = canExpand ? `▸ ${kidCnt}` : '';
     const expBtn = canExpand
-      ? `<button type="button" class="home-ont-exp" data-ont-expand="${escHtml(node.id)}" data-ont-axis="${escHtml(axis)}" data-ont-param="${escHtml(paramName)}" title="Expand direct Wikidata subclasses of ${escHtml(node.label)}">${expLabel}</button>`
+      ? `<button type="button" class="home-ont-exp" data-ont-expand="${escHtml(node.id)}" data-ont-axis="${escHtml(axis)}" data-ont-param="${escHtml(paramName)}" title="Expand ${kidCnt} direct subclasses of ${escHtml(node.label)}">${expLabel}</button>`
       : `<span class="home-ont-leaf">·</span>`;
     return `<div class="home-ont-row" data-ont-node="${escHtml(node.id)}">
       <div class="home-ont-row-head">
         ${expBtn}
-        <label class="home-facet-check"><input type="checkbox" name="${escHtml(paramName)}" value="${escHtml(node.id)}"${checked} data-ont-check="${escHtml(node.id)}" data-ont-axis="${escHtml(axis)}"><span>${escHtml(node.label)} ${countBadge}</span></label>
+        <label class="home-facet-check"><input type="checkbox" name="${escHtml(paramName)}" value="${escHtml(node.id)}"${checked} data-ont-check="${escHtml(node.id)}" data-ont-axis="${escHtml(axis)}"><span>${escHtml(node.label)} ${totBadge} ${countBadge}</span></label>
       </div>
       ${canExpand ? `<div class="home-ont-kids" data-ont-kids-for="${escHtml(node.id)}" hidden></div>` : ''}
     </div>`;
@@ -1640,14 +1783,21 @@ function buildLazyOntologyFilterHtml(ontology, selectedQids = [], {
 
   const labelForQid = (q) => ontology?.byId?.[q]?.label || extraLabels?.[q] || q;
   const customChips = customSelected.map(q => {
+    const node = ontology?.byId?.[q];
     const lbl = labelForQid(q);
     const lblKey = String(lbl).trim().toLowerCase();
+    const kidCnt = Number(node?.kidCount) || 0;
+    const totalNum = Number(node?.total) || Number(node?.count) || 0;
+    const totBadge = totalNum > 0 ? `<span class="home-ont-tot">${fmtTot(totalNum)}</span>` : '';
+    const expBtn = kidCnt > 0
+      ? `<button type="button" class="home-ont-exp" data-ont-expand="${escHtml(q)}" data-ont-axis="${escHtml(axis)}" data-ont-param="${escHtml(paramName)}" title="Expand subclasses">▸ ${kidCnt}</button>`
+      : `<span class="home-ont-leaf">·</span>`;
     return `<div class="home-ont-row" data-ont-node="${escHtml(q)}">
       <div class="home-ont-row-head">
-        <button type="button" class="home-ont-exp" data-ont-expand="${escHtml(q)}" data-ont-axis="${escHtml(axis)}" data-ont-param="${escHtml(paramName)}" title="Expand subclasses">▸</button>
-        <label class="home-facet-check"><input type="checkbox" name="${escHtml(paramName)}" value="${escHtml(q)}" checked data-ont-check="${escHtml(q)}" data-ont-axis="${escHtml(axis)}"><span>${escHtml(lbl)}${lbl !== q ? ` <span class="small-id">(${escHtml(q)})</span>` : ''} <span class="home-ont-cnt" data-ont-cnt-axis="${escHtml(axis)}" data-ont-cnt-label="${escHtml(lblKey)}"></span></span></label>
+        ${expBtn}
+        <label class="home-facet-check"><input type="checkbox" name="${escHtml(paramName)}" value="${escHtml(q)}" checked data-ont-check="${escHtml(q)}" data-ont-axis="${escHtml(axis)}"><span>${escHtml(lbl)}${lbl !== q ? ` <span class="small-id">(${escHtml(q)})</span>` : ''} ${totBadge} <span class="home-ont-cnt" data-ont-cnt-axis="${escHtml(axis)}" data-ont-cnt-label="${escHtml(lblKey)}"></span></span></label>
       </div>
-      <div class="home-ont-kids" data-ont-kids-for="${escHtml(q)}" hidden></div>
+      ${kidCnt > 0 ? `<div class="home-ont-kids" data-ont-kids-for="${escHtml(q)}" hidden></div>` : ''}
     </div>`;
   }).join('');
 
@@ -1655,7 +1805,12 @@ function buildLazyOntologyFilterHtml(ontology, selectedQids = [], {
   const activeNote = activeLabels.length
     ? ` · ${activeLabels.length <= 3 ? activeLabels.join(', ') : `${activeLabels.slice(0, 3).join(', ')} +${activeLabels.length - 3}`}`
     : '';
-  return `<details class="home-facets-details" data-ont-bar="${escHtml(axis)}">
+  const totalNodes = Number(ontology?.totalNodes) || roots.length;
+  const rootCount = Number(ontology?.rootCount) || roots.length;
+  const moreRootsHtml = rootCount > roots.length
+    ? `<div class="home-ont-roots-more"><button type="button" class="home-ont-more-btn" data-ont-more-roots="${escHtml(axis)}" data-ont-param="${escHtml(paramName)}" data-ont-offset="${roots.length}">Load more (${roots.length} of ${rootCount.toLocaleString()} roots · ${totalNodes.toLocaleString()} total) ↓</button></div>`
+    : '';
+  return `<details class="home-facets-details" data-ont-bar="${escHtml(axis)}" data-ont-param="${escHtml(paramName)}">
     <summary class="home-facets-summary">
       <span>${escHtml(title)}<span class="home-facets-active-note" data-ont-note="${escHtml(axis)}">${escHtml(activeNote)}</span></span>
       <span class="chevron">▼</span>
@@ -1667,11 +1822,12 @@ function buildLazyOntologyFilterHtml(ontology, selectedQids = [], {
         <div class="home-ont-search-results" data-ont-results="${escHtml(axis)}" hidden></div>
       </div>
       <div class="home-facets-actions">
-        <span class="small-id">0 checked = all · click ▸ to drill into Wikidata subclasses · parent includes children</span>
+        <span class="small-id">0 checked = all · tap row to expand · sorted by rolled-up works</span>
         <button type="button" class="home-facet-action-btn" data-ont-clear="${escHtml(axis)}">clear</button>
         <noscript><button type="submit" class="home-facet-apply">Apply</button></noscript>
       </div>
       <div class="home-ont-tree" data-ont-list="${escHtml(axis)}">${customChips}${enrichedRoots.map(renderNode).join('')}</div>
+      ${moreRootsHtml}
     </form>
   </details>`;
 }

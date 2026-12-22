@@ -9,6 +9,7 @@ import { createSparqlClient } from '../../../site/js/yew/sparql.js';
 import { createEdgeStore } from '../../lib/edge-store.js';
 import {
   fetchRecentlyReleased,
+  fetchFullOntologyTree,
   fetchDirectSubclasses,
   searchOntologyClasses,
   fetchWikipediaTrending,
@@ -74,6 +75,16 @@ export async function onRequestGet(context) {
         bucketMode: usedMode,
         html,
       }, { headers: { 'Cache-Control': `public, max-age=${ttl}`, 'X-Yew-Cache-Tier': res._cacheTier || 'MISS' } });
+    }
+
+    if (section === 'ontology-tree') {
+      const axis = url.searchParams.get('axis') === 'genre' ? 'genre' : 'type';
+      const forceRefresh = url.searchParams.get('refresh') === '1';
+      const tree = await fetchFullOntologyTree({ sparql, axis, sliceCache, forceRefresh });
+      return Response.json({
+        section: 'ontology-tree',
+        ...tree,
+      }, { headers: { 'Cache-Control': 'public, max-age=86400', 'X-Yew-Cache-Tier': tree._cacheTier || 'MISS' } });
     }
 
     if (section === 'subclasses') {

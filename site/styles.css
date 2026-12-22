@@ -3119,6 +3119,15 @@ footer.git-info {
   opacity: 0.35;
   flex-shrink: 0;
 }
+.home-ont-tot {
+  font-size: 0.68rem;
+  color: var(--muted);
+  opacity: 0.72;
+  font-variant-numeric: tabular-nums;
+}
+.home-ont-roots-more {
+  margin-top: 0.4rem;
+}
 .home-ont-cnt {
   font-size: 0.72rem;
   color: var(--muted);

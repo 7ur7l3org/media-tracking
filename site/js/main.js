@@ -701,19 +701,68 @@ async function navigateFromUrl() {
         });
       };
 
+      const fullOntCache = { type: null, genre: null };
+      const fullOntPending = { type: null, genre: null };
+      const fmtOntTot = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1).replace(/\.0$/, '')}M`
+        : n >= 1e3 ? `${(n / 1e3).toFixed(1).replace(/\.0$/, '')}K`
+        : String(n);
+
+      const ensureFullOntTree = async (axis) => {
+        const ax = axis === 'genre' ? 'genre' : 'type';
+        if (fullOntCache[ax]) return fullOntCache[ax];
+        if (!fullOntPending[ax]) {
+          fullOntPending[ax] = fetch(`/api/yew/home?section=ontology-tree&axis=${ax}`)
+            .then(r => r.ok ? r.json() : null)
+            .then(d => {
+              if (!d || !Array.isArray(d.nodes)) return null;
+              const byId = new Map();
+              const childrenOf = new Map();
+              const roots = [];
+              for (const row of d.nodes) {
+                const [id, label, parentId, count, total, kidCount, desc] = row;
+                const node = { id, label, parentId: parentId || '', count, total, kidCount, desc, labelLower: String(label || '').toLowerCase() };
+                byId.set(id, node);
+                if (!node.parentId) {
+                  roots.push(node);
+                } else {
+                  if (!childrenOf.has(node.parentId)) childrenOf.set(node.parentId, []);
+                  childrenOf.get(node.parentId).push(node);
+                }
+              }
+              const built = { axis: ax, totalNodes: d.totalNodes || d.nodes.length, rootCount: roots.length, byId, childrenOf, roots };
+              fullOntCache[ax] = built;
+              return built;
+            })
+            .catch(() => null)
+            .finally(() => { fullOntPending[ax] = null; });
+        }
+        return fullOntPending[ax];
+      };
+
+      // Pre-warm the full rolled-up tree (~55KB gzipped) the instant the user opens a filter drawer
+      homeEl.addEventListener('toggle', (e) => {
+        const det = e.target;
+        if (det && det.matches && det.matches('details[data-ont-bar]') && det.open) {
+          const ax = det.getAttribute('data-ont-bar');
+          if (ax) ensureFullOntTree(ax);
+        }
+      }, true);
+
       const renderLazyOntRowHtml = (node, axis, paramName, { checked = false, showQid = false } = {}) => {
         const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
         const kidCnt = Number(node.kidCount) || 0;
         const canExp = kidCnt > 0 || node.kidCount === undefined;
         const expLabel = kidCnt > 0 ? `▸ ${kidCnt}` : '▸';
         const lblKey = String(node.label || '').trim().toLowerCase();
+        const totalNum = Number(node.total) || Number(node.count) || 0;
+        const totBadge = totalNum > 0 ? ` <span class="home-ont-tot" title="${totalNum.toLocaleString()} total works in this branch">${fmtOntTot(totalNum)}</span>` : '';
         const expBtn = canExp
-          ? `<button type="button" class="home-ont-exp" data-ont-expand="${esc(node.id)}" data-ont-axis="${esc(axis)}" data-ont-param="${esc(paramName)}" title="Expand direct Wikidata subclasses of ${esc(node.label || node.id)}">${expLabel}</button>`
+          ? `<button type="button" class="home-ont-exp" data-ont-expand="${esc(node.id)}" data-ont-axis="${esc(axis)}" data-ont-param="${esc(paramName)}" title="Expand ${kidCnt || ''} subclasses of ${esc(node.label || node.id)}">${expLabel}</button>`
           : `<span class="home-ont-leaf">·</span>`;
         return `<div class="home-ont-row" data-ont-node="${esc(node.id)}">
           <div class="home-ont-row-head">
             ${expBtn}
-            <label class="home-facet-check"><input type="checkbox" name="${esc(paramName)}" value="${esc(node.id)}"${checked ? ' checked' : ''} data-ont-check="${esc(node.id)}" data-ont-axis="${esc(axis)}"><span>${esc(node.label || node.id)}${showQid ? ` <span class="small-id">(${esc(node.id)})</span>` : ''} <span class="home-ont-cnt" data-ont-cnt-axis="${esc(axis)}" data-ont-cnt-label="${esc(lblKey)}"></span></span></label>
+            <label class="home-facet-check"><input type="checkbox" name="${esc(paramName)}" value="${esc(node.id)}"${checked ? ' checked' : ''} data-ont-check="${esc(node.id)}" data-ont-axis="${esc(axis)}"><span>${esc(node.label || node.id)}${showQid ? ` <span class="small-id">(${esc(node.id)})</span>` : ''}${totBadge} <span class="home-ont-cnt" data-ont-cnt-axis="${esc(axis)}" data-ont-cnt-label="${esc(lblKey)}"></span></span></label>
           </div>
           ${canExp ? `<div class="home-ont-kids" data-ont-kids-for="${esc(node.id)}" hidden></div>` : ''}
         </div>`;
@@ -721,6 +770,34 @@ async function navigateFromUrl() {
 
       const loadOntSubclasses = async (qid, axis, paramName, kidsEl, { offset = 0, append = false } = {}) => {
         if (!kidsEl) return;
+        const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        const selectedSet = new Set(getSelectedOnt(axis));
+
+        // 0ms fast path: serve directly from the KV-cached full rolled-up tree!
+        const tree = await ensureFullOntTree(axis);
+        const localKids = tree?.childrenOf?.get(qid);
+        if (localKids && localKids.length) {
+          const pageSize = 40;
+          const slice = localKids.slice(offset, offset + pageSize);
+          const hasMore = (offset + slice.length) < localKids.length;
+          const rowsHtml = slice.map(it =>
+            renderLazyOntRowHtml(it, axis, paramName, { checked: selectedSet.has(it.id) })
+          ).join('');
+          const moreHtml = hasMore
+            ? `<button type="button" class="home-ont-more-btn" data-ont-more="${esc(qid)}" data-ont-axis="${esc(axis)}" data-ont-param="${esc(paramName)}" data-ont-offset="${offset + slice.length}">Load more (${offset + slice.length} of ${localKids.length}) ↓</button>`
+            : '';
+          if (append) {
+            kidsEl.querySelector('[data-ont-more]')?.remove();
+            kidsEl.insertAdjacentHTML('beforeend', rowsHtml + moreHtml);
+          } else {
+            kidsEl.innerHTML = rowsHtml + moreHtml;
+          }
+          kidsEl.setAttribute('data-ont-loaded', '1');
+          refreshOntShownCounts();
+          return;
+        }
+
+        // Fallback for custom QIDs not in the rolled-up tree: query live Wikidata P279 subclasses
         if (!append) kidsEl.innerHTML = '<span class="small-id" style="opacity:0.65;">loading subclasses…</span>';
         try {
           const qs = new URLSearchParams({ section: 'subclasses', qid, offset: String(offset), limit: '30' });
@@ -728,11 +805,9 @@ async function navigateFromUrl() {
           if (!r.ok) { if (!append) kidsEl.innerHTML = '<span class="small-id">failed to load</span>'; return; }
           const d = await r.json();
           const items = d?.items || [];
-          const selectedSet = new Set(getSelectedOnt(axis));
           const rowsHtml = items.map(it =>
             renderLazyOntRowHtml(it, axis, paramName, { checked: selectedSet.has(it.id) })
           ).join('');
-          const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
           const moreHtml = d?.hasMore
             ? `<button type="button" class="home-ont-more-btn" data-ont-more="${esc(qid)}" data-ont-axis="${esc(axis)}" data-ont-param="${esc(paramName)}" data-ont-offset="${esc(String(d.nextOffset || offset + items.length))}">Load more subclasses ↓</button>`
             : '';
@@ -890,7 +965,7 @@ async function navigateFromUrl() {
         if (tPicker && tPicker.value) { loadTrendingTimeline('day', tPicker.value, { count: 2 }); return; }
       });
 
-      // Live axis-aware Wikidata class / genre search at the top of each filter tree
+      // Live 0ms local search across the full rolled-up tree (falls back to API for raw QIDs)
       let ontSearchTimer = null;
       homeEl.addEventListener('input', (e) => {
         const inp = e.target.closest('[data-ont-search]');
@@ -903,6 +978,44 @@ async function navigateFromUrl() {
         if (ontSearchTimer) clearTimeout(ontSearchTimer);
         if (q.length < 2) { resBox.hidden = true; resBox.innerHTML = ''; return; }
         ontSearchTimer = setTimeout(async () => {
+          const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+          const ql = q.toLowerCase();
+          const isRawQid = /^Q\d+$/i.test(q);
+          const tree = await ensureFullOntTree(axis);
+
+          if (tree && tree.byId.size) {
+            const matches = [];
+            if (isRawQid) {
+              const exact = tree.byId.get(q.toUpperCase());
+              if (exact) matches.push({ node: exact, rank: 0 });
+            } else {
+              for (const node of tree.byId.values()) {
+                const idx = node.labelLower.indexOf(ql);
+                if (idx === -1) continue;
+                const rank = node.labelLower === ql ? 0 : (idx === 0 ? 1 : 2);
+                matches.push({ node, rank });
+              }
+            }
+            if (matches.length) {
+              matches.sort((a, b) => a.rank - b.rank || b.node.total - a.node.total);
+              const top = matches.slice(0, 18);
+              resBox.innerHTML = top.map(({ node }) => {
+                const parent = node.parentId ? tree.byId.get(node.parentId) : null;
+                const crumb = parent ? `in ${parent.label} · ` : '';
+                const subTxt = node.kidCount > 0 ? ` · ${node.kidCount} sub` : '';
+                return `<button type="button" class="home-ont-pick" data-ont-pick="${esc(node.id)}" data-ont-label="${esc(node.label)}" data-ont-axis="${esc(axis)}" data-ont-param="${esc(paramName)}" data-ont-kids="${esc(String(node.kidCount || 0))}" data-ont-total="${esc(String(node.total || 0))}"><strong>${esc(node.label)}</strong> <span class="home-ont-tot">${fmtOntTot(node.total)}</span> <span class="small-id">${esc(crumb)}${esc(node.id)}${subTxt}</span></button>`;
+              }).join('');
+              resBox.hidden = false;
+              return;
+            }
+            if (!isRawQid) {
+              resBox.innerHTML = `<div class="small-id" style="padding:0.3rem 0.4rem;opacity:0.7;">No matching ${axis === 'genre' ? 'genres' : 'creative-work types'} in the ${tree.totalNodes.toLocaleString()}-node tree (you can also paste a Wikidata QID).</div>`;
+              resBox.hidden = false;
+              return;
+            }
+          }
+
+          // Fallback for raw QID not in tree (or if tree fetch failed)
           try {
             const qs = new URLSearchParams({ section: 'class-search', axis, q, limit: '15' });
             const r = await fetch(`/api/yew/home?${qs.toString()}`);
@@ -910,11 +1023,10 @@ async function navigateFromUrl() {
             const d = await r.json();
             const hits = d?.items || [];
             if (!hits.length) {
-              resBox.innerHTML = `<div class="small-id" style="padding:0.3rem 0.4rem;opacity:0.7;">No matching ${axis === 'genre' ? 'genres' : 'creative-work types'} found (you can also paste a QID like Q11424).</div>`;
+              resBox.innerHTML = `<div class="small-id" style="padding:0.3rem 0.4rem;opacity:0.7;">No matching ${axis === 'genre' ? 'genres' : 'creative-work types'} found.</div>`;
               resBox.hidden = false;
               return;
             }
-            const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
             resBox.innerHTML = hits.map(h => {
               const badge = h.inAxis ? `<span class="home-ont-tag">${axis === 'genre' ? 'genre' : 'work'}</span>` : '';
               const subTxt = h.kidCount > 0 ? ` · ${h.kidCount} sub` : '';
@@ -922,7 +1034,7 @@ async function navigateFromUrl() {
             }).join('');
             resBox.hidden = false;
           } catch {}
-        }, 200);
+        }, 80);
       });
 
       // Live Wikimedia EventStreams SSE firehose for Newly Added to Wikidata (ON by default!)
@@ -1098,6 +1210,36 @@ SELECT DISTINCT ?item WHERE {
           }
           return;
         }
+        // Load next page of top-level roots from the KV-cached full rolled-up tree (0ms!)
+        const moreRootsBtn = e.target.closest('[data-ont-more-roots]');
+        if (moreRootsBtn) {
+          e.preventDefault();
+          const axis = moreRootsBtn.getAttribute('data-ont-more-roots') || 'type';
+          const paramName = moreRootsBtn.getAttribute('data-ont-param') || (axis === 'genre' ? 'relGenre' : 'relClass');
+          const off = Number(moreRootsBtn.getAttribute('data-ont-offset')) || 24;
+          const list = homeEl.querySelector(`[data-ont-list="${axis}"]`);
+          moreRootsBtn.disabled = true;
+          moreRootsBtn.textContent = 'loading tree…';
+          ensureFullOntTree(axis).then(tree => {
+            if (!tree || !list) { moreRootsBtn.disabled = false; return; }
+            const selectedSet = new Set(getSelectedOnt(axis));
+            const existing = new Set(Array.from(list.querySelectorAll(':scope > [data-ont-node]')).map(el => el.getAttribute('data-ont-node')));
+            const slice = tree.roots.slice(off, off + 50).filter(n => !existing.has(n.id));
+            list.insertAdjacentHTML('beforeend', slice.map(n =>
+              renderLazyOntRowHtml(n, axis, paramName, { checked: selectedSet.has(n.id) })
+            ).join(''));
+            const nextOff = off + 50;
+            if (nextOff < tree.roots.length) {
+              moreRootsBtn.disabled = false;
+              moreRootsBtn.setAttribute('data-ont-offset', String(nextOff));
+              moreRootsBtn.textContent = `Load more (${Math.min(nextOff, tree.roots.length)} of ${tree.roots.length.toLocaleString()} roots · ${tree.totalNodes.toLocaleString()} total) ↓`;
+            } else {
+              moreRootsBtn.closest('.home-ont-roots-more')?.remove();
+            }
+            refreshOntShownCounts();
+          });
+          return;
+        }
         // Load next page of direct subclasses inside an expanded node
         const moreSubBtn = e.target.closest('[data-ont-more]');
         if (moreSubBtn) {
@@ -1135,6 +1277,7 @@ SELECT DISTINCT ?item WHERE {
           const axis = pickBtn.getAttribute('data-ont-axis') || 'type';
           const paramName = pickBtn.getAttribute('data-ont-param') || (axis === 'genre' ? 'relGenre' : 'relClass');
           const kidCount = Number(pickBtn.getAttribute('data-ont-kids')) || 0;
+          const total = Number(pickBtn.getAttribute('data-ont-total')) || 0;
           const sec = homeEl.querySelector('[data-home-section="released"]');
           const list = sec?.querySelector(`[data-ont-list="${axis}"]`);
           const inp = sec?.querySelector(`[data-ont-search="${axis}"]`);
@@ -1146,7 +1289,7 @@ SELECT DISTINCT ?item WHERE {
             if (box) {
               box.checked = true;
             } else {
-              list.insertAdjacentHTML('afterbegin', renderLazyOntRowHtml({ id: qid, label: lbl, kidCount }, axis, paramName, { checked: true, showQid: true }));
+              list.insertAdjacentHTML('afterbegin', renderLazyOntRowHtml({ id: qid, label: lbl, kidCount, total }, axis, paramName, { checked: true, showQid: true }));
             }
             loadReleasedWindow(sec?.getAttribute('data-rel-period') || 'feed', sec?.getAttribute('data-rel-val') || '');
           }

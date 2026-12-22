@@ -25,8 +25,8 @@ import {
 } from '../site/js/yew/ssr.js';
 import {
   fetchHomeBundle,
-  fetchCreativeWorkOntology,
-  fetchGenreOntology,
+  fetchFullOntologyTree,
+  buildOntologySummaryFromFullTree,
   fetchQidLabels,
   fetchRecentlyReleased,
   fetchWikipediaTrendingTimeline,
@@ -254,8 +254,12 @@ export async function onRequest(context) {
       return r.json();
     };
 
-    const pOntology = fetchCreativeWorkOntology({ sparql, sliceCache, forceRefresh }).catch(() => ({ roots: [], byId: {} }));
-    const pGenreOntology = fetchGenreOntology({ sparql, sliceCache, forceRefresh }).catch(() => ({ roots: [], byId: {} }));
+    const pOntology = fetchFullOntologyTree({ sparql, axis: 'type', sliceCache, forceRefresh })
+      .then(t => buildOntologySummaryFromFullTree(t, { maxRoots: 24 }))
+      .catch(() => ({ roots: [], byId: {}, totalNodes: 0, rootCount: 0 }));
+    const pGenreOntology = fetchFullOntologyTree({ sparql, axis: 'genre', sliceCache, forceRefresh })
+      .then(t => buildOntologySummaryFromFullTree(t, { maxRoots: 24 }))
+      .catch(() => ({ roots: [], byId: {}, totalNodes: 0, rootCount: 0 }));
     const pReleased = fetchRecentlyReleased({
       sparql, fetchJson, period: relPeriod, val: relVal, limit: relLimit, classQids: relClasses, genreQids: relGenres, sliceCache, forceRefresh,
     }).catch(() => ({ items: [], window: resolveCalendarWindow(relPeriod, relVal), nextOffset: 0, hasMore: false, classQids: relClasses, genreQids: relGenres }));
