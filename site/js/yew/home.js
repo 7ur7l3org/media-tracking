@@ -1994,20 +1994,25 @@ const MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'Ju
 export function renderReleaseCardsWithMonthDividers(items, { timeZone = 'UTC', relTypes = null, prevMonth = '', bucketMode = '' } = {}) {
   const hasFilter = relTypes instanceof Set && relTypes.size > 0;
   const list = items || [];
-  let mode = (bucketMode === 'month' || bucketMode === 'year' || bucketMode === 'decade') ? bucketMode : '';
+  let mode = (bucketMode === 'month' || bucketMode === 'year' || bucketMode === '5year' || bucketMode === 'decade') ? bucketMode : '';
   if (!mode) {
     const months = new Set();
     const years = new Set();
+    const fiveYears = new Set();
     for (const it of list) {
       if (/^\d{4}-\d{2}/.test(it.date || '')) {
+        const yNum = Number(it.date.slice(0, 4));
         months.add(it.date.slice(0, 7));
-        years.add(it.date.slice(0, 4));
+        years.add(yNum);
+        fiveYears.add(Math.floor(yNum / 5) * 5);
       }
     }
     const perMonth = months.size ? list.length / months.size : list.length;
     const perYear = years.size ? list.length / years.size : list.length;
-    if (months.size <= 1 || perMonth >= 3) mode = 'month';
-    else if (years.size <= 1 || perYear >= 2) mode = 'year';
+    const per5Year = fiveYears.size ? list.length / fiveYears.size : list.length;
+    if (months.size <= 1 || perMonth >= 4) mode = 'month';
+    else if (years.size <= 1 || perYear >= 4) mode = 'year';
+    else if (fiveYears.size <= 1 || per5Year >= 4) mode = '5year';
     else mode = 'decade';
   }
   let lastMonth = prevMonth || '';
@@ -2017,6 +2022,7 @@ export function renderReleaseCardsWithMonthDividers(items, { timeZone = 'UTC', r
     let label = '';
     if (/^\d{4}-\d{2}/.test(item.date || '')) {
       const y = item.date.slice(0, 4);
+      const yNum = Number(y);
       const m = item.date.slice(5, 7);
       if (mode === 'month') {
         key = `${y}-${m}`;
@@ -2024,8 +2030,12 @@ export function renderReleaseCardsWithMonthDividers(items, { timeZone = 'UTC', r
       } else if (mode === 'year') {
         key = y;
         label = y;
+      } else if (mode === '5year') {
+        const start = Math.floor(yNum / 5) * 5;
+        key = `${start}-${start + 4}`;
+        label = `${start}–${start + 4}`;
       } else {
-        const dec = Math.floor(Number(y) / 10) * 10;
+        const dec = Math.floor(yNum / 10) * 10;
         key = `${dec}s`;
         label = `${dec}s`;
       }
