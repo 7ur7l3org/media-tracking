@@ -645,18 +645,42 @@ async function navigateFromUrl() {
         return Array.from(new Set(Array.from(boxes).map(b => b.getAttribute('data-ont-check')).filter(Boolean)));
       };
 
+      const refreshOntShownCounts = () => {
+        const sec = homeEl.querySelector('[data-home-section="released"]');
+        const grid = sec?.querySelector('[data-grid="released"]');
+        if (!sec || !grid) return;
+        const typeCounts = new Map();
+        const genreCounts = new Map();
+        grid.querySelectorAll('a.home-card').forEach(card => {
+          const t = (card.getAttribute('data-item-type') || '').trim().toLowerCase();
+          if (t) typeCounts.set(t, (typeCounts.get(t) || 0) + 1);
+          const gTxt = card.querySelector('.home-card-genres')?.textContent || '';
+          gTxt.split(',').forEach(g => {
+            const k = g.trim().toLowerCase();
+            if (k) genreCounts.set(k, (genreCounts.get(k) || 0) + 1);
+          });
+        });
+        sec.querySelectorAll('[data-ont-cnt-label]').forEach(sp => {
+          const ax = sp.getAttribute('data-ont-cnt-axis');
+          const lbl = sp.getAttribute('data-ont-cnt-label') || '';
+          const n = (ax === 'genre' ? genreCounts.get(lbl) : typeCounts.get(lbl)) || 0;
+          sp.textContent = n > 0 ? `(${n} shown)` : '';
+        });
+      };
+
       const renderLazyOntRowHtml = (node, axis, paramName, { checked = false, showQid = false } = {}) => {
         const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
         const kidCnt = Number(node.kidCount) || 0;
         const canExp = kidCnt > 0 || node.kidCount === undefined;
         const expLabel = kidCnt > 0 ? `▸ ${kidCnt}` : '▸';
+        const lblKey = String(node.label || '').trim().toLowerCase();
         const expBtn = canExp
           ? `<button type="button" class="home-ont-exp" data-ont-expand="${esc(node.id)}" data-ont-axis="${esc(axis)}" data-ont-param="${esc(paramName)}" title="Expand direct Wikidata subclasses of ${esc(node.label || node.id)}">${expLabel}</button>`
           : `<span class="home-ont-leaf">·</span>`;
         return `<div class="home-ont-row" data-ont-node="${esc(node.id)}">
           <div class="home-ont-row-head">
             ${expBtn}
-            <label class="home-facet-check"><input type="checkbox" name="${esc(paramName)}" value="${esc(node.id)}"${checked ? ' checked' : ''} data-ont-check="${esc(node.id)}" data-ont-axis="${esc(axis)}"><span>${esc(node.label || node.id)}${showQid ? ` <span class="small-id">(${esc(node.id)})</span>` : ''}</span></label>
+            <label class="home-facet-check"><input type="checkbox" name="${esc(paramName)}" value="${esc(node.id)}"${checked ? ' checked' : ''} data-ont-check="${esc(node.id)}" data-ont-axis="${esc(axis)}"><span>${esc(node.label || node.id)}${showQid ? ` <span class="small-id">(${esc(node.id)})</span>` : ''} <span class="home-ont-cnt" data-ont-cnt-axis="${esc(axis)}" data-ont-cnt-label="${esc(lblKey)}"></span></span></label>
           </div>
           ${canExp ? `<div class="home-ont-kids" data-ont-kids-for="${esc(node.id)}" hidden></div>` : ''}
         </div>`;
@@ -686,6 +710,7 @@ async function navigateFromUrl() {
             kidsEl.innerHTML = rowsHtml ? (rowsHtml + moreHtml) : '<span class="small-id" style="opacity:0.6;">No direct subclasses in Wikidata.</span>';
           }
           kidsEl.setAttribute('data-ont-loaded', '1');
+          refreshOntShownCounts();
         } catch {
           if (!append) kidsEl.innerHTML = '<span class="small-id">failed to load</span>';
         }
@@ -752,6 +777,7 @@ async function navigateFromUrl() {
               : `Load next ${cap} in ${win.label} ↓`;
           }
           rebuildFacetBar('released');
+          refreshOntShownCounts();
           if (!append) {
             try {
               const u = new URL(location.href);

@@ -1543,9 +1543,8 @@ function buildLazyOntologyFilterHtml(ontology, selectedQids = [], {
   const renderNode = (node) => {
     const checked = selSet.has(node.id) ? ' checked' : '';
     const vCount = node.totalView ?? node.viewCount ?? countFor(node.label);
-    const countBadge = vCount > 0
-      ? `<span class="home-ont-cnt">(${vCount})</span>`
-      : `<span class="home-ont-cnt is-zero">(0)</span>`;
+    const lblKey = String(node.label || '').trim().toLowerCase();
+    const countBadge = `<span class="home-ont-cnt" data-ont-cnt-axis="${escHtml(axis)}" data-ont-cnt-label="${escHtml(lblKey)}">${vCount > 0 ? `(${vCount} shown)` : ''}</span>`;
     const kidCnt = Number(node.kidCount) || 0;
     const preKids = node.kids || [];
     const canExpand = kidCnt > 0 || preKids.length > 0;
