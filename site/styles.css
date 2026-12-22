@@ -3118,6 +3118,23 @@ footer.git-info {
   color: var(--accent);
 }
 
+.home-month-divider {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 0.55rem;
+  padding-bottom: 0.2rem;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+}
+.home-month-divider:first-child {
+  margin-top: 0;
+}
+
 .home-timeline-blocks {
   display: flex;
   flex-direction: column;

@@ -13,6 +13,7 @@ import {
   fetchWikipediaTrendingTimeline,
   fetchNewlyAdded,
   renderHomeCardHtml,
+  renderReleaseCardsWithMonthDividers,
   renderTrendingBlockHtml,
   formatRelativeOrTime,
 } from '../../../site/js/yew/home.js';
@@ -48,11 +49,12 @@ export async function onRequestGet(context) {
       const period = url.searchParams.get('period') || 'feed';
       const val = url.searchParams.get('val') || '';
       const offset = Number(url.searchParams.get('offset')) || 0;
-      const cap = Math.max(8, Math.min(250, Number(url.searchParams.get('limit')) || 24));
+      const cap = Math.max(8, Math.min(250, Number(url.searchParams.get('limit')) || 25));
+      const prevMonth = url.searchParams.get('prevMonth') || '';
       const rawClasses = url.searchParams.get('classes') || '';
       const classQids = rawClasses ? rawClasses.split(',').map(s => s.trim()).filter(s => /^Q\d+$/.test(s)) : [];
       const res = await fetchRecentlyReleased({ sparql, fetchJson, period, val, offset, limit: cap, classQids, sliceCache });
-      const html = (res.items || []).map(item => renderHomeCardHtml(item, { badgeText: item.date || '', timeZone })).join('');
+      const { html, lastMonth } = renderReleaseCardsWithMonthDividers(res.items || [], { timeZone, prevMonth });
       const ttl = res.window?.isCurrent ? 900 : 21600;
       return Response.json({
         section: 'released',
@@ -62,6 +64,7 @@ export async function onRequestGet(context) {
         window: res.window,
         nextOffset: res.nextOffset,
         hasMore: res.hasMore,
+        lastMonth,
         html,
       }, { headers: { 'Cache-Control': `public, max-age=${ttl}`, 'X-Yew-Cache-Tier': res._cacheTier || 'MISS' } });
     }

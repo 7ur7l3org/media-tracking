@@ -214,7 +214,7 @@ export async function onRequest(context) {
     const trendRank = url.searchParams.get('trendRank') || 'views';
     const relPeriod = url.searchParams.get('relPeriod') || 'feed';
     const relVal = url.searchParams.get('relVal') || '';
-    const relLimit = Math.max(8, Math.min(250, Number(url.searchParams.get('relLimit')) || 24));
+    const relLimit = Math.max(8, Math.min(250, Number(url.searchParams.get('relLimit')) || 25));
     const newBefore = url.searchParams.get('newBefore') || '';
     const relTypesList = url.searchParams.getAll('relType').map(s => s.trim().toLowerCase()).filter(Boolean);
     const trendTypesList = url.searchParams.getAll('trendType').map(s => s.trim().toLowerCase()).filter(Boolean);

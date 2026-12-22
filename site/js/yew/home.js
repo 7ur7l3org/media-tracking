@@ -478,7 +478,7 @@ export async function fetchRecentlyReleased({
   period = 'feed',
   val = '',
   offset = 0,
-  limit = 24,
+  limit = 25,
   classQids = [],
   sliceCache = null,
   forceRefresh = false,
@@ -486,10 +486,10 @@ export async function fetchRecentlyReleased({
   const win = resolveCalendarWindow(period, val);
   if (!sparql?.select) return { items: [], window: win, nextOffset: 0, hasMore: false, classQids: [] };
 
-  const cap = Math.max(8, Math.min(250, Number(limit) || 24));
+  const cap = Math.max(8, Math.min(250, Number(limit) || 25));
   const off = Math.max(0, Number(offset) || 0);
   const cleanClasses = Array.from(new Set((classQids || []).map(q => String(q).trim()).filter(q => /^Q\d+$/.test(q)))).sort();
-  const isCustomFilter = cleanClasses.length > 0 || off > 0 || cap !== 24 || win.period !== 'feed';
+  const isCustomFilter = cleanClasses.length > 0 || off > 0 || cap !== 25 || win.period !== 'feed';
   const cacheKey = cleanClasses.length
     ? `home:rel:v1:${win.period}:${win.val || 'feed'}:${off}:${cap}:c=${cleanClasses.join(',')}`
     : `home:rel:v1:${win.period}:${win.val || 'feed'}:${off}:${cap}`;
@@ -1135,7 +1135,7 @@ export async function fetchHomeBundle({
   trendingLimit = 12,
   relPeriod = 'feed',
   relVal = '',
-  relLimit = 24,
+  relLimit = 25,
   newBefore = '',
 } = {}) {
   const fetchJson = async (url, timeoutMs = 10000) => {
@@ -1349,7 +1349,7 @@ function makeHomeHrefBuilder({
   cSize = 'm',
   trendPeriod = 'month',
   trendLimit = 12,
-  relLimit = 24,
+  relLimit = 25,
   noJs = false,
 } = {}) {
   return (overrides = {}) => {
@@ -1360,7 +1360,7 @@ function makeHomeHrefBuilder({
     const ns = overrides.size !== undefined ? overrides.size : cSize;
     const ntp = overrides.trendPeriod !== undefined ? overrides.trendPeriod : (overrides.keepTrend ? trendPeriod : '');
     const ntl = overrides.trendLimit !== undefined ? overrides.trendLimit : (trendLimit !== 12 ? trendLimit : '');
-    const nrl = overrides.relLimit !== undefined ? overrides.relLimit : (relLimit !== 24 ? relLimit : '');
+    const nrl = overrides.relLimit !== undefined ? overrides.relLimit : (relLimit !== 25 ? relLimit : '');
     if (nt === 'all') p.set('trending', 'all');
     if (nn === 'all') p.set('new', 'all');
     if (nv === 'list') p.set('view', 'list');
@@ -1370,7 +1370,7 @@ function makeHomeHrefBuilder({
     if (ntl && Number(ntl) !== 12) p.set('trendLimit', String(ntl));
     if (overrides.relPeriod && overrides.relPeriod !== 'feed') p.set('relPeriod', overrides.relPeriod);
     if (overrides.relVal) p.set('relVal', overrides.relVal);
-    if (nrl && Number(nrl) !== 24) p.set('relLimit', String(nrl));
+    if (nrl && Number(nrl) !== 25) p.set('relLimit', String(nrl));
     if (overrides.newBefore) p.set('newBefore', overrides.newBefore);
     if (noJs) p.set('nojs', '1');
     const qs = p.toString();
@@ -1500,6 +1500,29 @@ export function renderTrendingSectionHtml(trending, {
   </section>`;
 }
 
+const MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+export function renderReleaseCardsWithMonthDividers(items, { timeZone = 'UTC', relTypes = null, prevMonth = '' } = {}) {
+  const hasFilter = relTypes instanceof Set && relTypes.size > 0;
+  let lastMonth = prevMonth || '';
+  const parts = [];
+  for (const item of (items || [])) {
+    const ym = /^\d{4}-\d{2}/.test(item.date || '') ? item.date.slice(0, 7) : '';
+    if (ym && ym !== lastMonth) {
+      lastMonth = ym;
+      const [y, m] = ym.split('-');
+      const label = `${MONTHS_LONG[Number(m) - 1] || m} ${y}`;
+      parts.push(`<div class="home-month-divider" data-month-divider="${escHtml(ym)}"><span>${escHtml(label)}</span></div>`);
+    }
+    parts.push(renderHomeCardHtml(item, {
+      badgeText: item.date || '',
+      timeZone,
+      hidden: hasFilter && !relTypes.has((item.type || '').toLowerCase()),
+    }));
+  }
+  return { html: parts.join(''), lastMonth };
+}
+
 export function renderReleasedSectionHtml(releasedData, {
   trendingScope = 'creative',
   newScope = 'creative',
@@ -1513,20 +1536,17 @@ export function renderReleasedSectionHtml(releasedData, {
 } = {}) {
   const relItems = releasedData?.items || releasedData?.recentlyReleased || [];
   const relWin = releasedData?.window || releasedData?.releasedWindow || resolveCalendarWindow('feed', '');
-  const relLimit = Number(releasedData?.limit || releasedData?.releasedLimit) || 24;
+  const relLimit = Number(releasedData?.limit || releasedData?.releasedLimit) || 25;
   const relNextOffset = releasedData?.nextOffset ?? releasedData?.recentlyReleasedNextOffset ?? relItems.length;
   const relHasMore = Boolean(releasedData?.hasMore ?? releasedData?.recentlyReleasedHasMore);
   const activeClasses = Array.isArray(releasedData?.classQids) && releasedData.classQids.length ? releasedData.classQids : (relClasses || []);
   const buildHomeHref = makeHomeHrefBuilder({ tScope: trendingScope, nScope: newScope, vMode: viewMode, cSize: cardSize, relLimit, noJs });
-  const hasFilter = relTypes instanceof Set && relTypes.size > 0;
 
-  const recentCards = relItems.map(item =>
-    renderHomeCardHtml(item, { badgeText: item.date || '', timeZone, hidden: hasFilter && !relTypes.has((item.type || '').toLowerCase()) })
-  ).join('');
+  const { html: recentCards, lastMonth } = renderReleaseCardsWithMonthDividers(relItems, { timeZone, relTypes });
   const periodLinks = ['feed', 'month', 'quarter', 'year'].map(p =>
     `<a href="${escHtml(buildHomeHref({ relPeriod: p, relVal: '' }))}" data-rel-period="${p}" class="home-scope-link${relWin.period === p ? ' active' : ''}">${p}</a>`
   ).join(' / ');
-  const relLimitLinks = [24, 50, 100, 250].map(n =>
+  const relLimitLinks = [25, 50, 100, 250].map(n =>
     `<a href="${escHtml(buildHomeHref({ relPeriod: relWin.period, relVal: relWin.val, relLimit: n }))}" data-rel-limit="${n}" class="home-scope-link${relLimit === n ? ' active' : ''}">${n}</a>`
   ).join('/');
   const relNavHtml = `<span class="home-date-nav">
@@ -1542,7 +1562,7 @@ export function renderReleasedSectionHtml(releasedData, {
     ? buildOntologyClassFilterHtml(ontology, activeClasses, { items: relItems, noJs })
     : buildDynamicTypeFacetsHtml(relItems, 'released', { selectedTypes: relTypes, noJs });
 
-  return `<section class="home-section" data-home-section="released" data-rel-period="${escHtml(relWin.period)}" data-rel-val="${escHtml(relWin.val)}" data-rel-limit="${relLimit}" data-rel-classes="${escHtml(activeClasses.join(','))}">
+  return `<section class="home-section" data-home-section="released" data-rel-period="${escHtml(relWin.period)}" data-rel-val="${escHtml(relWin.val)}" data-rel-limit="${relLimit}" data-rel-classes="${escHtml(activeClasses.join(','))}" data-last-month="${escHtml(lastMonth)}">
     <details class="home-details" open>
       <summary class="home-section-head">
         <span class="home-section-left">

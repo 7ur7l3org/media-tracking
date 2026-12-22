@@ -615,8 +615,9 @@ async function navigateFromUrl() {
       const loadReleasedWindow = async (period, val, { append = false, offset = 0, limit = null, classes = null } = {}) => {
         const sec = homeEl.querySelector('[data-home-section="released"]');
         if (!sec) return;
-        const cap = Number(limit || sec.getAttribute('data-rel-limit')) || 24;
+        const cap = Number(limit || sec.getAttribute('data-rel-limit')) || 25;
         const clsList = Array.isArray(classes) ? classes : getSelectedRelClasses();
+        const prevMonth = append ? (sec.getAttribute('data-last-month') || '') : '';
         const lbl = sec.querySelector('[data-rel-label]');
         const grid = sec.querySelector('[data-grid="released"]');
         if (!append && lbl) lbl.textContent = 'loading…';
@@ -625,6 +626,7 @@ async function navigateFromUrl() {
           const qs = new URLSearchParams({ section: 'released', period: period || 'feed', offset: String(offset), limit: String(cap) });
           if (val) qs.set('val', val);
           if (clsList.length) qs.set('classes', clsList.join(','));
+          if (prevMonth) qs.set('prevMonth', prevMonth);
           const res = await fetch(`/api/yew/home?${qs.toString()}`);
           if (!res.ok) return;
           const data = await res.json();
@@ -640,6 +642,8 @@ async function navigateFromUrl() {
           sec.setAttribute('data-rel-val', win.val || '');
           sec.setAttribute('data-rel-limit', String(cap));
           sec.setAttribute('data-rel-classes', clsList.join(','));
+          if (data.lastMonth) sec.setAttribute('data-last-month', data.lastMonth);
+          else if (!append) sec.setAttribute('data-last-month', '');
           const clsNote = sec.querySelector('[data-rel-class-note]');
           if (clsNote) clsNote.textContent = clsList.length ? ` · ${clsList.length} active` : '';
           sec.querySelectorAll('a[data-rel-period]').forEach(a => a.classList.toggle('active', a.getAttribute('data-rel-period') === win.period));
@@ -669,7 +673,7 @@ async function navigateFromUrl() {
               const u = new URL(location.href);
               if (win.period !== 'feed') u.searchParams.set('relPeriod', win.period); else u.searchParams.delete('relPeriod');
               if (!win.isCurrent && win.val) u.searchParams.set('relVal', win.val); else u.searchParams.delete('relVal');
-              if (cap !== 24) u.searchParams.set('relLimit', String(cap)); else u.searchParams.delete('relLimit');
+              if (cap !== 25) u.searchParams.set('relLimit', String(cap)); else u.searchParams.delete('relLimit');
               u.searchParams.delete('relClass');
               clsList.forEach(q => u.searchParams.append('relClass', q));
               history.replaceState({}, '', u.pathname + (u.search || ''));
@@ -936,7 +940,7 @@ SELECT DISTINCT ?item WHERE {
           e.preventDefault();
           e.stopPropagation();
           const sec = homeEl.querySelector('[data-home-section="released"]');
-          const cap = Number(relLimitLink.getAttribute('data-rel-limit')) || 24;
+          const cap = Number(relLimitLink.getAttribute('data-rel-limit')) || 25;
           if (sec) {
             sec.setAttribute('data-rel-limit', String(cap));
             sec.querySelectorAll('a[data-rel-limit]').forEach(a => a.classList.toggle('active', Number(a.getAttribute('data-rel-limit')) === cap));
