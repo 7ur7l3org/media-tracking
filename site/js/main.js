@@ -1108,12 +1108,11 @@ SELECT DISTINCT ?item WHERE {
           const sec = homeEl.querySelector('[data-home-section="released"]');
           const cap = Number(relLimitLink.getAttribute('data-rel-limit')) || 25;
           if (sec) {
-            sec.setAttribute('data-rel-limit', String(cap));
-            sec.querySelectorAll('a[data-rel-limit]').forEach(a => a.classList.toggle('active', Number(a.getAttribute('data-rel-limit')) === cap));
-            const moreBtn = sec.querySelector('[data-home-more="released"]');
-            const p = sec.getAttribute('data-rel-period') || 'feed';
-            const lbl = sec.querySelector('[data-rel-label]')?.textContent || p;
-            if (moreBtn) moreBtn.textContent = p === 'feed' ? `Load older ${cap} ↓` : `Load next ${cap} in ${lbl} ↓`;
+            loadReleasedWindow(
+              sec.getAttribute('data-rel-period') || 'feed',
+              sec.getAttribute('data-rel-val') || '',
+              { limit: cap },
+            );
           }
           return;
         }
