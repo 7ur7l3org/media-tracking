@@ -150,33 +150,44 @@ function extractGenreQids(entity, max = 2) {
   return out;
 }
 
-async function fetchWikiThumbsBatch(enwikiTitles, fetchJson) {
-  const out = {};
+async function fetchWikiMetaBatch(enwikiTitles, fetchJson, { includeViews = false } = {}) {
+  const thumbs = {};
+  const views30d = {};
   const list = Array.from(new Set((enwikiTitles || []).filter(Boolean)));
   const batches = [];
   for (let i = 0; i < list.length; i += 50) batches.push(list.slice(i, i + 50));
+  const props = includeViews ? 'pageimages|pageviews' : 'pageimages';
+  const pvParam = includeViews ? '&pvipdays=30' : '';
   await Promise.all(batches.map(async (batch) => {
-    const url = `https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&prop=pageimages&piprop=thumbnail&pithumbsize=320&pilicense=any&titles=${encodeURIComponent(batch.join('|'))}`;
+    const url = `https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&prop=${props}&piprop=thumbnail&pithumbsize=320&pilicense=any${pvParam}&titles=${encodeURIComponent(batch.join('|'))}`;
     try {
       const data = await fetchJson(url, 8000);
       const norm = {};
       for (const n of (data?.query?.normalized || [])) norm[n.to] = n.from;
       for (const p of Object.values(data?.query?.pages || {})) {
-        const thumb = p?.thumbnail?.source || '';
-        if (!thumb) continue;
         const title = p.title || '';
-        if (title) {
-          out[title] = thumb;
-          out[title.replace(/ /g, '_')] = thumb;
+        const orig = norm[title] || '';
+        const thumb = p?.thumbnail?.source || '';
+        if (thumb) {
+          if (title) { thumbs[title] = thumb; thumbs[title.replace(/ /g, '_')] = thumb; }
+          if (orig) { thumbs[orig] = thumb; thumbs[orig.replace(/ /g, '_')] = thumb; }
         }
-        if (norm[title]) {
-          out[norm[title]] = thumb;
-          out[norm[title].replace(/ /g, '_')] = thumb;
+        if (includeViews && p?.pageviews) {
+          const total = Object.values(p.pageviews).reduce((acc, v) => acc + (Number(v) || 0), 0);
+          if (total > 0) {
+            if (title) { views30d[title] = total; views30d[title.replace(/ /g, '_')] = total; }
+            if (orig) { views30d[orig] = total; views30d[orig.replace(/ /g, '_')] = total; }
+          }
         }
       }
     } catch {}
   }));
-  return out;
+  return { thumbs, views30d };
+}
+
+async function fetchWikiThumbsBatch(enwikiTitles, fetchJson) {
+  const { thumbs } = await fetchWikiMetaBatch(enwikiTitles, fetchJson, { includeViews: false });
+  return thumbs;
 }
 
 async function fetchEntitiesBatch(qids, props, fetchJson) {
@@ -716,7 +727,7 @@ export async function fetchRecentlyReleased({
   const cleanGenres = Array.from(new Set((genreQids || []).map(q => String(q).trim()).filter(q => /^Q\d+$/.test(q)))).sort();
   const isCustomFilter = cleanClasses.length > 0 || cleanGenres.length > 0 || off > 0 || cap !== 25 || win.period !== 'feed';
   const keySuffix = `${cleanClasses.length ? `:c=${cleanClasses.join(',')}` : ''}${cleanGenres.length ? `:g=${cleanGenres.join(',')}` : ''}`;
-  const cacheKey = `home:rel:v1:${win.period}:${win.val || 'feed'}:${off}:${cap}${keySuffix}`;
+  const cacheKey = `home:rel:v2:${win.period}:${win.val || 'feed'}:${off}:${cap}${keySuffix}`;
 
   const computeLive = async () => {
     const fromIso = `${win.startIso}T00:00:00Z`;
@@ -775,10 +786,12 @@ LIMIT ${cap + 1}`;
       .filter(x => /^Q\d+$/.test(x.qid));
 
     const enTitles = list.map(x => x.enTitle).filter(Boolean);
-    const [ents, thumbs] = await Promise.all([
+    const [ents, wikiMeta] = await Promise.all([
       fetchEntitiesBatch(list.map(x => x.qid), 'labels|descriptions|claims', fetchJson),
-      fetchWikiThumbsBatch(enTitles, fetchJson),
+      fetchWikiMetaBatch(enTitles, fetchJson, { includeViews: true }),
     ]);
+    const thumbs = wikiMeta.thumbs || {};
+    const views30dMap = wikiMeta.views30d || {};
 
     const items = list.map(x => {
       const e = ents[x.qid] || {};
@@ -787,6 +800,7 @@ LIMIT ${cap + 1}`;
       const year = extractEntityYear(e) || (x.date ? x.date.slice(0, 4) : '');
       const slug = buildEntitySlug(label, year);
       const path = formatEntityPath(x.qid, { slug });
+      const views30d = views30dMap[x.enTitle] || 0;
       return {
         qid: x.qid,
         label,
@@ -797,6 +811,7 @@ LIMIT ${cap + 1}`;
         extent: extractExtentText(e),
         genres: x.genres,
         thumbUrl: thumbs[x.enTitle] || '',
+        views30d,
       };
     });
 
@@ -1768,8 +1783,10 @@ export function renderReleaseCardsWithMonthDividers(items, { timeZone = 'UTC', r
       const label = `${MONTHS_LONG[Number(m) - 1] || m} ${y}`;
       parts.push(`<div class="home-month-divider" data-month-divider="${escHtml(ym)}"><span>${escHtml(label)}</span></div>`);
     }
+    const viewsBit = item.views30d > 0 ? `${formatViews(item.views30d)} views/30d` : '';
+    const relBadge = [item.date || '', viewsBit].filter(Boolean).join(' · ');
     parts.push(renderHomeCardHtml(item, {
-      badgeText: item.date || '',
+      badgeText: relBadge,
       timeZone,
       hidden: hasFilter && !relTypes.has((item.type || '').toLowerCase()),
     }));
