@@ -769,6 +769,7 @@ async function navigateFromUrl() {
         const clsList = Array.isArray(classes) ? classes : getSelectedOnt('type');
         const genreList = Array.isArray(genres) ? genres : getSelectedOnt('genre');
         const prevMonth = append ? (sec.getAttribute('data-last-month') || '') : '';
+        const bucketMode = append ? (sec.getAttribute('data-bucket-mode') || '') : '';
         const lbl = sec.querySelector('[data-rel-label]');
         const grid = sec.querySelector('[data-grid="released"]');
         const typeNames = Array.isArray(classes) && !classes.length ? [] : getSelectedOntLabels('type');
@@ -793,6 +794,7 @@ async function navigateFromUrl() {
           if (clsList.length) qs.set('classes', clsList.join(','));
           if (genreList.length) qs.set('genres', genreList.join(','));
           if (prevMonth) qs.set('prevMonth', prevMonth);
+          if (bucketMode) qs.set('bucketMode', bucketMode);
           const res = await fetch(`/api/yew/home?${qs.toString()}`);
           if (!res.ok) {
             let errDetail = `HTTP ${res.status}`;
@@ -817,6 +819,8 @@ async function navigateFromUrl() {
           sec.setAttribute('data-rel-genres', genreList.join(','));
           if (data.lastMonth) sec.setAttribute('data-last-month', data.lastMonth);
           else if (!append) sec.setAttribute('data-last-month', '');
+          if (data.bucketMode) sec.setAttribute('data-bucket-mode', data.bucketMode);
+          else if (!append) sec.setAttribute('data-bucket-mode', '');
           const fmtNote = (names) => names.length
             ? ` · ${names.length <= 3 ? names.join(', ') : `${names.slice(0, 3).join(', ')} +${names.length - 3}`}`
             : '';

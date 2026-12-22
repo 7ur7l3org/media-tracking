@@ -1839,17 +1839,48 @@ export function renderTrendingSectionHtml(trending, {
 
 const MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
-export function renderReleaseCardsWithMonthDividers(items, { timeZone = 'UTC', relTypes = null, prevMonth = '' } = {}) {
+export function renderReleaseCardsWithMonthDividers(items, { timeZone = 'UTC', relTypes = null, prevMonth = '', bucketMode = '' } = {}) {
   const hasFilter = relTypes instanceof Set && relTypes.size > 0;
+  const list = items || [];
+  let mode = (bucketMode === 'month' || bucketMode === 'year' || bucketMode === 'decade') ? bucketMode : '';
+  if (!mode) {
+    const months = new Set();
+    const years = new Set();
+    for (const it of list) {
+      if (/^\d{4}-\d{2}/.test(it.date || '')) {
+        months.add(it.date.slice(0, 7));
+        years.add(it.date.slice(0, 4));
+      }
+    }
+    const perMonth = months.size ? list.length / months.size : list.length;
+    const perYear = years.size ? list.length / years.size : list.length;
+    if (months.size <= 1 || perMonth >= 3) mode = 'month';
+    else if (years.size <= 1 || perYear >= 2) mode = 'year';
+    else mode = 'decade';
+  }
   let lastMonth = prevMonth || '';
   const parts = [];
-  for (const item of (items || [])) {
-    const ym = /^\d{4}-\d{2}/.test(item.date || '') ? item.date.slice(0, 7) : '';
-    if (ym && ym !== lastMonth) {
-      lastMonth = ym;
-      const [y, m] = ym.split('-');
-      const label = `${MONTHS_LONG[Number(m) - 1] || m} ${y}`;
-      parts.push(`<div class="home-month-divider" data-month-divider="${escHtml(ym)}"><span>${escHtml(label)}</span></div>`);
+  for (const item of list) {
+    let key = '';
+    let label = '';
+    if (/^\d{4}-\d{2}/.test(item.date || '')) {
+      const y = item.date.slice(0, 4);
+      const m = item.date.slice(5, 7);
+      if (mode === 'month') {
+        key = `${y}-${m}`;
+        label = `${MONTHS_LONG[Number(m) - 1] || m} ${y}`;
+      } else if (mode === 'year') {
+        key = y;
+        label = y;
+      } else {
+        const dec = Math.floor(Number(y) / 10) * 10;
+        key = `${dec}s`;
+        label = `${dec}s`;
+      }
+    }
+    if (key && key !== lastMonth) {
+      lastMonth = key;
+      parts.push(`<div class="home-month-divider" data-month-divider="${escHtml(key)}"><span>${escHtml(label)}</span></div>`);
     }
     const viewsBit = item.views30d > 0 ? `${formatViews(item.views30d)} views/30d` : '';
     parts.push(renderHomeCardHtml(item, {
@@ -1859,7 +1890,7 @@ export function renderReleaseCardsWithMonthDividers(items, { timeZone = 'UTC', r
       hidden: hasFilter && !relTypes.has((item.type || '').toLowerCase()),
     }));
   }
-  return { html: parts.join(''), lastMonth };
+  return { html: parts.join(''), lastMonth, bucketMode: mode };
 }
 
 export function renderReleasedSectionHtml(releasedData, {
@@ -1885,7 +1916,7 @@ export function renderReleasedSectionHtml(releasedData, {
   const activeGenres = Array.isArray(releasedData?.genreQids) && releasedData.genreQids.length ? releasedData.genreQids : (relGenres || []);
   const buildHomeHref = makeHomeHrefBuilder({ tScope: trendingScope, nScope: newScope, vMode: viewMode, cSize: cardSize, relLimit, noJs });
 
-  const { html: recentCards, lastMonth } = renderReleaseCardsWithMonthDividers(relItems, { timeZone, relTypes });
+  const { html: recentCards, lastMonth, bucketMode } = renderReleaseCardsWithMonthDividers(relItems, { timeZone, relTypes });
   const periodLinks = ['feed', 'month', 'quarter', 'year'].map(p =>
     `<a href="${escHtml(buildHomeHref({ relPeriod: p, relVal: '' }))}" data-rel-period="${p}" class="home-scope-link${relWin.period === p ? ' active' : ''}">${p}</a>`
   ).join(' / ');
@@ -1925,7 +1956,7 @@ export function renderReleasedSectionHtml(releasedData, {
     : '';
   const filterBarHtml = `<div class="home-ont-filters-wrap">${typeBarHtml}${genreBarHtml}</div>`;
 
-  return `<section class="home-section" data-home-section="released" data-rel-period="${escHtml(relWin.period)}" data-rel-val="${escHtml(relWin.val)}" data-rel-limit="${relLimit}" data-rel-classes="${escHtml(activeClasses.join(','))}" data-rel-genres="${escHtml(activeGenres.join(','))}" data-last-month="${escHtml(lastMonth)}">
+  return `<section class="home-section" data-home-section="released" data-rel-period="${escHtml(relWin.period)}" data-rel-val="${escHtml(relWin.val)}" data-rel-limit="${relLimit}" data-rel-classes="${escHtml(activeClasses.join(','))}" data-rel-genres="${escHtml(activeGenres.join(','))}" data-last-month="${escHtml(lastMonth)}" data-bucket-mode="${escHtml(bucketMode)}">
     <details class="home-details" open>
       <summary class="home-section-head">
         <span class="home-section-left">

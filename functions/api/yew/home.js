@@ -53,12 +53,13 @@ export async function onRequestGet(context) {
       const offset = Number(url.searchParams.get('offset')) || 0;
       const cap = Math.max(8, Math.min(250, Number(url.searchParams.get('limit')) || 50));
       const prevMonth = url.searchParams.get('prevMonth') || '';
+      const bucketMode = url.searchParams.get('bucketMode') || '';
       const rawClasses = url.searchParams.get('classes') || '';
       const rawGenres = url.searchParams.get('genres') || '';
       const classQids = rawClasses ? rawClasses.split(',').map(s => s.trim()).filter(s => /^Q\d+$/.test(s)) : [];
       const genreQids = rawGenres ? rawGenres.split(',').map(s => s.trim()).filter(s => /^Q\d+$/.test(s)) : [];
       const res = await fetchRecentlyReleased({ sparql, fetchJson, period, val, offset, limit: cap, classQids, genreQids, sliceCache });
-      const { html, lastMonth } = renderReleaseCardsWithMonthDividers(res.items || [], { timeZone, prevMonth });
+      const { html, lastMonth, bucketMode: usedMode } = renderReleaseCardsWithMonthDividers(res.items || [], { timeZone, prevMonth, bucketMode });
       const ttl = res.window?.isCurrent ? 900 : 21600;
       return Response.json({
         section: 'released',
@@ -70,6 +71,7 @@ export async function onRequestGet(context) {
         nextOffset: res.nextOffset,
         hasMore: res.hasMore,
         lastMonth,
+        bucketMode: usedMode,
         html,
       }, { headers: { 'Cache-Control': `public, max-age=${ttl}`, 'X-Yew-Cache-Tier': res._cacheTier || 'MISS' } });
     }
