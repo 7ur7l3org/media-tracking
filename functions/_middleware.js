@@ -26,6 +26,7 @@ import {
 import {
   fetchHomeBundle,
   fetchCreativeWorkOntology,
+  fetchGenreOntology,
   fetchRecentlyReleased,
   fetchWikipediaTrendingTimeline,
   fetchNewlyAdded,
@@ -219,6 +220,7 @@ export async function onRequest(context) {
     const relTypesList = url.searchParams.getAll('relType').map(s => s.trim().toLowerCase()).filter(Boolean);
     const trendTypesList = url.searchParams.getAll('trendType').map(s => s.trim().toLowerCase()).filter(Boolean);
     const relClasses = url.searchParams.getAll('relClass').flatMap(s => s.split(',')).map(s => s.trim()).filter(s => /^Q\d+$/.test(s));
+    const relGenres = url.searchParams.getAll('relGenre').flatMap(s => s.split(',')).map(s => s.trim()).filter(s => /^Q\d+$/.test(s));
     const relTypes = relTypesList.length ? new Set(relTypesList) : null;
     const trendTypes = trendTypesList.length ? new Set(trendTypesList) : null;
 
@@ -251,10 +253,11 @@ export async function onRequest(context) {
       return r.json();
     };
 
-    const pOntology = fetchCreativeWorkOntology({ sparql, sliceCache, forceRefresh: false }).catch(() => ({ roots: [], byId: {} }));
+    const pOntology = fetchCreativeWorkOntology({ sparql, sliceCache, forceRefresh }).catch(() => ({ roots: [], byId: {} }));
+    const pGenreOntology = fetchGenreOntology({ sparql, sliceCache, forceRefresh }).catch(() => ({ roots: [], byId: {} }));
     const pReleased = fetchRecentlyReleased({
-      sparql, fetchJson, period: relPeriod, val: relVal, limit: relLimit, classQids: relClasses, sliceCache, forceRefresh,
-    }).catch(() => ({ items: [], window: resolveCalendarWindow(relPeriod, relVal), nextOffset: 0, hasMore: false, classQids: relClasses }));
+      sparql, fetchJson, period: relPeriod, val: relVal, limit: relLimit, classQids: relClasses, genreQids: relGenres, sliceCache, forceRefresh,
+    }).catch(() => ({ items: [], window: resolveCalendarWindow(relPeriod, relVal), nextOffset: 0, hasMore: false, classQids: relClasses, genreQids: relGenres }));
     const pTrending = fetchWikipediaTrendingTimeline({
       sparql, fetchJson, period: trendPeriod, val: trendVal, limit: trendLimit, count: 2, sliceCache, forceRefresh,
     }).catch(() => ({ period: trendPeriod, limit: trendLimit, blocks: [], nextVal: '', nextLabel: '', creative: [], all: [] }));
@@ -300,15 +303,16 @@ export async function onRequest(context) {
         await writer.write(enc.encode(beforeInfo + renderHomeShellOpenHtml(renderOpts)));
 
         // Flush 2: All Releases first (leads the page)
-        const [releasedRes, ontology] = await Promise.all([pReleased, pOntology]);
+        const [releasedRes, ontology, genreOntology] = await Promise.all([pReleased, pOntology, pGenreOntology]);
         await writer.write(enc.encode('\n' + renderReleasedSectionHtml({
           items: releasedRes.items,
           window: releasedRes.window,
           limit: relLimit,
           classQids: releasedRes.classQids || relClasses,
+          genreQids: releasedRes.genreQids || relGenres,
           nextOffset: releasedRes.nextOffset,
           hasMore: releasedRes.hasMore,
-        }, { ...renderOpts, relClasses, ontology })));
+        }, { ...renderOpts, relClasses, relGenres, ontology, genreOntology })));
 
         // Flush 3: Trending on Wikipedia timeline
         const trending = await pTrending;

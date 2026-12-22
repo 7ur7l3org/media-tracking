@@ -432,8 +432,8 @@ async function navigateFromUrl() {
       const rebuildFacetBar = (sectionKey) => {
         const sec = homeEl.querySelector(`[data-home-section="${sectionKey}"]`);
         if (!sec) return;
-        // If All Releases uses the hierarchical Wikidata ontology bar, don't overwrite it with flat P31 facets!
-        if (sectionKey === 'released' && sec.querySelector('[data-rel-ontology-bar]')) return;
+        // If All Releases uses the hierarchical Wikidata ontology bars, don't overwrite them with flat P31 facets!
+        if (sectionKey === 'released' && sec.querySelector('[data-ont-bar]')) return;
         const anchor = sectionKey === 'released'
           ? sec.querySelector('[data-grid="released"]')
           : sec.querySelector('[data-trending-blocks]');
@@ -638,18 +638,65 @@ async function navigateFromUrl() {
         }
       };
 
-      const getSelectedRelClasses = () => {
+      const getSelectedOnt = (axis) => {
         const sec = homeEl.querySelector('[data-home-section="released"]');
         if (!sec) return [];
-        const boxes = sec.querySelectorAll('input[type="checkbox"][data-rel-class]:checked');
-        return Array.from(new Set(Array.from(boxes).map(b => b.getAttribute('data-rel-class')).filter(Boolean)));
+        const boxes = sec.querySelectorAll(`input[type="checkbox"][data-ont-axis="${axis}"]:checked`);
+        return Array.from(new Set(Array.from(boxes).map(b => b.getAttribute('data-ont-check')).filter(Boolean)));
       };
 
-      const loadReleasedWindow = async (period, val, { append = false, offset = 0, limit = null, classes = null } = {}) => {
+      const renderLazyOntRowHtml = (node, axis, paramName, { checked = false, showQid = false } = {}) => {
+        const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        const kidCnt = Number(node.kidCount) || 0;
+        const canExp = kidCnt > 0 || node.kidCount === undefined;
+        const expLabel = kidCnt > 0 ? `▸ ${kidCnt}` : '▸';
+        const expBtn = canExp
+          ? `<button type="button" class="home-ont-exp" data-ont-expand="${esc(node.id)}" data-ont-axis="${esc(axis)}" data-ont-param="${esc(paramName)}" title="Expand direct Wikidata subclasses of ${esc(node.label || node.id)}">${expLabel}</button>`
+          : `<span class="home-ont-leaf">·</span>`;
+        return `<div class="home-ont-row" data-ont-node="${esc(node.id)}">
+          <div class="home-ont-row-head">
+            ${expBtn}
+            <label class="home-facet-check"><input type="checkbox" name="${esc(paramName)}" value="${esc(node.id)}"${checked ? ' checked' : ''} data-ont-check="${esc(node.id)}" data-ont-axis="${esc(axis)}"><span>${esc(node.label || node.id)}${showQid ? ` <span class="small-id">(${esc(node.id)})</span>` : ''}</span></label>
+          </div>
+          ${canExp ? `<div class="home-ont-kids" data-ont-kids-for="${esc(node.id)}" hidden></div>` : ''}
+        </div>`;
+      };
+
+      const loadOntSubclasses = async (qid, axis, paramName, kidsEl, { offset = 0, append = false } = {}) => {
+        if (!kidsEl) return;
+        if (!append) kidsEl.innerHTML = '<span class="small-id" style="opacity:0.65;">loading subclasses…</span>';
+        try {
+          const qs = new URLSearchParams({ section: 'subclasses', qid, offset: String(offset), limit: '30' });
+          const r = await fetch(`/api/yew/home?${qs.toString()}`);
+          if (!r.ok) { if (!append) kidsEl.innerHTML = '<span class="small-id">failed to load</span>'; return; }
+          const d = await r.json();
+          const items = d?.items || [];
+          const selectedSet = new Set(getSelectedOnt(axis));
+          const rowsHtml = items.map(it =>
+            renderLazyOntRowHtml(it, axis, paramName, { checked: selectedSet.has(it.id) })
+          ).join('');
+          const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+          const moreHtml = d?.hasMore
+            ? `<button type="button" class="home-ont-more-btn" data-ont-more="${esc(qid)}" data-ont-axis="${esc(axis)}" data-ont-param="${esc(paramName)}" data-ont-offset="${esc(String(d.nextOffset || offset + items.length))}">Load more subclasses ↓</button>`
+            : '';
+          if (append) {
+            kidsEl.querySelector('[data-ont-more]')?.remove();
+            kidsEl.insertAdjacentHTML('beforeend', rowsHtml + moreHtml);
+          } else {
+            kidsEl.innerHTML = rowsHtml ? (rowsHtml + moreHtml) : '<span class="small-id" style="opacity:0.6;">No direct subclasses in Wikidata.</span>';
+          }
+          kidsEl.setAttribute('data-ont-loaded', '1');
+        } catch {
+          if (!append) kidsEl.innerHTML = '<span class="small-id">failed to load</span>';
+        }
+      };
+
+      const loadReleasedWindow = async (period, val, { append = false, offset = 0, limit = null, classes = null, genres = null } = {}) => {
         const sec = homeEl.querySelector('[data-home-section="released"]');
         if (!sec) return;
         const cap = Number(limit || sec.getAttribute('data-rel-limit')) || 25;
-        const clsList = Array.isArray(classes) ? classes : getSelectedRelClasses();
+        const clsList = Array.isArray(classes) ? classes : getSelectedOnt('type');
+        const genreList = Array.isArray(genres) ? genres : getSelectedOnt('genre');
         const prevMonth = append ? (sec.getAttribute('data-last-month') || '') : '';
         const lbl = sec.querySelector('[data-rel-label]');
         const grid = sec.querySelector('[data-grid="released"]');
@@ -659,6 +706,7 @@ async function navigateFromUrl() {
           const qs = new URLSearchParams({ section: 'released', period: period || 'feed', offset: String(offset), limit: String(cap) });
           if (val) qs.set('val', val);
           if (clsList.length) qs.set('classes', clsList.join(','));
+          if (genreList.length) qs.set('genres', genreList.join(','));
           if (prevMonth) qs.set('prevMonth', prevMonth);
           const res = await fetch(`/api/yew/home?${qs.toString()}`);
           if (!res.ok) return;
@@ -675,10 +723,13 @@ async function navigateFromUrl() {
           sec.setAttribute('data-rel-val', win.val || '');
           sec.setAttribute('data-rel-limit', String(cap));
           sec.setAttribute('data-rel-classes', clsList.join(','));
+          sec.setAttribute('data-rel-genres', genreList.join(','));
           if (data.lastMonth) sec.setAttribute('data-last-month', data.lastMonth);
           else if (!append) sec.setAttribute('data-last-month', '');
-          const clsNote = sec.querySelector('[data-rel-class-note]');
-          if (clsNote) clsNote.textContent = clsList.length ? ` · ${clsList.length} active` : '';
+          const typeNote = sec.querySelector('[data-ont-note="type"]');
+          if (typeNote) typeNote.textContent = clsList.length ? ` · ${clsList.length} active` : '';
+          const genreNote = sec.querySelector('[data-ont-note="genre"]');
+          if (genreNote) genreNote.textContent = genreList.length ? ` · ${genreList.length} active` : '';
           sec.querySelectorAll('a[data-rel-period]').forEach(a => a.classList.toggle('active', a.getAttribute('data-rel-period') === win.period));
           sec.querySelectorAll('a[data-rel-limit]').forEach(a => a.classList.toggle('active', Number(a.getAttribute('data-rel-limit')) === cap));
           const navWrap = sec.querySelector('.home-date-nav');
@@ -709,6 +760,8 @@ async function navigateFromUrl() {
               if (cap !== 25) u.searchParams.set('relLimit', String(cap)); else u.searchParams.delete('relLimit');
               u.searchParams.delete('relClass');
               clsList.forEach(q => u.searchParams.append('relClass', q));
+              u.searchParams.delete('relGenre');
+              genreList.forEach(q => u.searchParams.append('relGenre', q));
               history.replaceState({}, '', u.pathname + (u.search || ''));
             } catch {}
           }
@@ -717,10 +770,10 @@ async function navigateFromUrl() {
         }
       };
 
-      // Date picker, hierarchical Wikidata class checkboxes (All Releases), & type facet checkboxes (Trending)
+      // Date picker, hierarchical Wikidata type/genre checkboxes (All Releases), & type facet checkboxes (Trending)
       homeEl.addEventListener('change', (e) => {
-        const relClassBox = e.target.closest('input[type="checkbox"][data-rel-class]');
-        if (relClassBox) {
+        const ontBox = e.target.closest('input[type="checkbox"][data-ont-check]');
+        if (ontBox) {
           const sec = homeEl.querySelector('[data-home-section="released"]');
           loadReleasedWindow(sec?.getAttribute('data-rel-period') || 'feed', sec?.getAttribute('data-rel-val') || '');
           return;
@@ -734,31 +787,35 @@ async function navigateFromUrl() {
         if (tPicker && tPicker.value) { loadTrendingTimeline('day', tPicker.value, { count: 2 }); return; }
       });
 
-      // Live "Add any Wikidata class" search inside All Releases hierarchical filter
+      // Live axis-aware Wikidata class / genre search at the top of each filter tree
       let ontSearchTimer = null;
       homeEl.addEventListener('input', (e) => {
-        const inp = e.target.closest('[data-rel-class-search]');
+        const inp = e.target.closest('[data-ont-search]');
         if (!inp) return;
-        const resBox = homeEl.querySelector('[data-rel-class-results]');
+        const axis = inp.getAttribute('data-ont-search') || 'type';
+        const paramName = inp.getAttribute('data-ont-param') || (axis === 'genre' ? 'relGenre' : 'relClass');
+        const resBox = homeEl.querySelector(`[data-ont-results="${axis}"]`);
         if (!resBox) return;
         const q = inp.value.trim();
         if (ontSearchTimer) clearTimeout(ontSearchTimer);
         if (q.length < 2) { resBox.hidden = true; resBox.innerHTML = ''; return; }
         ontSearchTimer = setTimeout(async () => {
           try {
-            const url = `https://www.wikidata.org/w/api.php?action=wbsearchentities&language=en&limit=6&format=json&origin=*&search=${encodeURIComponent(q)}`;
-            const r = await fetch(url);
+            const qs = new URLSearchParams({ section: 'class-search', axis, q, limit: '15' });
+            const r = await fetch(`/api/yew/home?${qs.toString()}`);
             if (!r.ok) return;
             const d = await r.json();
-            const hits = d?.search || [];
+            const hits = d?.items || [];
             if (!hits.length) { resBox.hidden = true; return; }
             const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-            resBox.innerHTML = hits.map(h =>
-              `<button type="button" class="home-ont-pick" data-rel-class-pick="${esc(h.id)}" data-rel-class-label="${esc(h.label || h.id)}"><strong>${esc(h.label || h.id)}</strong> <span class="small-id">${esc(h.id)}${h.description ? ' · ' + esc(h.description) : ''}</span></button>`
-            ).join('');
+            resBox.innerHTML = hits.map(h => {
+              const badge = h.inAxis ? `<span class="home-ont-tag">${axis === 'genre' ? 'genre' : 'work'}</span>` : '';
+              const subTxt = h.kidCount > 0 ? ` · ${h.kidCount} sub` : '';
+              return `<button type="button" class="home-ont-pick" data-ont-pick="${esc(h.id)}" data-ont-label="${esc(h.label || h.id)}" data-ont-axis="${esc(axis)}" data-ont-param="${esc(paramName)}" data-ont-kids="${esc(String(h.kidCount || 0))}"><strong>${esc(h.label || h.id)}</strong> ${badge} <span class="small-id">${esc(h.id)}${subTxt}${h.description ? ' · ' + esc(h.description) : ''}</span></button>`;
+            }).join('');
             resBox.hidden = false;
           } catch {}
-        }, 220);
+        }, 200);
       });
 
       // Live Wikimedia EventStreams SSE firehose for Newly Added to Wikidata (ON by default!)
@@ -906,33 +963,80 @@ SELECT DISTINCT ?item WHERE {
           setLiveUi();
           return;
         }
-        // Clear All Releases hierarchical class filter
-        if (e.target.closest('[data-rel-class-clear]')) {
+        // Lazy-expand any node in the Type or Genre Wikidata P279 tree
+        const expBtn = e.target.closest('[data-ont-expand]');
+        if (expBtn) {
           e.preventDefault();
-          const sec = homeEl.querySelector('[data-home-section="released"]');
-          sec?.querySelectorAll('input[type="checkbox"][data-rel-class]').forEach(b => { b.checked = false; });
-          loadReleasedWindow(sec?.getAttribute('data-rel-period') || 'feed', sec?.getAttribute('data-rel-val') || '', { classes: [] });
+          const qid = expBtn.getAttribute('data-ont-expand');
+          const axis = expBtn.getAttribute('data-ont-axis') || 'type';
+          const paramName = expBtn.getAttribute('data-ont-param') || (axis === 'genre' ? 'relGenre' : 'relClass');
+          const row = expBtn.closest('[data-ont-node]');
+          const kidsEl = row?.querySelector(`:scope > [data-ont-kids-for="${qid}"]`);
+          if (!kidsEl) return;
+          const isOpen = !kidsEl.hidden;
+          if (isOpen) {
+            kidsEl.hidden = true;
+            expBtn.textContent = expBtn.textContent.replace(/^▾/, '▸');
+            expBtn.classList.remove('is-open');
+          } else {
+            kidsEl.hidden = false;
+            expBtn.textContent = expBtn.textContent.replace(/^▸/, '▾');
+            expBtn.classList.add('is-open');
+            if (kidsEl.getAttribute('data-ont-loaded') !== '1') {
+              loadOntSubclasses(qid, axis, paramName, kidsEl, { offset: 0, append: false });
+            }
+          }
           return;
         }
-        // Pick a custom Wikidata class from search suggestions
-        const pickBtn = e.target.closest('[data-rel-class-pick]');
+        // Load next page of direct subclasses inside an expanded node
+        const moreSubBtn = e.target.closest('[data-ont-more]');
+        if (moreSubBtn) {
+          e.preventDefault();
+          const qid = moreSubBtn.getAttribute('data-ont-more');
+          const axis = moreSubBtn.getAttribute('data-ont-axis') || 'type';
+          const paramName = moreSubBtn.getAttribute('data-ont-param') || (axis === 'genre' ? 'relGenre' : 'relClass');
+          const off = Number(moreSubBtn.getAttribute('data-ont-offset')) || 0;
+          const kidsEl = moreSubBtn.closest('[data-ont-kids-for]');
+          moreSubBtn.disabled = true;
+          moreSubBtn.textContent = 'loading…';
+          loadOntSubclasses(qid, axis, paramName, kidsEl, { offset: off, append: true });
+          return;
+        }
+        // Clear All Releases hierarchical type or genre filter
+        const clearOntBtn = e.target.closest('[data-ont-clear]');
+        if (clearOntBtn) {
+          e.preventDefault();
+          const axis = clearOntBtn.getAttribute('data-ont-clear') || 'type';
+          const sec = homeEl.querySelector('[data-home-section="released"]');
+          sec?.querySelectorAll(`input[type="checkbox"][data-ont-axis="${axis}"]`).forEach(b => { b.checked = false; });
+          loadReleasedWindow(
+            sec?.getAttribute('data-rel-period') || 'feed',
+            sec?.getAttribute('data-rel-val') || '',
+            axis === 'genre' ? { genres: [] } : { classes: [] },
+          );
+          return;
+        }
+        // Pick a Wikidata class / genre from search suggestions (inserts at top with lazy ▸ expand)
+        const pickBtn = e.target.closest('[data-ont-pick]');
         if (pickBtn) {
           e.preventDefault();
-          const qid = pickBtn.getAttribute('data-rel-class-pick');
-          const lbl = pickBtn.getAttribute('data-rel-class-label') || qid;
+          const qid = pickBtn.getAttribute('data-ont-pick');
+          const lbl = pickBtn.getAttribute('data-ont-label') || qid;
+          const axis = pickBtn.getAttribute('data-ont-axis') || 'type';
+          const paramName = pickBtn.getAttribute('data-ont-param') || (axis === 'genre' ? 'relGenre' : 'relClass');
+          const kidCount = Number(pickBtn.getAttribute('data-ont-kids')) || 0;
           const sec = homeEl.querySelector('[data-home-section="released"]');
-          const list = sec?.querySelector('[data-rel-class-list]');
-          const inp = sec?.querySelector('[data-rel-class-search]');
-          const resBox = sec?.querySelector('[data-rel-class-results]');
+          const list = sec?.querySelector(`[data-ont-list="${axis}"]`);
+          const inp = sec?.querySelector(`[data-ont-search="${axis}"]`);
+          const resBox = sec?.querySelector(`[data-ont-results="${axis}"]`);
           if (resBox) { resBox.hidden = true; resBox.innerHTML = ''; }
           if (inp) inp.value = '';
           if (list && qid) {
-            let box = list.querySelector(`input[data-rel-class="${qid}"]`);
+            const box = list.querySelector(`input[data-ont-check="${qid}"][data-ont-axis="${axis}"]`);
             if (box) {
               box.checked = true;
             } else {
-              const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-              list.insertAdjacentHTML('beforeend', `<label class="home-facet-check"><input type="checkbox" name="relClass" value="${esc(qid)}" checked data-rel-class="${esc(qid)}"><span>${esc(lbl)} <span class="small-id">(${esc(qid)})</span></span></label>`);
+              list.insertAdjacentHTML('afterbegin', renderLazyOntRowHtml({ id: qid, label: lbl, kidCount }, axis, paramName, { checked: true, showQid: true }));
             }
             loadReleasedWindow(sec?.getAttribute('data-rel-period') || 'feed', sec?.getAttribute('data-rel-val') || '');
           }

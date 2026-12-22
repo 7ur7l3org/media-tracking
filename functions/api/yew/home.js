@@ -9,6 +9,8 @@ import { createSparqlClient } from '../../../site/js/yew/sparql.js';
 import { createEdgeStore } from '../../lib/edge-store.js';
 import {
   fetchRecentlyReleased,
+  fetchDirectSubclasses,
+  searchOntologyClasses,
   fetchWikipediaTrending,
   fetchWikipediaTrendingTimeline,
   fetchNewlyAdded,
@@ -52,8 +54,10 @@ export async function onRequestGet(context) {
       const cap = Math.max(8, Math.min(250, Number(url.searchParams.get('limit')) || 25));
       const prevMonth = url.searchParams.get('prevMonth') || '';
       const rawClasses = url.searchParams.get('classes') || '';
+      const rawGenres = url.searchParams.get('genres') || '';
       const classQids = rawClasses ? rawClasses.split(',').map(s => s.trim()).filter(s => /^Q\d+$/.test(s)) : [];
-      const res = await fetchRecentlyReleased({ sparql, fetchJson, period, val, offset, limit: cap, classQids, sliceCache });
+      const genreQids = rawGenres ? rawGenres.split(',').map(s => s.trim()).filter(s => /^Q\d+$/.test(s)) : [];
+      const res = await fetchRecentlyReleased({ sparql, fetchJson, period, val, offset, limit: cap, classQids, genreQids, sliceCache });
       const { html, lastMonth } = renderReleaseCardsWithMonthDividers(res.items || [], { timeZone, prevMonth });
       const ttl = res.window?.isCurrent ? 900 : 21600;
       return Response.json({
@@ -61,12 +65,37 @@ export async function onRequestGet(context) {
         count: res.items.length,
         limit: cap,
         classQids: res.classQids || classQids,
+        genreQids: res.genreQids || genreQids,
         window: res.window,
         nextOffset: res.nextOffset,
         hasMore: res.hasMore,
         lastMonth,
         html,
       }, { headers: { 'Cache-Control': `public, max-age=${ttl}`, 'X-Yew-Cache-Tier': res._cacheTier || 'MISS' } });
+    }
+
+    if (section === 'subclasses') {
+      const qid = url.searchParams.get('qid') || '';
+      const offset = Number(url.searchParams.get('offset')) || 0;
+      const cap = Math.max(10, Math.min(100, Number(url.searchParams.get('limit')) || 30));
+      const forceRefresh = url.searchParams.get('refresh') === '1';
+      const res = await fetchDirectSubclasses({ sparql, qid, offset, limit: cap, sliceCache, forceRefresh });
+      return Response.json({
+        section: 'subclasses',
+        ...res,
+      }, { headers: { 'Cache-Control': 'public, max-age=86400', 'X-Yew-Cache-Tier': res._cacheTier || 'MISS' } });
+    }
+
+    if (section === 'class-search') {
+      const q = url.searchParams.get('q') || '';
+      const axis = url.searchParams.get('axis') === 'genre' ? 'genre' : 'type';
+      const cap = Math.max(5, Math.min(25, Number(url.searchParams.get('limit')) || 15));
+      const items = await searchOntologyClasses({ sparql, fetchJson, query: q, axis, limit: cap });
+      return Response.json({
+        section: 'class-search',
+        axis,
+        items,
+      }, { headers: { 'Cache-Control': 'public, max-age=3600' } });
     }
 
     if (section === 'trending') {

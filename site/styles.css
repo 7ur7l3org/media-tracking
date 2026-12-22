@@ -3035,6 +3035,15 @@ footer.git-info {
   accent-color: var(--accent);
   margin: 0;
 }
+.home-ont-filters-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin-bottom: 0.5rem;
+}
+.home-ont-filters-wrap .home-facets-details {
+  margin-bottom: 0;
+}
 .home-ont-tree {
   display: flex;
   flex-direction: column;
@@ -3047,9 +3056,34 @@ footer.git-info {
 }
 .home-ont-row-head {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: baseline;
   gap: 0.35rem;
+}
+.home-ont-exp {
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  padding: 0 0.28rem;
+  font-size: 0.67rem;
+  line-height: 1.35;
+  color: var(--muted);
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.home-ont-exp:hover,
+.home-ont-exp.is-open {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.home-ont-leaf {
+  display: inline-block;
+  width: 1.2rem;
+  text-align: center;
+  color: var(--muted);
+  opacity: 0.4;
+  flex-shrink: 0;
 }
 .home-ont-cnt {
   font-size: 0.72rem;
@@ -3058,44 +3092,38 @@ footer.git-info {
 .home-ont-cnt.is-zero {
   opacity: 0.45;
 }
-.home-ont-sub {
-  display: inline-block;
-  width: 100%;
-}
-.home-ont-sub > summary {
-  display: inline-block;
-  cursor: pointer;
-  list-style: none;
-  padding: 0 0.28rem;
-  border: 1px solid var(--border);
-  border-radius: 2px;
-  font-size: 0.68rem;
-  color: var(--muted);
-}
-.home-ont-sub > summary::-webkit-details-marker {
-  display: none;
-}
-.home-ont-sub > summary:hover {
-  color: var(--accent);
-  border-color: var(--accent);
-}
 .home-ont-kids {
   display: flex;
   flex-direction: column;
   gap: 0.18rem;
   padding: 0.25rem 0 0.2rem 0.75rem;
-  margin: 0.18rem 0 0.1rem 0.45rem;
+  margin: 0.18rem 0 0.1rem 0.55rem;
   border-left: 1px solid var(--border);
-  font-size: 0.74rem;
+  font-size: 0.75rem;
+}
+.home-ont-more-btn {
+  align-self: flex-start;
+  margin-top: 0.2rem;
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  padding: 0.15rem 0.45rem;
+  font-size: 0.7rem;
+  color: var(--muted);
+  cursor: pointer;
+}
+.home-ont-more-btn:hover {
+  color: var(--accent);
+  border-color: var(--accent);
 }
 .home-ont-search-row {
-  margin-top: 0.5rem;
+  margin-bottom: 0.45rem;
   position: relative;
 }
 .home-ont-search-input {
   width: 100%;
-  max-width: 360px;
-  padding: 0.28rem 0.5rem;
+  max-width: 420px;
+  padding: 0.3rem 0.55rem;
   font-size: 0.76rem;
   background: var(--bg);
   color: var(--text);
@@ -3107,7 +3135,9 @@ footer.git-info {
   flex-direction: column;
   gap: 2px;
   margin-top: 0.25rem;
-  max-width: 420px;
+  max-width: 480px;
+  max-height: 260px;
+  overflow-y: auto;
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 3px;
@@ -3117,7 +3147,7 @@ footer.git-info {
   text-align: left;
   background: none;
   border: none;
-  padding: 0.25rem 0.4rem;
+  padding: 0.26rem 0.4rem;
   font-size: 0.75rem;
   color: var(--text);
   cursor: pointer;
@@ -3126,6 +3156,15 @@ footer.git-info {
 .home-ont-pick:hover {
   background: var(--surface);
   color: var(--accent);
+}
+.home-ont-tag {
+  display: inline-block;
+  font-size: 0.64rem;
+  padding: 0 0.26rem;
+  border: 1px solid var(--accent);
+  border-radius: 2px;
+  color: var(--accent);
+  vertical-align: middle;
 }
 
 .home-month-divider {
