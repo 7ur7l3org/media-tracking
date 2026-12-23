@@ -249,13 +249,18 @@ export function createRepoCore({
 
   function setRepoStatus(repoDesc, patch) {
     if (!repoDesc?.slug) return;
+    const normalizedPatch = { ...patch };
+    if (normalizedPatch.state === 'ok') {
+      if (normalizedPatch.syncFailed === undefined) normalizedPatch.syncFailed = false;
+      if (normalizedPatch.error === undefined) normalizedPatch.error = null;
+    }
     repoStatuses[repoDesc.slug] = {
       ...(repoStatuses[repoDesc.slug] || {}),
       slug: repoDesc.slug,
       label: repoDesc.label || repoDesc.repo,
       mode: repoDesc.mode || 'rw',
       updatedAt: Date.now(),
-      ...patch,
+      ...normalizedPatch,
     };
     emit({ type: 'repos-status', statuses: repoStatuses, dag: lastDag, mountedRepos });
   }
@@ -1058,7 +1063,7 @@ export function createRepoCore({
           await cloneOrFetchRepo(repoDesc, login);
           return true;
         }
-        setRepoStatus(repoDesc, { state: 'error', syncFailed: true, error: err?.message || String(err), message: `sync error: ${err?.message || err}` });
+        setRepoStatus(repoDesc, { state: 'error', syncFailed: repoDesc.mode !== 'ro', error: err?.message || String(err), message: `sync error: ${err?.message || err}` });
         pushStatus(`sync error (${repoName}): ${err?.message || err}`, true, null, null, repoDesc);
         return false;
       }

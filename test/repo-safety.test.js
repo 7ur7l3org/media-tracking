@@ -658,3 +658,65 @@ Deno.test('wisp-http.js: wispFetch buffers body while client is retained so sibl
     resetClient();
   }
 });
+
+Deno.test('repo-core.js: state=ok structurally clears syncFailed (never stuck across refreshes) and ro repo errors never set syncFailed', async () => {
+  const fs = new MockLightningFS();
+  const rwDir = '/repos/org__track';
+  const roDir = '/repos/org__trakt';
+  let failFetch = true;
+  const mockGit = createMockGit(fs);
+  const rwOid = await mockGit.seedRepo(rwDir, 'mistress');
+  const roOid = await mockGit.seedRepo(roDir, 'main');
+  mockGit.fetch = async () => {
+    if (failFetch) throw new Error('BrokenPipe');
+  };
+
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (failFetch) throw new Error('BrokenPipe');
+    if (u.includes('track.git/info/refs')) {
+      return new Response(`001e# service=git-upload-pack\n0000003f${rwOid} refs/heads/mistress\n0000`, { status: 200 });
+    }
+    if (u.includes('trakt.git/info/refs')) {
+      return new Response(`001e# service=git-upload-pack\n0000003f${roOid} refs/heads/main\n0000`, { status: 200 });
+    }
+    return new Response('{}', { status: 200 });
+  };
+
+  const emitted = [];
+  try {
+    const core = createRepoCore({
+      LightningFS: class { constructor() { return fs; } },
+      ensureGitLoaded: async () => {},
+      getGit: () => mockGit,
+      getGitHttp: () => ({}),
+      emit: (m) => emitted.push(m),
+    });
+    await core.handleCommand('setConfig', {
+      gitTransport: 'cors',
+      loginFallback: { token: 'ghs_test', authType: 'github-app', repoUrl: 'https://github.com/org/track', user: { login: 'u' } },
+      mountedReposCache: [
+        { slug: 'org__track', owner: 'org', repo: 'track', url: 'https://github.com/org/track', branch: 'mistress', mode: 'rw', label: 'track' },
+        { slug: 'org__trakt', owner: 'org', repo: 'trakt', url: 'https://github.com/org/trakt', branch: 'main', mode: 'ro', label: 'trakt' },
+      ],
+    });
+    await core.handleCommand('hello', {});
+    await core.handleCommand('syncAll', { force: true });
+
+    const errStatuses = emitted.filter(m => m.type === 'repos-status').at(-1)?.statuses;
+    assertEquals(errStatuses?.org__track?.syncFailed, true, 'rw repo error should set syncFailed');
+    assertEquals(errStatuses?.org__trakt?.syncFailed, false, 'ro repo error must NOT set syncFailed (no local-only changes)');
+
+    // Now network recovers -> syncAll succeeds -> syncFailed MUST clear to false on ALL repos!
+    failFetch = false;
+    await core.handleCommand('syncAll', { force: true });
+    const okStatuses = emitted.filter(m => m.type === 'repos-status').at(-1)?.statuses;
+    assertEquals(okStatuses?.org__track?.state, 'ok');
+    assertEquals(okStatuses?.org__track?.syncFailed, false, 'state=ok must clear syncFailed on rw repo');
+    assertEquals(okStatuses?.org__trakt?.state, 'ok');
+    assertEquals(okStatuses?.org__trakt?.syncFailed, false, 'state=ok must keep syncFailed=false on ro repo');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
