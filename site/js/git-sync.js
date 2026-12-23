@@ -12,8 +12,20 @@
  * - Read-only (`mode: "ro"`) repositories only ever clone/fetch/reset and never push.
  */
 
-const fs = new LightningFS('repoFS');
-const pfs = fs.promises;
+// Lazy LightningFS instance: NEVER instantiate at script boot, because `new LightningFS('repoFS')`
+// immediately grabs navigator.locks('repoFS_lock') for 500ms — blocking our own SharedWorker!
+let _lazyFs = null;
+function getLazyFs() {
+  if (!_lazyFs) _lazyFs = new LightningFS('repoFS');
+  return _lazyFs;
+}
+const pfs = new Proxy({}, {
+  get(_target, prop) {
+    const real = getLazyFs().promises;
+    const val = real[prop];
+    return typeof val === 'function' ? val.bind(real) : val;
+  },
+});
 const REPOS_ROOT = '/repos';
 const MOUNTED_REPOS_LS_KEY = 'ueue.mountedRepos';
 
