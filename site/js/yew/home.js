@@ -1881,7 +1881,7 @@ export function renderHomeCardHtml(item, { badgeText = '', badgeSubText = '', sc
     ? ` data-fb="${escHtml(item.fallbackThumbUrl)}" onerror="${onErr}"`
     : ` onerror="${onErr}"`;
   const posterInner = item.thumbUrl
-    ? `${typoCoverHtml(false)}<img src="${escHtml(item.thumbUrl)}" alt="" loading="eager" style="opacity:0;" onload="this.style.opacity=''"${fbAttr}>`
+    ? `${typoCoverHtml(true)}<img src="${escHtml(item.thumbUrl)}" alt="" loading="eager"${fbAttr}>`
     : typoCoverHtml(false);
 
   const viewAttrs = item.views

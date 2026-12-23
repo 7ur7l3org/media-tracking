@@ -47,26 +47,36 @@ self.addEventListener('activate', (event) => {
   })());
 });
 
-async function fetchAndStore(req, cache) {
+let cachePromise = null;
+function getCache() {
+  if (!cachePromise) cachePromise = caches.open(CACHE_NAME);
+  return cachePromise;
+}
+
+async function fetchAndStore(req, cache, event) {
   try {
-    // Use CORS mode (Wikimedia sends Access-Control-Allow-Origin: *) so Chrome stores
+    // Use CORS mode (cover hosts send Access-Control-Allow-Origin: *) so Chrome stores
     // the exact ~30 KB image size instead of ~7 MB opaque-response padding, AND so we
     // can inspect res.ok and never cache 429/5xx errors.
     const corsReq = new Request(req.url, { mode: 'cors', credentials: 'omit' });
     const res = await fetch(corsReq);
-    if (!res.ok) return res;
+    if (!res.ok) {
+      if (res.status === 404 || res.status === 410) {
+        const del = cache.delete(req.url).catch(() => {});
+        if (event?.waitUntil) event.waitUntil(del);
+      }
+      return res;
+    }
     const headers = new Headers(res.headers);
     headers.set('Cache-Control', 'public, max-age=604800');
     headers.set('X-Ueue-Cached-At', String(Date.now()));
-    const buf = await res.arrayBuffer();
-    const wrapped = new Response(buf, {
+    const wrapped = new Response(res.body, {
       status: res.status,
       statusText: res.statusText,
       headers,
     });
-    try {
-      await cache.put(req.url, wrapped.clone());
-    } catch {}
+    const putPromise = cache.put(req.url, wrapped.clone()).catch(() => {});
+    if (event?.waitUntil) event.waitUntil(putPromise);
     return wrapped;
   } catch {
     // Fallback to browser's native fetch if a redirect ever lacks CORS headers
@@ -75,16 +85,16 @@ async function fetchAndStore(req, cache) {
 }
 
 async function handleCoverRequest(req, event) {
-  const cache = await caches.open(CACHE_NAME);
+  const cache = await getCache();
   const cached = await cache.match(req.url);
   if (cached) {
     const cachedAt = Number(cached.headers.get('X-Ueue-Cached-At') || 0);
     if (cachedAt && (Date.now() - cachedAt) >= TTL_MS) {
-      event.waitUntil(fetchAndStore(req, cache).catch(() => {}));
+      event.waitUntil(fetchAndStore(req, cache, event).catch(() => {}));
     }
     return cached;
   }
-  return fetchAndStore(req, cache);
+  return fetchAndStore(req, cache, event);
 }
 
 self.addEventListener('fetch', (event) => {
