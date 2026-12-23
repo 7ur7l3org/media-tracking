@@ -20,13 +20,21 @@ async function syncOnPageLoad() {
     if (!login || !login.token) return;
     window.currentLogin = login;
     await waitForYew();
-    if (login.settingsRepo && window.yew?.settingsSync?.syncSettingsRepo) {
-      await window.yew.settingsSync.syncSettingsRepo(login).catch(err => {
-        console.warn("Settings repo sync failed:", err);
-      });
-    }
-    if (window.gitSync && typeof window.gitSync.syncRepo === 'function') {
-      await window.gitSync.syncRepo();
+    const prevImportsJson = JSON.stringify(window.yew?.settingsSync?.getLocalImports?.() || []);
+    const settingsTask = (login.settingsRepo && window.yew?.settingsSync?.syncSettingsRepo)
+      ? window.yew.settingsSync.syncSettingsRepo(login).catch(err => {
+          console.warn("Settings repo sync failed:", err);
+          return null;
+        })
+      : Promise.resolve(null);
+    const reposTask = (window.gitSync && typeof window.gitSync.syncRepo === 'function')
+      ? window.gitSync.syncRepo()
+      : Promise.resolve();
+    const [freshCfg] = await Promise.all([settingsTask, reposTask]);
+    // If remote settings added/changed imports, run one follow-up sync to pick up the new repo list
+    const nextImportsJson = JSON.stringify(freshCfg?.imports || window.yew?.settingsSync?.getLocalImports?.() || []);
+    if (freshCfg && nextImportsJson !== prevImportsJson && window.gitSync?.syncRepo) {
+      await window.gitSync.syncRepo({ force: true });
     }
   } catch (error) {
     console.error("Sync failed:", error);

@@ -67,7 +67,7 @@ export function normalizeImportEntry(entry, { inheritedMode = 'rw', depth = 0, i
  * @param {number} [opts.maxDepth=6]
  * @returns {Promise<{ repos: Array<object>, edges: Array<{from:string,to:string}>, cycles: Array<{from:string,to:string}> }>}
  */
-export async function resolveRepoDag({ rootImports = [], readRepoConfig, rootKey = '', maxDepth = MAX_DAG_DEPTH } = {}) {
+export async function resolveRepoDag({ rootImports = [], readRepoConfig, rootKey = '', maxDepth = MAX_DAG_DEPTH, concurrency = 6 } = {}) {
   const visited = new Set();
   if (rootKey) visited.add(rootKey.toLowerCase());
 
@@ -90,38 +90,57 @@ export async function resolveRepoDag({ rootImports = [], readRepoConfig, rootKey
     queue.push(desc);
   }
 
-  while (queue.length > 0) {
-    const current = queue.shift();
-    if (current.depth >= maxDepth) continue;
-    if (typeof readRepoConfig !== 'function') continue;
+  const maxConc = Math.max(1, Number(concurrency) || 6);
 
-    let childCfg = null;
-    try {
-      childCfg = await readRepoConfig(current);
-    } catch {
-      childCfg = null;
+  while (queue.length > 0) {
+    // Drain the entire current BFS level and fetch/read all repos at this depth in parallel (bounded concurrency),
+    // then process their child imports in deterministic BFS order.
+    const level = queue.splice(0, queue.length);
+    const results = new Array(level.length).fill(null);
+
+    if (typeof readRepoConfig === 'function') {
+      let nextIdx = 0;
+      const workerCount = Math.min(maxConc, level.length);
+      await Promise.all(Array.from({ length: workerCount }, async () => {
+        while (nextIdx < level.length) {
+          const idx = nextIdx++;
+          const current = level[idx];
+          if (current.depth >= maxDepth) continue;
+          try {
+            results[idx] = await readRepoConfig(current);
+          } catch {
+            results[idx] = null;
+          }
+        }
+      }));
     }
-    const childImports = Array.isArray(childCfg?.imports) ? childCfg.imports : [];
-    for (const raw of childImports) {
-      let child;
-      try {
-        child = normalizeImportEntry(raw, {
-          inheritedMode: current.mode,
-          depth: current.depth + 1,
-          importedBy: current.url,
-        });
-      } catch {
-        continue;
+
+    for (let i = 0; i < level.length; i++) {
+      const current = level[i];
+      if (current.depth >= maxDepth) continue;
+      const childCfg = results[i];
+      const childImports = Array.isArray(childCfg?.imports) ? childCfg.imports : [];
+      for (const raw of childImports) {
+        let child;
+        try {
+          child = normalizeImportEntry(raw, {
+            inheritedMode: current.mode,
+            depth: current.depth + 1,
+            importedBy: current.url,
+          });
+        } catch {
+          continue;
+        }
+        if (!child) continue;
+        if (visited.has(child.key)) {
+          cycles.push({ from: current.url, to: child.url });
+          continue;
+        }
+        visited.add(child.key);
+        edges.push({ from: current.url, to: child.url });
+        repos.push(child);
+        queue.push(child);
       }
-      if (!child) continue;
-      if (visited.has(child.key)) {
-        cycles.push({ from: current.url, to: child.url });
-        continue;
-      }
-      visited.add(child.key);
-      edges.push({ from: current.url, to: child.url });
-      repos.push(child);
-      queue.push(child);
     }
   }
 
