@@ -99,11 +99,44 @@ async function fetchPublicCover(entity, fetchJson, depth = 0, visited = new Set(
   if (!entity) return null;
   if (entity.id) visited.add(entity.id);
 
+  // 0. Zero-key TVmaze (posters + widescreen backdrops for TV shows, works in SSR for everyone!)
+  const p8600 = extractClaimStrings(entity, 'P8600', 1)[0];
+  const p4835 = extractClaimStrings(entity, 'P4835', 1)[0];
+  const p345 = extractClaimStrings(entity, 'P345', 1)[0];
+  const p12196 = extractClaimStrings(entity, 'P12196', 1)[0];
+  if (p8600 || p4835 || (p345 && !p12196)) {
+    let show = null;
+    if (p8600) show = await fetchJson(`https://api.tvmaze.com/shows/${encodeURIComponent(p8600)}`).catch(() => null);
+    if (!show && p4835) show = await fetchJson(`https://api.tvmaze.com/lookup/shows?thetvdb=${encodeURIComponent(p4835)}`).catch(() => null);
+    if (!show && p345 && !p12196) show = await fetchJson(`https://api.tvmaze.com/lookup/shows?imdb=${encodeURIComponent(p345)}`).catch(() => null);
+    if (show?.id) {
+      const poster = show.image?.original || show.image?.medium || '';
+      let bg = '';
+      try {
+        const imgs = await fetchJson(`https://api.tvmaze.com/shows/${encodeURIComponent(show.id)}/images`);
+        if (Array.isArray(imgs)) {
+          const bgRec = imgs.find(im => im?.type === 'background' && im?.main && (im.resolutions?.original?.url || im.resolutions?.medium?.url))
+            || imgs.find(im => im?.type === 'background' && (im.resolutions?.original?.url || im.resolutions?.medium?.url));
+          if (bgRec) bg = bgRec.resolutions?.original?.url || bgRec.resolutions?.medium?.url || '';
+        }
+      } catch {}
+      if (poster || bg) {
+        return {
+          url: poster || bg,
+          backgroundUrl: bg || undefined,
+          source: 'tvmaze',
+          sourceUrl: show.url || `https://www.tvmaze.com/shows/${show.id}`,
+        };
+      }
+    }
+  }
+
+  // 1. enwiki pageimage, then up to 4 other *wiki sitelinks in parallel (preferred over Commons P154 logo!)
   const sitelinks = entity?.sitelinks || {};
-  const wikiKey = sitelinks.enwiki ? 'enwiki' : Object.keys(sitelinks).find(k => k.endsWith('wiki') && !k.includes('commons'));
-  if (wikiKey && sitelinks[wikiKey]?.title) {
+  const tryWikiSummary = async (wikiKey) => {
+    const title = sitelinks[wikiKey]?.title;
+    if (!title) return null;
     const lang = wikiKey.replace(/wiki$/, '').replace(/_/g, '-');
-    const title = sitelinks[wikiKey].title;
     try {
       const sum = await fetchJson(
         `https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title.replace(/ /g, '_'))}`
@@ -112,11 +145,24 @@ async function fetchPublicCover(entity, fetchJson, depth = 0, visited = new Set(
       if (url) {
         return {
           url,
-          source: 'wikipedia',
+          source: `${lang}wiki`,
           sourceUrl: sum?.content_urls?.desktop?.page || `https://${lang}.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, '_'))}`,
         };
       }
     } catch {}
+    return null;
+  };
+  if (sitelinks.enwiki) {
+    const enHit = await tryWikiSummary('enwiki');
+    if (enHit) return enHit;
+  }
+  const otherWikiKeys = Object.keys(sitelinks)
+    .filter(k => k !== 'enwiki' && k.endsWith('wiki') && !k.includes('commons') && !k.includes('quote') && !k.includes('source'))
+    .slice(0, 4);
+  if (otherWikiKeys.length) {
+    const otherHits = await Promise.all(otherWikiKeys.map(tryWikiSummary));
+    const found = otherHits.find(Boolean);
+    if (found) return found;
   }
 
   for (const pid of ['P18', 'P154']) {

@@ -128,6 +128,56 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
     };
   }
 
+  async function fetchTvmazeArtwork(entity) {
+    const tvmazeId = firstStringClaim(entity, 'P8600');
+    const tvdbSeriesId = firstStringClaim(entity, 'P4835');
+    const imdbId = firstStringClaim(entity, 'P345');
+    const tvdbMovieId = firstStringClaim(entity, 'P12196');
+    if (!tvmazeId && !tvdbSeriesId && (!imdbId || tvdbMovieId)) return null;
+
+    let show = null;
+    const tryJson = async (url) => {
+      try {
+        const res = await transport(url, { timeoutMs: 5000 });
+        if (!res.ok) return null;
+        return await res.json();
+      } catch {
+        return null;
+      }
+    };
+    if (tvmazeId) show = await tryJson(`https://api.tvmaze.com/shows/${encodeURIComponent(tvmazeId)}`);
+    if (!show && tvdbSeriesId) show = await tryJson(`https://api.tvmaze.com/lookup/shows?thetvdb=${encodeURIComponent(tvdbSeriesId)}`);
+    if (!show && imdbId && !tvdbMovieId) show = await tryJson(`https://api.tvmaze.com/lookup/shows?imdb=${encodeURIComponent(imdbId)}`);
+    if (!show?.id) return null;
+
+    let poster = show.image?.medium || show.image?.original || null;
+    let full = show.image?.original || poster || null;
+    let bg = null;
+    try {
+      const imgs = await tryJson(`https://api.tvmaze.com/shows/${encodeURIComponent(show.id)}/images`);
+      if (Array.isArray(imgs)) {
+        const bgRec = imgs.find(im => im?.type === 'background' && im?.main && (im.resolutions?.original?.url || im.resolutions?.medium?.url))
+          || imgs.find(im => im?.type === 'background' && (im.resolutions?.original?.url || im.resolutions?.medium?.url));
+        if (bgRec) bg = bgRec.resolutions?.original?.url || bgRec.resolutions?.medium?.url || null;
+        if (!poster) {
+          const pRec = imgs.find(im => im?.type === 'poster' && (im.resolutions?.medium?.url || im.resolutions?.original?.url));
+          if (pRec) {
+            poster = pRec.resolutions?.medium?.url || pRec.resolutions?.original?.url || null;
+            full = pRec.resolutions?.original?.url || poster;
+          }
+        }
+      }
+    } catch {}
+
+    if (!poster && !bg) return null;
+    return {
+      thumbUrl: poster || bg,
+      fullUrl: full || bg,
+      backgroundUrl: bg,
+      source: 'tvmaze',
+    };
+  }
+
   async function resolveFresh(entity, tvdbKey, depth = 0, visited = new Set()) {
     if (!entity) return null;
     if (entity.id) visited.add(entity.id);
@@ -145,6 +195,14 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
       } catch {}
     }
 
+    // 0.5. Zero-key TVmaze (posters + widescreen backdrops for TV shows)
+    if (transport) {
+      try {
+        const hit = await fetchTvmazeArtwork(entity);
+        if (hit) return hit;
+      } catch {}
+    }
+
     // 1. English Wikipedia pageimage (includes fair-use theatrical posters)
     const enTitle = entity.sitelinks?.enwiki?.title;
     if (enTitle && transport) {
@@ -154,17 +212,22 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
       } catch {}
     }
 
-    // 2. Fallback: first other Wikipedia sitelink (e.g. jawiki, frwiki, kowiki)
+    // 2. Fallback: up to 4 other Wikipedia sitelinks in parallel (preferred over Commons P154 logo!)
     if (entity.sitelinks && transport) {
+      const otherWikis = [];
       for (const [siteKey, sl] of Object.entries(entity.sitelinks)) {
         if (siteKey === 'enwiki' || !siteKey.endsWith('wiki') || siteKey === 'commonswiki') continue;
         const lang = siteKey.slice(0, -4);
         if (!/^[a-z-]{2,12}$/.test(lang) || !sl?.title) continue;
-        try {
-          const hit = await fetchWikiPageImage(lang, sl.title, transport);
-          if (hit) return hit;
-        } catch {}
-        break; // try at most 1 non-en wiki to stay fast
+        otherWikis.push({ lang, title: sl.title });
+        if (otherWikis.length >= 4) break;
+      }
+      if (otherWikis.length) {
+        const hits = await Promise.all(
+          otherWikis.map(w => fetchWikiPageImage(w.lang, w.title, transport).catch(() => null))
+        );
+        const found = hits.find(Boolean);
+        if (found) return found;
       }
     }
 
@@ -217,7 +280,7 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
   async function resolveCover(entity) {
     const qid = entity?.id;
     const tvdbKey = (typeof getTvdbKey === 'function' ? getTvdbKey() : '')?.trim() || '';
-    const cacheKey = qid ? `yew:cover:v3:${tvdbKey ? 'tvdb:' : ''}${qid}` : null;
+    const cacheKey = qid ? `yew:cover:v4:${tvdbKey ? 'tvdb:' : ''}${qid}` : null;
     if (cache && cacheKey) {
       const hit = await cache.get(cacheKey);
       if (hit && (hit.fresh || hit.stale)) {
@@ -234,16 +297,18 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
 
   async function getCachedCoverUrl(qid) {
     if (!qid) return null;
-    const synced = typeof window !== 'undefined' ? window.yew?.settingsSync?.getSyncedTvdbCover?.(qid) : null;
-    if (synced) {
-      const url = synced.thumbUrl || synced.fullUrl || synced.backgroundUrl;
-      if (url) return { url, isTvdb: true };
+    const tvdbKey = (typeof getTvdbKey === 'function' ? getTvdbKey() : '')?.trim() || '';
+    if (tvdbKey) {
+      const synced = typeof window !== 'undefined' ? window.yew?.settingsSync?.getSyncedTvdbCover?.(qid) : null;
+      if (synced) {
+        const url = synced.thumbUrl || synced.fullUrl || synced.backgroundUrl;
+        if (url) return { url, isTvdb: true };
+      }
     }
     if (!cache) return null;
-    const tvdbKey = (typeof getTvdbKey === 'function' ? getTvdbKey() : '')?.trim() || '';
     const keys = tvdbKey
-      ? [`yew:cover:v3:tvdb:${qid}`, `yew:cover:v3:${qid}`]
-      : [`yew:cover:v3:${qid}`, `yew:cover:v3:tvdb:${qid}`];
+      ? [`yew:cover:v4:tvdb:${qid}`, `yew:cover:v4:${qid}`]
+      : [`yew:cover:v4:${qid}`];
     for (const k of keys) {
       const hit = await cache.get(k);
       const url = hit?.data?.thumbUrl || hit?.data?.fullUrl || hit?.data?.backgroundUrl;

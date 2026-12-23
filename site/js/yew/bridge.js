@@ -144,7 +144,10 @@ const coverArt = createCoverArtService({
   transport,
   cache,
   getTvdbKey: () => {
-    try { return localStorage.getItem('ueue.tvdbKey') || ''; } catch { return ''; }
+    try {
+      if (localStorage.getItem('ueue.tvdbDisabled') === '1') return '';
+      return localStorage.getItem('ueue.tvdbKey') || '';
+    } catch { return ''; }
   },
 });
 debug = initDebugHud({ sparql, onEvent: recordMetric });

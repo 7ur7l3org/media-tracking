@@ -10,7 +10,7 @@
   <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=DM+Mono:ital,wght@0,300;0,400;0,500;1,400&display=block" rel="stylesheet">
   <meta name="color-scheme" content="set-by-theme-js">
   <script src="js/theme.js"></script>
-  <link rel="stylesheet" href="styles.css?v=f50dd66c">
+  <link rel="stylesheet" href="styles.css?v=a7ea9412">
   <script src="external/@isomorphic-git_lightning-fs@4.6.1_dist_lightning-fs.min.js" defer></script>
   <script src="external/isomorphic-git@1.30.1_index.umd.min.js" defer></script>
   <script src="external/isomorphic-git@1.30.1_http_web_index.umd.js" defer></script>
@@ -253,6 +253,7 @@
         <input type="password" id="prefTvdbKey" placeholder="paste v4 project api key (optional)" style="flex:1;min-width:190px;">
         <button type="button" id="prefTvdbApply">Apply Local</button>
         <button type="button" id="prefTvdbClear" class="btn-ghost">Clear</button>
+        <label style="cursor:pointer;font-size:0.82rem;white-space:nowrap;"><input type="checkbox" id="prefTvdbDisable"> Disable TVDB</label>
         <span id="prefTvdbStatus" class="small-id"></span>
       </div>
 
@@ -548,12 +549,16 @@
       document.getElementById('prefEruda').checked = localStorage.getItem('ueue.eruda') === '1';
 
       const tvdb = localStorage.getItem('ueue.tvdbKey') || '';
+      const tvdbDisabled = localStorage.getItem('ueue.tvdbDisabled') === '1';
       document.getElementById('prefTvdbKey').value = tvdb;
+      document.getElementById('prefTvdbDisable').checked = tvdbDisabled;
       const tvdbSt = document.getElementById('prefTvdbStatus');
       const syncedCoverCount = window.yew?.settingsSync?.getSyncedTvdbCoverCount?.() || 0;
       const coverCountNote = syncedCoverCount ? ` · ${syncedCoverCount} cached in repo` : '';
-      tvdbSt.textContent = tvdb ? `● active${coverCountNote}` : `○ none (using enwiki)${coverCountNote}`;
-      tvdbSt.style.color = tvdb ? 'var(--accent)' : 'var(--muted)';
+      tvdbSt.textContent = tvdbDisabled
+        ? `○ disabled (using TVmaze / wiki)${coverCountNote}`
+        : (tvdb ? `● active${coverCountNote}` : `○ none (using TVmaze / wiki)${coverCountNote}`);
+      tvdbSt.style.color = (tvdb && !tvdbDisabled) ? 'var(--accent)' : 'var(--muted)';
 
       const pipe = window.yew?.wisp?.getGitTransportMode?.() || 'cors';
       document.querySelectorAll('[data-pref-pipe]').forEach(b => {
@@ -643,6 +648,14 @@
         document.getElementById('prefsNotice').textContent = 'TVDB key cleared locally.';
         refreshControls();
         markDirty();
+      });
+      document.getElementById('prefTvdbDisable').addEventListener('change', (e) => {
+        if (e.target.checked) localStorage.setItem('ueue.tvdbDisabled', '1');
+        else localStorage.removeItem('ueue.tvdbDisabled');
+        document.getElementById('prefsNotice').textContent = e.target.checked
+          ? 'TVDB disabled locally — using TVmaze / Wikipedia artwork.'
+          : 'TVDB re-enabled locally.';
+        refreshControls();
       });
       document.querySelectorAll('[data-pref-pipe]').forEach(btn => btn.addEventListener('click', () => {
         window.yew?.wisp?.setGitTransportMode?.(btn.getAttribute('data-pref-pipe'));
@@ -828,7 +841,7 @@
       });
       document.getElementById('settingsRefreshCaches').addEventListener('click', refreshCaches);
       document.getElementById('settingsReloadAssets').addEventListener('click', async () => {
-        const targets = ['/', '/settings.html', '/queues.html', '/consumptions.html', '/styles.css?v=f50dd66c', '/build-info.json'];
+        const targets = ['/', '/settings.html', '/queues.html', '/consumptions.html', '/styles.css?v=a7ea9412', '/build-info.json'];
         try {
           const biRes = await fetch('build-info.json', { cache: 'reload' });
           if (biRes.ok) {
