@@ -111,6 +111,8 @@ export function initDebugHud({ sparql, onEvent = null }) {
 
   const slots = new Map(); // name -> { status, durationMs, source, endpoints, detail, at }
   const opsLog = [];       // [{ ts, line }]
+  const errorsLog = [];    // [{ ts, kind, message, stack }]
+  let locksSnapshot = null; // { held: [...], pending: [...] }
   let lastNotice = '';
   let cacheStats = null;
   let codeFingerprint = '…';
@@ -122,6 +124,187 @@ export function initDebugHud({ sparql, onEvent = null }) {
   let buildTime = '';
   let buildCommit = '';
   let lastCanonicalFiles = [];
+
+  function recordError(kind, errOrMsg, extra = '') {
+    const msg = typeof errOrMsg === 'string'
+      ? errOrMsg
+      : (errOrMsg?.message || String(errOrMsg || 'unknown error'));
+    const stack = (errOrMsg && typeof errOrMsg === 'object' && errOrMsg.stack)
+      ? String(errOrMsg.stack).split('\n').slice(0, 4).join(' | ')
+      : '';
+    errorsLog.push({
+      ts: tsNow(),
+      kind,
+      message: extra ? `${msg} (${extra})` : msg,
+      stack,
+    });
+    if (errorsLog.length > 40) errorsLog.shift();
+    if (open) render();
+  }
+
+  if (typeof window !== 'undefined' && !window.__ueueErrHooked) {
+    window.__ueueErrHooked = true;
+    window.addEventListener('error', (ev) => {
+      const loc = ev.filename ? `${ev.filename.split('/').pop()}:${ev.lineno}:${ev.colno}` : '';
+      recordError('error', ev.error || ev.message || 'Script error', loc);
+    });
+    window.addEventListener('unhandledrejection', (ev) => {
+      recordError('rejection', ev.reason || 'Unhandled promise rejection');
+    });
+  }
+
+  async function refreshLocksSnapshot() {
+    if (typeof navigator === 'undefined' || !navigator.locks?.query) {
+      locksSnapshot = { supported: false, held: [], pending: [] };
+      return locksSnapshot;
+    }
+    try {
+      const q = await navigator.locks.query();
+      locksSnapshot = {
+        supported: true,
+        held: (q.held || []).map(l => `${l.name} (${l.mode})`),
+        pending: (q.pending || []).map(l => `${l.name} (${l.mode})`),
+      };
+    } catch (err) {
+      locksSnapshot = { supported: true, error: err?.message || String(err), held: [], pending: [] };
+    }
+    return locksSnapshot;
+  }
+
+  async function copyText(text, btn = null, label = '') {
+    let ok = false;
+    try {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    } catch {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.cssText = 'position:fixed;opacity:0;left:-9999px;';
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand('copy');
+        ta.remove();
+      } catch {}
+    }
+    if (btn) {
+      const prev = btn.textContent;
+      btn.textContent = ok ? 'Copied ✓' : 'Copy failed';
+      setTimeout(() => { btn.textContent = prev; }, 1200);
+    }
+    if (label) {
+      lastNotice = ok ? `Copied ${label} (${text.length} chars)` : `Failed to copy ${label}`;
+      render();
+    }
+    return ok;
+  }
+
+  function collectInfraLines() {
+    const lines = [];
+    const verLine = [
+      buildTime ? `version: ${buildTime}` : '',
+      `sha: ${codeFingerprint}${expectedFingerprint && codeFingerprint !== expectedFingerprint ? ` (STALE! expected ${expectedFingerprint})` : ''}`,
+      buildCommit ? `commit: ${buildCommit}` : '',
+      upstreamFingerprint && upstreamFingerprint !== expectedFingerprint ? `deploying: ${upstreamFingerprint}` : '',
+    ].filter(Boolean).join(' · ');
+    lines.push(`url: ${location.href}`);
+    lines.push(`build: ${verLine}`);
+    lines.push(`env: online=${navigator.onLine} · vis=${document.visibilityState} · viewport=${window.innerWidth}x${window.innerHeight}`);
+    lines.push(`ua: ${navigator.userAgent}`);
+
+    // SSR & DOM state
+    const heroEl = document.getElementById('entityHero');
+    const propsEl = document.getElementById('propertiesSlot');
+    const seriesEl = document.getElementById('seriesSlot');
+    const trackEl = document.getElementById('backendDetailsContainer');
+    lines.push(`dom: hasEntity=${document.documentElement.getAttribute('data-has-entity') || '0'} · ssrHeroQid=${heroEl?.getAttribute('data-qid') || '-'} · currentEntity=${window.currentEntity?.id || '-'} · pendingQid=${window._pendingEntityQid || '-'}`);
+    lines.push(`slots-dom: tracking=${trackEl ? trackEl.innerHTML.length + 'B' : 'missing'} · props=${propsEl ? propsEl.innerHTML.length + 'B' : 'missing'} · series=${seriesEl ? seriesEl.innerHTML.length + 'B' : 'missing'}`);
+
+    // Auth & Pipe (redacted — never includes token values)
+    let hasLogin = false, tvdbKeySet = false, tvdbDisabled = false;
+    try {
+      hasLogin = localStorage.getItem('ueue.hasLogin') === '1';
+      tvdbKeySet = Boolean((localStorage.getItem('ueue.tvdbKey') || '').trim());
+      tvdbDisabled = localStorage.getItem('ueue.tvdbDisabled') === '1';
+    } catch {}
+    const login = window.currentLogin;
+    const expMin = login?.expiresAt ? Math.round((login.expiresAt - Date.now()) / 60000) : null;
+    const pipeMode = window.yew?.wisp?.getGitTransportMode?.() || 'cors';
+    const wispUrl = window.yew?.wisp?.getWispUrl?.() || '-';
+    lines.push(`auth: hasLogin=${hasLogin} · loaded=${Boolean(login?.token)} · type=${login?.authType || '-'} · user=${login?.user?.login || '-'} · storage=${login?.storage || '-'} · expIn=${expMin != null ? expMin + 'm' : 'n/a'} · hasRefresh=${Boolean(login?.refreshToken)}${window._lastLoginError ? ` · ERR=${window._lastLoginError}` : ''}`);
+    lines.push(`pipe: mode=${pipeMode} · wisp=${wispUrl} · tvdb=${tvdbKeySet ? (tvdbDisabled ? 'disabled' : 'on') : 'none'}`);
+
+    // Backend & Repos
+    const mediaCount = Object.keys(window.backendData?.media || {}).length;
+    const queueCount = (window.backendData?.meta?.queues || []).length;
+    lines.push(`backend: state=${window._backendLoadState || '-'} · media=${mediaCount} · queues=${queueCount}${window._lastBackendLoadError ? ` · ERR=${window._lastBackendLoadError}` : ''}`);
+    const mounted = window.gitSync?.getMountedRepos?.() || [];
+    const statuses = window.gitSync?.getRepoStatuses?.() || {};
+    if (mounted.length) {
+      for (const r of mounted) {
+        const st = statuses[r.slug];
+        lines.push(`repo[${r.slug}]: mode=${r.mode || 'rw'} · state=${st?.state || '-'} · msg=${st?.message || '-'}${st?.error ? ` · ERR=${st.error}` : ''}`);
+      }
+    } else {
+      lines.push(`repos: (none mounted)`);
+    }
+    if (locksSnapshot) {
+      lines.push(`locks: held=[${(locksSnapshot.held || []).join(', ')}] · pending=[${(locksSnapshot.pending || []).join(', ')}]${locksSnapshot.error ? ` · ERR=${locksSnapshot.error}` : ''}`);
+    }
+    if (cacheStats) {
+      lines.push(`caches: wikidataCache=${cacheStats.wd.count}(${formatBytes(cacheStats.wd.bytes)}) · yewSwrCache=${cacheStats.swr.count}(${formatBytes(cacheStats.swr.bytes)})`);
+    }
+    return lines;
+  }
+
+  async function buildFullDiagnosticReport() {
+    await refreshLocksSnapshot();
+    const infra = collectInfraLines();
+    const navEntry = performance.getEntriesByType?.('navigation')?.[0];
+    const ttfbMs = navEntry ? Math.round(navEntry.responseStart) : null;
+    const bootMarks = Array.isArray(window.__ueueMarks) ? window.__ueueMarks : [];
+    const bootLine = [
+      ttfbMs != null ? `ttfb=${ttfbMs}ms` : '',
+      ...bootMarks.map(([k, ms, d]) => `${k}=${ms}ms${d ? `(${d})` : ''}`),
+    ].filter(Boolean).join(' -> ');
+    const slotLines = Array.from(slots.entries()).map(([name, s]) => {
+      const info = [s.status, s.source, s.endpoints, typeof s.durationMs === 'number' ? `${s.durationMs}ms` : '', s.detail]
+        .filter(Boolean).join(' · ');
+      return `  ${name}: ${info}`;
+    });
+    const healthLines = (sparql?.getHealth?.() || []).map(h => {
+      const state = h.coolingMs > 0
+        ? `COOLING (${Math.ceil(h.coolingMs / 1000)}s) — ${h.last?.error || ''}`
+        : h.last ? (h.last.ok ? `OK (${h.last.durationMs}ms)` : `ERR (${h.last.error})`) : 'idle';
+      return `  ${h.id}: ${state}`;
+    });
+    const errLines = errorsLog.map(e => `  [${e.ts}] (${e.kind}) ${e.message}${e.stack ? ` :: ${e.stack}` : ''}`);
+    const opLines = opsLog.map(o => `  [${o.ts}] ${o.line}`);
+    const gitText = (document.getElementById('gitLogContent')?.textContent || '').trim();
+    const sections = [
+      '=== UEUE DIAGNOSTICS ===',
+      ...infra,
+      '',
+      `=== BOOT TIMELINE ===`,
+      bootLine || '(none)',
+      '',
+      `=== PAGE SLOTS ===`,
+      ...(slotLines.length ? slotLines : ['  (none)']),
+      '',
+      `=== SPARQL ENDPOINTS ===`,
+      ...(healthLines.length ? healthLines : ['  (none)']),
+      '',
+      `=== JS ERRORS / REJECTIONS (${errLines.length}) ===`,
+      ...(errLines.length ? errLines : ['  (none)']),
+      '',
+      `=== OPERATIONS LOG (${opLines.length}) ===`,
+      ...(opLines.length ? opLines : ['  (none)']),
+      '',
+      `=== GIT OPERATIONS LOG ===`,
+      gitText || '(empty)',
+    ];
+    return sections.join('\n');
+  }
 
   async function refreshCacheStats() {
     const [wd, swr] = await Promise.all([
@@ -270,7 +453,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
 
   container.addEventListener('toggle', () => {
     open = container.open;
-    if (open) refreshCacheStats();
+    if (open) { refreshCacheStats(); refreshLocksSnapshot().then(render); }
     try {
       const u = new URL(location.href);
       if (u.searchParams.has('debug')) {
@@ -283,12 +466,31 @@ export function initDebugHud({ sparql, onEvent = null }) {
 
   const isSettingsPage = typeof location !== 'undefined' && /\/settings\.html$/i.test(location.pathname);
 
+  function ensureGitLogCopyButton() {
+    const gitLog = document.getElementById('gitLog');
+    const sum = gitLog?.querySelector('summary');
+    if (!sum || sum.querySelector('[data-act="copy-git-log"]')) return;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.setAttribute('data-act', 'copy-git-log');
+    btn.textContent = 'Copy';
+    btn.style.cssText = 'margin-left:8px;font-size:11px;padding:1px 6px;';
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const txt = (document.getElementById('gitLogContent')?.textContent || '').trim() || '(empty)';
+      copyText(txt, btn);
+    });
+    sum.appendChild(btn);
+  }
+
   function mount() {
     const footer = document.querySelector('footer.git-info') || document.body;
     footer.querySelector('.ssr-freshness-note')?.remove();
     // On dedicated settings.html, only mount the subtle version colophon (settings & git log live in the page cards).
     // On entity/list pages, mount the colophon first and the collapsed `debug` drawer cleanly beneath it.
     if (!colophonEl.parentNode) footer.append(colophonEl);
+    ensureGitLogCopyButton();
     const showDrawer = !isSettingsPage;
     if (showDrawer && !container.parentNode) {
       footer.append(container);
@@ -297,7 +499,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
     }
     render();
     computeCodeFingerprint();
-    if (showDrawer && open) refreshCacheStats();
+    if (showDrawer && open) { refreshCacheStats(); refreshLocksSnapshot().then(render); }
   }
 
   let verifiedReposCheck = null; // { ok, verified, blockers, checkedAt }
@@ -331,7 +533,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
     const diagToggleHtml = !isSettingsPage
       ? `<span style="margin:0 4px;">//</span><button type="button" class="btn-ghost" data-act="toggle-debug" title="${open ? 'Hide diagnostics' : 'Show diagnostics'}" aria-label="Toggle diagnostics" style="padding:1px 4px;${open ? 'color:var(--accent);' : ''}">${diagIcon}</button>`
       : '';
-    summaryEl.innerHTML = `<span class="small-id" style="letter-spacing:0.06em;">debug</span>${staleWarn}`;
+    summaryEl.innerHTML = `<span class="small-id" style="letter-spacing:0.06em;">debug</span>${staleWarn} <button type="button" data-act="copy-all-diag" style="margin-left:8px;font-weight:500;">Copy ALL Diagnostics</button>`;
     colophonEl.innerHTML = (codeFingerprint && codeFingerprint !== '…')
       ? `<span title="Build timestamp, live JS SHA-256 roll-up, and git commit">${versionPartsHtml}</span> <button type="button" class="btn-ghost" data-act="copy-code" title="Copy version info" aria-label="Copy version info" style="padding:1px 4px;margin-left:2px;">${copyIcon}</button>${diagToggleHtml}${deployLine}${staleLine}`
       : '';
@@ -366,6 +568,8 @@ export function initDebugHud({ sparql, onEvent = null }) {
 
     const toolsBar = `
       <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;">
+        <button type="button" data-act="copy-all-diag" style="font-weight:600;border-color:var(--accent);color:var(--accent);">📋 Copy ALL Diagnostics</button>
+        <button type="button" data-act="refresh-diag" title="Refresh caches & cross-tab locks snapshot">↻ Refresh</button>
         <label style="cursor:pointer;"><input type="checkbox" data-act="inline-debug" ${inlineDebug ? 'checked' : ''}> Show inline debug info</label>
         <label style="cursor:pointer;"><input type="checkbox" data-act="eruda" ${erudaOn ? 'checked' : ''}> Eruda on load</label>
         <button type="button" data-act="reload-assets" title="Force browser to re-fetch all JS/HTML assets">↻ Reload Assets</button>
@@ -421,37 +625,92 @@ export function initDebugHud({ sparql, onEvent = null }) {
       ...bootMarks.map(([k, ms, d]) => `${k}=${ms}ms${d ? `(${d})` : ''}`),
     ].filter(Boolean).join(' → ');
 
+    const escHtml = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const infraLines = collectInfraLines();
+    const errPreText = errorsLog.map(e => `[${e.ts}] (${e.kind}) ${e.message}${e.stack ? `\n  ${e.stack}` : ''}`).join('\n');
+
     hudTop.innerHTML = `
       ${toolsBar}
-      ${lastNotice ? `<div style="margin-top:6px;color:#0a0;">${lastNotice}</div>` : ''}
+      ${lastNotice ? `<div style="margin-top:6px;color:#0a0;">${escHtml(lastNotice)}</div>` : ''}
+      <div style="margin-top:8px;">
+        <strong>System / Auth / Pipe / Repos / Locks</strong>
+        <button type="button" data-act="copy-sec" data-sec="infra" style="margin-left:6px;font-size:11px;padding:1px 6px;">Copy</button>
+        <pre style="max-height:160px;overflow:auto;margin:4px 0 0;white-space:pre-wrap;font-size:11px;opacity:0.9;">${escHtml(infraLines.join('\n'))}</pre>
+      </div>
       ${cacheSection}
       <div style="margin-top:8px;">
         <strong>Config:</strong> hierarchy=${ver} · online=${navigator.onLine}
       </div>
-      ${bootLine ? `<div style="margin-top:6px;"><strong>Boot Timeline:</strong> <span class="small-id">${bootLine}</span></div>` : ''}
+      ${bootLine ? `<div style="margin-top:6px;"><strong>Boot Timeline:</strong> <button type="button" data-act="copy-sec" data-sec="boot" style="margin-left:4px;font-size:11px;padding:1px 6px;">Copy</button><br><span class="small-id">${escHtml(bootLine)}</span></div>` : ''}
       <div style="margin-top:6px;">
-        <strong>Page Slots:</strong>
+        <strong>Page Slots:</strong> <button type="button" data-act="copy-sec" data-sec="slots" style="margin-left:4px;font-size:11px;padding:1px 6px;">Copy</button>
         <table style="width:100%;border-collapse:collapse;margin-top:2px;">${slotRows}</table>
       </div>
       <div style="margin-top:6px;">
-        <strong>SPARQL Endpoints:</strong>
+        <strong>SPARQL Endpoints:</strong> <button type="button" data-act="copy-sec" data-sec="sparql" style="margin-left:4px;font-size:11px;padding:1px 6px;">Copy</button>
         <table style="width:100%;border-collapse:collapse;margin-top:2px;">${healthRows}</table>
       </div>
+      <details data-act="errlog" style="margin-top:6px;" ${errorsLog.length ? 'open' : ''}>
+        <summary><strong style="${errorsLog.length ? 'color:var(--error-color, #e06c75);' : ''}">JS Errors / Rejections (${errorsLog.length})</strong> <button type="button" data-act="copy-sec" data-sec="errors" style="margin-left:4px;font-size:11px;padding:1px 6px;">Copy</button> <button type="button" data-act="clear-errors" style="font-size:11px;padding:1px 6px;">Clear</button></summary>
+        <pre style="max-height:150px;overflow:auto;margin:4px 0 0;white-space:pre-wrap;font-size:11px;color:var(--error-color, #e06c75);">${escHtml(errPreText || '(no JS errors captured)')}</pre>
+      </details>
       <details data-act="wdlog" style="margin-top:6px;" ${wdLogOpen ? 'open' : ''}>
-        <summary><strong>Wikidata Operations Log (${opsLog.length})</strong> <button type="button" data-act="clear-log">Clear</button></summary>
-        <pre style="max-height:180px;overflow:auto;margin:4px 0 0;white-space:pre-wrap;font-size:11px;">${opsLog.map(o => `[${o.ts}] ${o.line}`).join('\n') || '(no ops yet)'}</pre>
+        <summary><strong>Operations Log (${opsLog.length})</strong> <button type="button" data-act="copy-sec" data-sec="ops" style="margin-left:4px;font-size:11px;padding:1px 6px;">Copy</button> <button type="button" data-act="clear-log" style="font-size:11px;padding:1px 6px;">Clear</button></summary>
+        <pre style="max-height:180px;overflow:auto;margin:4px 0 0;white-space:pre-wrap;font-size:11px;">${escHtml(opsLog.map(o => `[${o.ts}] ${o.line}`).join('\n') || '(no ops yet)')}</pre>
       </details>
     `;
+    ensureGitLogCopyButton();
     bindEvents();
   }
 
   function bindEvents() {
+    container.querySelectorAll('[data-act="copy-all-diag"]').forEach(btn => btn.addEventListener('click', async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const report = await buildFullDiagnosticReport();
+      await copyText(report, btn, 'ALL diagnostics');
+    }));
+    container.querySelector('[data-act="refresh-diag"]')?.addEventListener('click', async () => {
+      await Promise.all([refreshCacheStats(), refreshLocksSnapshot()]);
+      render();
+    });
+    container.querySelectorAll('[data-act="copy-sec"]').forEach(btn => btn.addEventListener('click', async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const sec = btn.getAttribute('data-sec');
+      let txt = '';
+      if (sec === 'infra') {
+        await refreshLocksSnapshot();
+        txt = collectInfraLines().join('\n');
+      } else if (sec === 'boot') {
+        const navEntry = performance.getEntriesByType?.('navigation')?.[0];
+        const ttfbMs = navEntry ? Math.round(navEntry.responseStart) : null;
+        const bootMarks = Array.isArray(window.__ueueMarks) ? window.__ueueMarks : [];
+        txt = [ttfbMs != null ? `ttfb=${ttfbMs}ms` : '', ...bootMarks.map(([k, ms, d]) => `${k}=${ms}ms${d ? `(${d})` : ''}`)].filter(Boolean).join(' -> ');
+      } else if (sec === 'slots') {
+        txt = Array.from(slots.entries()).map(([n, s]) => `${n}: ${[s.status, s.source, s.endpoints, typeof s.durationMs === 'number' ? `${s.durationMs}ms` : '', s.detail].filter(Boolean).join(' · ')}`).join('\n') || '(none)';
+      } else if (sec === 'sparql') {
+        txt = (sparql?.getHealth?.() || []).map(h => `${h.id}: ${h.coolingMs > 0 ? `COOLING (${Math.ceil(h.coolingMs / 1000)}s)` : h.last ? (h.last.ok ? `OK (${h.last.durationMs}ms)` : `ERR (${h.last.error})`) : 'idle'}`).join('\n') || '(none)';
+      } else if (sec === 'errors') {
+        txt = errorsLog.map(er => `[${er.ts}] (${er.kind}) ${er.message}${er.stack ? ` :: ${er.stack}` : ''}`).join('\n') || '(none)';
+      } else if (sec === 'ops') {
+        txt = opsLog.map(o => `[${o.ts}] ${o.line}`).join('\n') || '(none)';
+      }
+      await copyText(txt, btn);
+    }));
+    container.querySelector('[data-act="clear-errors"]')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      errorsLog.length = 0;
+      render();
+    });
     container.querySelector('[data-act="wdlog"]')?.addEventListener('toggle', (e) => {
       wdLogOpen = e.target.open;
       writeBool(WDLOG_KEY, wdLogOpen);
     });
     container.querySelector('[data-act="clear-log"]')?.addEventListener('click', (e) => {
       e.preventDefault();
+      e.stopPropagation();
       opsLog.length = 0;
       render();
     });
@@ -672,9 +931,10 @@ export function initDebugHud({ sparql, onEvent = null }) {
     },
     logOp(line) {
       opsLog.push({ ts: tsNow(), line });
-      if (opsLog.length > 60) opsLog.shift();
+      if (opsLog.length > 150) opsLog.shift();
       render();
     },
+    recordError,
     isInlineDebugEnabled() {
       return inlineDebug;
     },

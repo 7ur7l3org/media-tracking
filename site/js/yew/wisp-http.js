@@ -92,18 +92,40 @@ async function getClient(wispUrl = getWispUrl()) {
  * End-to-end encrypted fetch() through Wisp + Epoxy-TLS (rustls in WASM).
  */
 export async function wispFetch(url, options = {}, wispUrl = getWispUrl(), timeoutMs = 20000) {
+  const t0 = Date.now();
+  const method = (options?.method || 'GET').toUpperCase();
+  let shortTarget = url;
+  try { const u = new URL(url); shortTarget = `${u.host}${u.pathname}`; } catch {}
+  const dbg = typeof window !== 'undefined' ? window.yew?.debug : null;
+  dbg?.logOp?.(`WISP ${method} ${shortTarget} via ${wispUrl}`);
   const withTimeout = (p) => Promise.race([
     p,
     new Promise((_, rej) => setTimeout(() => rej(new Error(`Wisp request timed out after ${Math.round(timeoutMs / 1000)}s`)), timeoutMs)),
   ]);
   const client = await withTimeout(getClient(wispUrl));
   try {
-    return await withTimeout(client.fetch(url, options));
+    const res = await withTimeout(client.fetch(url, options));
+    const ms = Date.now() - t0;
+    dbg?.logOp?.(`WISP ${method} ${shortTarget} -> ${res.status} (${ms}ms)`);
+    dbg?.recordSlot?.('wisp', { status: 'ok', durationMs: ms, detail: `${res.status} ${shortTarget}` });
+    return res;
   } catch (err) {
+    dbg?.logOp?.(`WISP retry ${method} ${shortTarget}: ${err?.message || err}`);
     // WebSocket may have been closed due to idle timeout; retry once with a fresh client
     resetClient();
-    const retryClient = await withTimeout(getClient(wispUrl));
-    return await withTimeout(retryClient.fetch(url, options));
+    try {
+      const retryClient = await withTimeout(getClient(wispUrl));
+      const res = await withTimeout(retryClient.fetch(url, options));
+      const ms = Date.now() - t0;
+      dbg?.logOp?.(`WISP ${method} ${shortTarget} -> ${res.status} (${ms}ms, retry)`);
+      dbg?.recordSlot?.('wisp', { status: 'ok', durationMs: ms, detail: `${res.status} ${shortTarget} (retry)` });
+      return res;
+    } catch (err2) {
+      const ms = Date.now() - t0;
+      dbg?.logOp?.(`WISP ERR ${method} ${shortTarget} (${ms}ms): ${err2?.message || err2}`);
+      dbg?.recordSlot?.('wisp', { status: 'error', durationMs: ms, detail: `${shortTarget}: ${err2?.message || err2}` });
+      throw err2;
+    }
   }
 }
 

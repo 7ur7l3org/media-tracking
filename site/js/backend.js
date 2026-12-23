@@ -125,6 +125,11 @@ async function loadBackendData() {
   backendData = fallbackMergeRepos(repoDocs);
   window.backendData = backendData;
   window._backendLoadState = 'done';
+  const itemCount = Object.keys(backendData?.media || {}).length;
+  window.yew?.debug?.recordSlot?.('backend', {
+    status: loadErrors.length ? 'degraded' : 'ok',
+    detail: `${repoDocs.length}/${repos.length} repos · ${itemCount} items${loadErrors.length ? ` · ERR: ${window._lastBackendLoadError}` : ''}`,
+  });
   return backendData;
 }
 

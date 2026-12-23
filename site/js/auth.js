@@ -142,6 +142,8 @@ async function getLogin(opts = {}) {
     window.yew?.githubAuth?.refreshAccessToken
   ) {
     try {
+      const t0 = Date.now();
+      window.yew?.debug?.logOp?.('AUTH refreshing GitHub App token…');
       if (!_refreshInFlight) {
         _refreshInFlight = Promise.race([
           window.yew.githubAuth.refreshAccessToken(login.refreshToken),
@@ -157,10 +159,15 @@ async function getLogin(opts = {}) {
         refreshExpiresAt: fresh.refreshExpiresAt,
       };
       await saveLogin(updated);
+      const ms = Date.now() - t0;
+      window.yew?.debug?.logOp?.(`AUTH token refreshed (${ms}ms)`);
+      window.yew?.debug?.recordSlot?.('auth', { status: 'refreshed', durationMs: ms, detail: updated.user?.login || updated.authType });
       return updated;
     } catch (err) {
       const msg = err?.message || String(err);
       console.warn("GitHub App token refresh failed:", msg);
+      window.yew?.debug?.logOp?.(`AUTH refresh ERR: ${msg}`);
+      window.yew?.debug?.recordSlot?.('auth', { status: 'error', detail: msg });
       if (typeof updateGitSyncStatus === "function") {
         updateGitSyncStatus(`GitHub token refresh failed (${msg})`, true);
       }
