@@ -132,6 +132,28 @@ async function fetchPublicCover(entity, fetchJson, depth = 0, visited = new Set(
     }
   }
 
+  // 0.5. Zero-key Cinemeta / Metahub (posters + widescreen backdrops for films & TV by IMDb P345)
+  if (p345 && /^tt\d+$/i.test(p345)) {
+    const kinds = (p4835 || p8600) ? ['series', 'movie'] : ['movie', 'series'];
+    for (const kind of kinds) {
+      try {
+        const json = await fetchJson(`https://v3-cinemeta.strem.io/meta/${kind}/${encodeURIComponent(p345)}.json`);
+        const meta = json?.meta;
+        if (!meta) continue;
+        const rawPoster = meta.poster || '';
+        const bg = meta.background || '';
+        if (!rawPoster && !bg) continue;
+        const poster = rawPoster ? rawPoster.replace('/poster/small/', '/poster/medium/') : bg;
+        return {
+          url: poster,
+          backgroundUrl: bg || undefined,
+          source: 'cinemeta',
+          sourceUrl: `https://www.imdb.com/title/${encodeURIComponent(p345)}/`,
+        };
+      } catch {}
+    }
+  }
+
   // 1. enwiki pageimage, then up to 4 other *wiki sitelinks in parallel (preferred over Commons P154 logo!)
   const sitelinks = entity?.sitelinks || {};
   const tryWikiSummary = async (wikiKey) => {

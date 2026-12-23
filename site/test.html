@@ -167,7 +167,7 @@
         ]);
         const entKey = Object.keys(entRes.entities || {})[0];
         const ent = entRes.entities?.[entKey];
-        const art = ent ? await coverArt.resolve(ent, '').catch(() => null) : null;
+        const art = ent ? await coverArt.resolveCover(ent, {}).catch(() => null) : null;
         const label = ent?.labels?.en?.value || ent?.labels?.mul?.value || c.qid;
         const trees = h.structure.trees.map(t =>
           t.type === 'hierarchy' ? `${t.root}:${t.edges.length}e` : `flat:${t.members.length}m`
