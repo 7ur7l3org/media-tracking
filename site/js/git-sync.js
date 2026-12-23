@@ -979,7 +979,7 @@ window.gitSync = {
   verifyAllBranchesOnRemote,
   clearLocalRepo,
   logOp: logGitOperation,
-  fs,
+  get fs() { return getLazyFs(); },
   pfs,
   REPOS_ROOT,
 };
