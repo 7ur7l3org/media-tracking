@@ -6,15 +6,15 @@
 /* global LightningFS, git, GitHttp, importScripts */
 
 importScripts(
-  '/external/@isomorphic-git_lightning-fs@4.6.1_dist_lightning-fs.min.js'
+  '/external/@isomorphic-git_lightning-fs@4.10.5_dist_lightning-fs.min.js'
 );
 
 let gitLoaded = false;
 function ensureGitLoaded() {
   if (gitLoaded) return;
   importScripts(
-    '/external/isomorphic-git@1.30.1_index.umd.min.js',
-    '/external/isomorphic-git@1.30.1_http_web_index.umd.js'
+    '/external/isomorphic-git@1.45.16_index.umd.min.js',
+    '/external/isomorphic-git@1.45.16_http_web_index.umd.js'
   );
   gitLoaded = true;
 }
