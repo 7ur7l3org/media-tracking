@@ -731,7 +731,7 @@ async function navigateFromUrl() {
             )).slice(0, 200);
             if (shownQids.length) qs.set('exclude', shownQids.join(','));
           }
-          const res = await fetch(`/api/yew/home?${qs.toString()}`);
+          const res = await fetch(`/api/yew/home?${qs.toString()}`, { cache: 'no-store' });
           if (!res.ok) {
             let errDetail = `HTTP ${res.status}`;
             try { const ej = await res.json(); if (ej?.error) errDetail = ej.error; } catch {}
@@ -1147,7 +1147,7 @@ async function navigateFromUrl() {
           if (genreList.length) qs.set('genres', genreList.join(','));
           if (prevMonth) qs.set('prevMonth', prevMonth);
           if (bucketMode) qs.set('bucketMode', bucketMode);
-          const res = await fetch(`/api/yew/home?${qs.toString()}`);
+          const res = await fetch(`/api/yew/home?${qs.toString()}`, { cache: 'no-store' });
           if (!res.ok) {
             let errDetail = `HTTP ${res.status}`;
             try { const ej = await res.json(); if (ej?.error) errDetail = ej.error; } catch {}

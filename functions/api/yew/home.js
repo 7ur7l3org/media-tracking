@@ -79,7 +79,7 @@ export async function onRequestGet(context) {
         lastMonth,
         bucketMode: usedMode,
         html,
-      }, { headers: { 'Cache-Control': `public, max-age=${ttl}`, 'X-Yew-Cache-Tier': res._cacheTier || 'MISS' } });
+      }, { headers: { 'Cache-Control': 'no-store', 'X-Yew-Cache-Tier': res._cacheTier || 'MISS' } });
     }
 
     if (section === 'ontology-tree') {
@@ -142,7 +142,7 @@ export async function onRequestGet(context) {
         sinceLabel: timeline.sinceLabel || '',
         blockCount: (timeline.blocks || []).length,
         blocksHtml,
-      }, { headers: { 'Cache-Control': excludeQids ? 'private, max-age=300' : `public, max-age=${ttl}`, 'X-Yew-Cache-Tier': tiers } });
+      }, { headers: { 'Cache-Control': 'no-store', 'X-Yew-Cache-Tier': tiers } });
     }
 
     if (section === 'new') {
