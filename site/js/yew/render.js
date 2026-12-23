@@ -124,8 +124,8 @@ export function renderArtBadgeHtml(cover) {
   const slugPart = viaLabel
     ? viaLabel.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
     : '';
-  const parentHref = viaQid ? (slugPart ? `/${slugPart}.${viaQid}` : `/${viaQid}`) : '';
-  const viaDisplay = slugPart || viaLabel || viaQid;
+  const parentHref = cover?.viaPath || (viaQid ? (slugPart ? `/${slugPart}.${viaQid}` : `/${viaQid}`) : '');
+  const viaDisplay = parentHref ? parentHref.replace(/^\//, '') : (viaLabel || viaQid);
 
   const topLine = `<a href="${escHtml(bgUrl)}" target="_blank" rel="noopener" title="Open raw cover art (${escHtml(rawSrc)})">art: ${escHtml(prettySrc)} ↗</a>`;
   const parentLine = (viaRel && viaQid)

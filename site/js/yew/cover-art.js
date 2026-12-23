@@ -7,6 +7,8 @@
 //   3. On-demand TV gap-fillers (entity pages only): TVmaze (P8600/P4835/P345) -> optional user-key TVDB v4
 //   4. Fallbacks: Wikimedia Commons P18/P154 -> parent walk (P4908/P179/P361) / typographic card on Home
 
+import { buildEntitySlug, formatEntityPath } from './router.js';
+
 function commonsFileUrl(fileName, width = 600) {
   const clean = fileName.replace(/^File:/i, '').replace(/ /g, '_');
   const base = `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(clean)}`;
@@ -369,13 +371,23 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
             const parentLabel = parentEntity?.labels?.en?.value
               || Object.values(parentEntity?.labels || {})[0]?.value
               || '';
+            const parentYear = (() => {
+              for (const pid of ['P577', 'P580', 'P571']) {
+                const t = parentEntity?.claims?.[pid]?.[0]?.mainsnak?.datavalue?.value?.time;
+                const m = typeof t === 'string' && t.match(/^[+-]?(\d{4})/);
+                if (m) return m[1];
+              }
+              return '';
+            })();
             const viaLabel = parentHit.viaLabel || parentLabel;
+            const viaPath = parentHit.viaPath || formatEntityPath(viaQid, { slug: buildEntitySlug(viaLabel, parentYear) });
             const baseSource = String(parentHit.source || '').replace(/\s*\(via [^)]+\)/i, '');
             const inherited = {
               ...parentHit,
               viaDepth: hopDepth,
               viaQid,
               viaLabel,
+              viaPath,
               viaRel: relLabel,
               source: `${baseSource} (via ${relLabel} ${viaQid})`,
             };
@@ -474,7 +486,7 @@ export async function resolvePublicCover(entity, { transport } = {}) {
     backgroundUrl: hit.backgroundUrl || undefined,
     source: hit.source || 'public',
     sourceUrl: hit.sourceUrl || (hit.pageTitle ? `https://${(hit.source || 'enwiki').replace(/wiki$/, '')}.wikipedia.org/wiki/${encodeURIComponent(hit.pageTitle.replace(/ /g, '_'))}` : undefined),
-    ...(hit.viaQid ? { viaQid: hit.viaQid, viaLabel: hit.viaLabel || '', viaRel: hit.viaRel || 'parent' } : {}),
+    ...(hit.viaQid ? { viaQid: hit.viaQid, viaLabel: hit.viaLabel || '', viaPath: hit.viaPath || '', viaRel: hit.viaRel || 'parent' } : {}),
   };
 }
 
