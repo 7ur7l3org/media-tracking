@@ -332,7 +332,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
         const tx = db.transaction(storeName, 'readonly');
         const st = tx.objectStore(storeName);
         const cntReq = st.count();
-        const sbReq = st.get('!superblock');
+        const sbReq = st.get('!root');
         let count = 0, sbBytes = 0;
         cntReq.onsuccess = () => { count = cntReq.result || 0; };
         sbReq.onsuccess = () => {

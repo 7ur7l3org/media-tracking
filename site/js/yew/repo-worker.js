@@ -1182,6 +1182,11 @@ self.onconnect = (event) => {
 
       if (method === 'disconnect') {
         ports.delete(port);
+        if (ports.size === 0) {
+          // Immediately release LightningFS's internal navigator.locks("repoFS_lock") so a reloading tab
+          // never waits ~500ms for Chrome's worker teardown grace period!
+          try { await pfs._deactivate?.(); } catch {}
+        }
         reply(true, { ok: true });
         return;
       }
