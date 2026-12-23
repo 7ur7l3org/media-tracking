@@ -583,6 +583,224 @@
       b.addEventListener('click', () => compareArt(b.getAttribute('data-art-qid')));
     });
   </script>
+
+  <section style="margin:1.5rem 0;padding:1rem;border:1px solid var(--border,#555);border-radius:6px;">
+    <h3 style="margin-top:0;">Storage Backend Benchmark (3.8 MB JSON — isolated throwaway namespace)</h3>
+    <div class="test-bar">
+      <button id="runBenchBtn" type="button">▶ Run Storage Benchmark</button>
+      <button id="runDirBenchBtn" type="button">📂 Benchmark Real Folder (showDirectoryPicker)</button>
+      <button id="copyBenchBtn" type="button">📋 Copy Results</button>
+      <span id="benchStatus" class="small-id"></span>
+    </div>
+    <pre id="benchOut" style="white-space:pre-wrap;font-size:12px;margin:0.5rem 0 0;padding:0.65rem;background:var(--surface,#141416);border:1px solid var(--border,#444);border-radius:4px;min-height:3rem;">Click "Run Storage Benchmark" to compare LightningFS 4.10.5 vs Raw IndexedDB vs OPFS vs ZenFS (OPFS) vs showDirectoryPicker() on this device.</pre>
+  </section>
+
+  <script src="external/@isomorphic-git_lightning-fs@4.10.5_dist_lightning-fs.min.js" defer></script>
+  <script type="module">
+    const outEl = document.getElementById('benchOut');
+    const stEl = document.getElementById('benchStatus');
+    const lines = [];
+    const log = (line) => { lines.push(line); outEl.textContent = lines.join('\n'); };
+
+    function makePayload(targetBytes = 3_800_000) {
+      const sample = '{"meta":{"title":"Sample Movie","description":"2026 film"},"consumptions":[{"when":"2026-12-22T23:00:00.000Z","note":"great"}],"queue-votes":{"watch":[{"when":"2026-12-20T10:00:00.000Z","note":""}]}}';
+      const count = Math.max(100, Math.floor(targetBytes / (sample.length + 45)));
+      const parts = [];
+      for (let i = 0; i < count; i++) parts.push(`"http://www.wikidata.org/entity/Q${10000 + i}":${sample}`);
+      return `{"media":{${parts.join(',')}},"meta":{"queues":["watch"]}}`;
+    }
+
+    async function benchRawIdb(payload) {
+      const dbName = 'ueue_bench_idb_v1';
+      await new Promise((r) => { const req = indexedDB.deleteDatabase(dbName); req.onsuccess = req.onerror = req.onblocked = () => r(); });
+      const openDb = () => new Promise((res, rej) => {
+        const req = indexedDB.open(dbName, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains('blobs')) db.createObjectStore('blobs');
+          if (!db.objectStoreNames.contains('qids')) db.createObjectStore('qids');
+        };
+        req.onsuccess = () => res(req.result);
+        req.onerror = () => rej(req.error);
+      });
+      const tw0 = performance.now();
+      let db = await openDb();
+      await new Promise((res, rej) => {
+        const tx = db.transaction(['blobs', 'qids'], 'readwrite');
+        tx.objectStore('blobs').put(payload, 'full');
+        tx.objectStore('qids').put({ title: 'American Dad!', consumptions: [{ when: '2026-12-22T00:00:00Z', note: 'hi' }] }, 'Q210311');
+        tx.oncomplete = () => res();
+        tx.onerror = () => rej(tx.error);
+      });
+      const writeMs = Math.round(performance.now() - tw0);
+      db.close();
+
+      // Cold reopen + full 3.8MB read
+      const tc0 = performance.now();
+      db = await openDb();
+      const got = await new Promise((res, rej) => {
+        const req = db.transaction('blobs', 'readonly').objectStore('blobs').get('full');
+        req.onsuccess = () => res(req.result);
+        req.onerror = () => rej(req.error);
+      });
+      const coldFullMs = Math.round(performance.now() - tc0);
+
+      // Single 1KB QID slice read
+      const tq0 = performance.now();
+      await new Promise((res, rej) => {
+        const req = db.transaction('qids', 'readonly').objectStore('qids').get('Q210311');
+        req.onsuccess = () => res(req.result);
+        req.onerror = () => rej(req.error);
+      });
+      const qidMs = (performance.now() - tq0).toFixed(1);
+      db.close();
+      await new Promise((r) => { const req = indexedDB.deleteDatabase(dbName); req.onsuccess = req.onerror = req.onblocked = () => r(); });
+      return `Raw IndexedDB        | write=${writeMs}ms | cold-read-3.8MB=${coldFullMs}ms | single-QID-get=${qidMs}ms (got=${Math.round((got?.length||0)/1024)}KB)`;
+    }
+
+    async function benchLightningFs(payload) {
+      if (typeof window.LightningFS !== 'function') return 'LightningFS 4.10.5   | NOT LOADED';
+      const dbName = 'ueue_bench_lfs_v1';
+      let lfs = new window.LightningFS(dbName, { wipe: true });
+      const tw0 = performance.now();
+      await lfs.promises.writeFile('/tracking.json', payload, 'utf8');
+      await lfs.promises._deactivate?.();
+      const writeMs = Math.round(performance.now() - tw0);
+
+      // Cold reopen + read
+      const tc0 = performance.now();
+      lfs = new window.LightningFS(dbName);
+      const got1 = await lfs.promises.readFile('/tracking.json', 'utf8');
+      const coldMs = Math.round(performance.now() - tc0);
+
+      // Warm read
+      const twr0 = performance.now();
+      const got2 = await lfs.promises.readFile('/tracking.json', 'utf8');
+      const warmMs = Math.round(performance.now() - twr0);
+      await lfs.promises._deactivate?.();
+      await new Promise((r) => { const req = indexedDB.deleteDatabase(dbName); req.onsuccess = req.onerror = req.onblocked = () => r(); });
+      return `LightningFS 4.10.5   | write=${writeMs}ms | cold-read-3.8MB=${coldMs}ms | warm-read=${warmMs}ms (got=${Math.round((got1?.length||0)/1024)}KB/${Math.round((got2?.length||0)/1024)}KB)`;
+    }
+
+    async function benchOpfs(payload) {
+      if (!navigator.storage?.getDirectory) return 'OPFS (native)        | UNSUPPORTED';
+      const root = await navigator.storage.getDirectory();
+      const dir = await root.getDirectoryHandle('ueue_bench_opfs', { create: true });
+      const tw0 = performance.now();
+      const fh = await dir.getFileHandle('tracking.json', { create: true });
+      const w = await fh.createWritable();
+      await w.write(payload);
+      await w.close();
+      const writeMs = Math.round(performance.now() - tw0);
+
+      const tc0 = performance.now();
+      const fh2 = await dir.getFileHandle('tracking.json');
+      const got1 = await (await fh2.getFile()).text();
+      const read1Ms = Math.round(performance.now() - tc0);
+
+      const twr0 = performance.now();
+      const got2 = await (await fh2.getFile()).text();
+      const read2Ms = Math.round(performance.now() - twr0);
+
+      try { await root.removeEntry('ueue_bench_opfs', { recursive: true }); } catch {}
+      return `OPFS (native)        | write=${writeMs}ms | read1-3.8MB=${read1Ms}ms | read2=${read2Ms}ms (got=${Math.round((got1?.length||0)/1024)}KB/${Math.round((got2?.length||0)/1024)}KB)`;
+    }
+
+    async function benchZenFsOpfs(payload) {
+      if (!navigator.storage?.getDirectory) return 'ZenFS (OPFS backend) | UNSUPPORTED (no OPFS)';
+      const tImp0 = performance.now();
+      try {
+        const [zenCore, zenDom] = await Promise.all([
+          import('https://esm.sh/@zenfs/core@2'),
+          import('https://esm.sh/@zenfs/dom@1'),
+        ]);
+        const impMs = Math.round(performance.now() - tImp0);
+        const root = await navigator.storage.getDirectory();
+        const dir = await root.getDirectoryHandle('ueue_bench_zenfs', { create: true });
+        const tm0 = performance.now();
+        await zenCore.configureSingle({ backend: zenDom.WebAccess, handle: dir });
+        const mountMs = Math.round(performance.now() - tm0);
+
+        const tw0 = performance.now();
+        await zenCore.promises.writeFile('/tracking.json', payload, 'utf8');
+        const writeMs = Math.round(performance.now() - tw0);
+
+        const tr1 = performance.now();
+        const got1 = await zenCore.promises.readFile('/tracking.json', 'utf8');
+        const read1Ms = Math.round(performance.now() - tr1);
+
+        const tr2 = performance.now();
+        await zenCore.promises.readFile('/tracking.json', 'utf8');
+        const read2Ms = Math.round(performance.now() - tr2);
+
+        try { await root.removeEntry('ueue_bench_zenfs', { recursive: true }); } catch {}
+        return `ZenFS (OPFS)         | import=${impMs}ms | mount=${mountMs}ms | write=${writeMs}ms | read1=${read1Ms}ms | read2=${read2Ms}ms (got=${Math.round((got1?.length||0)/1024)}KB)`;
+      } catch (err) {
+        return `ZenFS (OPFS)         | ERROR: ${err?.message || err}`;
+      }
+    }
+
+    document.getElementById('runBenchBtn')?.addEventListener('click', async () => {
+      lines.length = 0;
+      stEl.textContent = 'Running…';
+      log(`=== STORAGE BENCHMARK (${navigator.userAgent.match(/Chrome\/\S+/)?.[0] || 'browser'}) ===`);
+      log(`capabilities: OPFS=${Boolean(navigator.storage?.getDirectory)} · showDirectoryPicker=${typeof window.showDirectoryPicker === 'function'} · SharedWorker=${typeof SharedWorker === 'function'}`);
+      const tp0 = performance.now();
+      const payload = makePayload(3_800_000);
+      log(`payload: ${Math.round(payload.length / 1024)} KB generated in ${Math.round(performance.now() - tp0)}ms`);
+      log('');
+      for (const [label, fn] of [
+        ['Raw IndexedDB', () => benchRawIdb(payload)],
+        ['LightningFS 4.10.5', () => benchLightningFs(payload)],
+        ['OPFS', () => benchOpfs(payload)],
+        ['ZenFS (OPFS)', () => benchZenFsOpfs(payload)],
+      ]) {
+        stEl.textContent = `Running ${label}…`;
+        try { log(await fn()); } catch (e) { log(`${label} | ERROR: ${e?.message || e}`); }
+      }
+      stEl.textContent = 'Done';
+    });
+
+    document.getElementById('runDirBenchBtn')?.addEventListener('click', async () => {
+      if (typeof window.showDirectoryPicker !== 'function') {
+        log('showDirectoryPicker() | UNSUPPORTED in this browser');
+        return;
+      }
+      try {
+        stEl.textContent = 'Pick a scratch folder…';
+        const dir = await window.showDirectoryPicker({ mode: 'readwrite' });
+        const payload = makePayload(3_800_000);
+        const tw0 = performance.now();
+        const fh = await dir.getFileHandle('ueue-bench-tmp.json', { create: true });
+        const w = await fh.createWritable();
+        await w.write(payload);
+        await w.close();
+        const writeMs = Math.round(performance.now() - tw0);
+
+        const tr1 = performance.now();
+        const got1 = await (await fh.getFile()).text();
+        const read1Ms = Math.round(performance.now() - tr1);
+
+        const tr2 = performance.now();
+        await (await fh.getFile()).text();
+        const read2Ms = Math.round(performance.now() - tr2);
+
+        try { await dir.removeEntry('ueue-bench-tmp.json'); } catch {}
+        log(`showDirectoryPicker  | folder="${dir.name}" | write=${writeMs}ms | read1=${read1Ms}ms | read2=${read2Ms}ms (got=${Math.round((got1?.length||0)/1024)}KB)`);
+        stEl.textContent = 'Done';
+      } catch (err) {
+        log(`showDirectoryPicker  | ${err?.name === 'AbortError' ? 'cancelled' : 'ERROR: ' + (err?.message || err)}`);
+        stEl.textContent = '';
+      }
+    });
+
+    document.getElementById('copyBenchBtn')?.addEventListener('click', async (e) => {
+      const btn = e.target;
+      try { await navigator.clipboard.writeText(outEl.textContent); btn.textContent = 'Copied ✓'; }
+      catch { btn.textContent = 'Copy failed'; }
+      setTimeout(() => { btn.textContent = '📋 Copy Results'; }, 1200);
+    });
+  </script>
   <footer class="git-info"></footer>
 </body>
 </html>
