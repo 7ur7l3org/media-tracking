@@ -682,6 +682,17 @@ async function renderEntity(entity, qid, updateHistory = true) {
       heroSlot.innerHTML = headerHtml + refsBarHtml;
     } else {
       ssrHero.removeAttribute('data-ssr');
+      // If an older KV-cached SSR hero lacked .hero-year, hydrate it cleanly in place
+      if (dateBadge?.text && !ssrHero.querySelector('.hero-year')) {
+        const h1 = ssrHero.querySelector('.entity-hero-text h1');
+        if (h1) {
+          const sp = document.createElement('span');
+          sp.className = 'hero-year';
+          if (dateBadge.title) sp.title = dateBadge.title;
+          sp.textContent = dateBadge.text;
+          h1.appendChild(sp);
+        }
+      }
     }
     document.body.classList.add('has-entity');
     if (isHydratingSameSsr && ssrContent) {

@@ -760,7 +760,7 @@ export function renderSsrBody(bundle, {
     label: bundle.label,
     description: bundle.description,
     aliases: bundle.aliases,
-    dateBadge: bundle.dateBadge || null,
+    dateBadge: bundle.dateBadge || (bundle.year ? { text: bundle.year, title: bundle.year } : null),
     canonicalPath: bundle.canonicalPath,
     cover: bundle.cover,
     isSsr: true,
