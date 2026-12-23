@@ -44,9 +44,15 @@ function getCore() {
   return corePromise;
 }
 
+let deactivateTimer = null;
+
 self.onconnect = (event) => {
   const port = event.ports[0];
   ports.add(port);
+  if (deactivateTimer) {
+    clearTimeout(deactivateTimer);
+    deactivateTimer = null;
+  }
 
   port.onmessage = async (ev) => {
     const msg = ev.data || {};
@@ -65,7 +71,15 @@ self.onconnect = (event) => {
       if (method === 'disconnect') {
         ports.delete(port);
         if (ports.size === 0) {
-          await core.handleCommand('deactivateFs');
+          // Debounce deactivateFs so same-tab navigations (which reconnect in ~50-150ms)
+          // never tear down LightningFS while an in-flight push or commit is running.
+          if (deactivateTimer) clearTimeout(deactivateTimer);
+          deactivateTimer = setTimeout(async () => {
+            deactivateTimer = null;
+            if (ports.size === 0) {
+              try { await core.handleCommand('deactivateFs'); } catch {}
+            }
+          }, 2500);
         }
         reply(true, { ok: true });
         return;

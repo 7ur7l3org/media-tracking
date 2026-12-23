@@ -153,6 +153,35 @@ export function getInFlightWisp() {
   }));
 }
 
+async function readResponseBytes(res) {
+  if (!res?.body || typeof res.body.getReader !== 'function') {
+    return new Uint8Array(await res.arrayBuffer());
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value && value.byteLength > 0) {
+        const u8 = value instanceof Uint8Array ? value : new Uint8Array(value);
+        chunks.push(u8);
+        total += u8.byteLength;
+      }
+    }
+  } finally {
+    try { reader.releaseLock(); } catch {}
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    out.set(c, offset);
+    offset += c.byteLength;
+  }
+  return out;
+}
+
 async function executeWithClient(client, url, options, readArrayBuffer) {
   retainClient(client);
   try {
@@ -168,7 +197,9 @@ async function executeWithClient(client, url, options, readArrayBuffer) {
     const fetchOpts = { ...options, headers: plainHeaders };
     const res = await client.fetch(url, fetchOpts);
     if (!readArrayBuffer) return { res, buf: null };
-    const buf = new Uint8Array(await res.arrayBuffer());
+    // Read via ReadableStream reader instead of res.arrayBuffer() so Chromium Blink
+    // never masks the actual stream/Wisp error as an opaque "TypeError: Failed to fetch".
+    const buf = await readResponseBytes(res);
     return { res, buf };
   } finally {
     releaseClient(client);
@@ -214,6 +245,8 @@ export async function wispFetch(url, options = {}, wispUrl = getWispUrl(), { _re
       const failedBeforeSend = /MuxTaskEnded|Connect|SendRequest.*BrokenPipe|broken pipe/i.test(errMsg);
       if (isReceivePack && !failedBeforeSend) {
         const ms = Date.now() - t0;
+        // Detach the failed client so a dead WebSocket never poisons the next request
+        resetClient(client);
         emit(`WISP ERR ${method} ${shortTarget} (${ms}ms, no-retry): ${errMsg}`);
         dbg?.recordSlot?.('wisp', { status: 'error', durationMs: ms, detail: `${shortTarget}: ${errMsg}` });
         throw err;

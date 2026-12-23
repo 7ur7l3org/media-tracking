@@ -76,7 +76,9 @@ export function createRepoCore({
     return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
   }
 
+  let lastWispErr = '';
   function emitDiag(line) {
+    if (typeof line === 'string' && line.startsWith('WISP ERR ')) lastWispErr = line;
     emit({ type: 'diag', line, ts: tsMs() });
   }
   if (typeof globalThis !== 'undefined') {
@@ -872,8 +874,19 @@ export function createRepoCore({
     const why = `origin/${currentBranch}=${(currentBranch === primary ? remoteHead : remoteCurHead)?.slice(0, 7) || 'none'}${currentBranch !== primary ? `, origin/${primary}=${remoteHead?.slice(0, 7) || 'none'}` : ''}`;
 
     // Network push runs OUTSIDE ueue-git-lock so local commits never block on a slow/hung push!
-    pushStatus(`pushing ${repoName} (${localHead.slice(0, 7)})…`, false, null, `pushing ${repoDesc.url} (${currentBranch}@${localHead.slice(0, 7)}${headSubject ? ` "${headSubject}"` : ''}; ${why}) via ${pipe.full}…`, repoDesc);
-    try {
+    const markPushSucceeded = async () => {
+      await enqueueRepo(repoDesc.slug, () =>
+        git.writeRef({ fs: pfs, dir, ref: `refs/remotes/origin/${currentBranch}`, value: localHead, force: true })
+      ).catch(() => {});
+      if (currentBranch.includes('-session-')) {
+        await reportDivergedBranch(repoDesc, currentBranch, primary, login);
+      } else {
+        setRepoStatus(repoDesc, { state: 'ok', syncFailed: false, branch: currentBranch, primary, prNumber: null, prUrl: '', prError: '', message: 'pushed' });
+      }
+      pushStatus(`pushed ${repoName} (${localHead.slice(0, 7)})`, false, 'green', `pushed ${repoName} (${currentBranch}@${localHead.slice(0, 7)}${headSubject ? ` "${headSubject}"` : ''})`, repoDesc);
+    };
+
+    const runPushOnce = async () => {
       const tPush0 = Date.now();
       const pushRes = await git.push({
         fs: pfs,
@@ -887,33 +900,69 @@ export function createRepoCore({
       if (pushRes && pushRes.ok === false) {
         throw new Error(pushRes.error || `git.push rejected: ${JSON.stringify(pushRes.refs || pushRes)}`);
       }
-      // Record remote-tracking ref so subsequent refreshes know this branch@oid is already on origin!
-      await enqueueRepo(repoDesc.slug, () =>
-        git.writeRef({ fs: pfs, dir, ref: `refs/remotes/origin/${currentBranch}`, value: localHead, force: true })
-      ).catch(() => {});
-      if (currentBranch.includes('-session-')) {
-        await reportDivergedBranch(repoDesc, currentBranch, primary, login);
-      } else {
-        setRepoStatus(repoDesc, { state: 'ok', syncFailed: false, branch: currentBranch, primary, prNumber: null, prUrl: '', prError: '', message: 'pushed' });
-      }
-      pushStatus(`pushed ${repoName} (${localHead.slice(0, 7)})`, false, 'green', `pushed ${repoName} (${currentBranch}@${localHead.slice(0, 7)}${headSubject ? ` "${headSubject}"` : ''})`, repoDesc);
+    };
+
+    const isAuthOrPermError = (m) => /\b(401|403|404)\b|Unauthorized|Forbidden|Authentication/i.test(m);
+    const isNonFFError = (m) => /non-fast-forward|not a simple fast-forward|Updates were rejected/i.test(m);
+
+    pushStatus(`pushing ${repoName} (${localHead.slice(0, 7)})…`, false, null, `pushing ${repoDesc.url} (${currentBranch}@${localHead.slice(0, 7)}${headSubject ? ` "${headSubject}"` : ''}; ${why}) via ${pipe.full}…`, repoDesc);
+    try {
+      await runPushOnce();
+      await markPushSucceeded();
     } catch (err) {
-      const msg = err?.message || String(err);
+      let activeErr = err;
+      let msg = activeErr?.message || String(activeErr);
       // If GitHub says "cannot lock ref ... is at <localHead>", our exact commit already landed on origin!
       if (localHead && msg.includes(`is at ${localHead}`)) {
         emitDiag(`WORKER push already landed on origin (${currentBranch}@${localHead.slice(0, 7)})`);
-        await enqueueRepo(repoDesc.slug, () =>
-          git.writeRef({ fs: pfs, dir, ref: `refs/remotes/origin/${currentBranch}`, value: localHead, force: true })
-        ).catch(() => {});
-        setRepoStatus(repoDesc, { state: 'ok', syncFailed: false, branch: currentBranch, primary, prNumber: null, prUrl: '', prError: '', message: 'pushed' });
-        pushStatus(`pushed ${repoName} (${localHead.slice(0, 7)})`, false, 'green', `pushed ${repoName} (${currentBranch}@${localHead.slice(0, 7)}${headSubject ? ` "${headSubject}"` : ''})`, repoDesc);
+        await markPushSucceeded();
         return;
       }
-      emitDiag(`WORKER push ERR ${repoName}: ${msg}`);
+
+      // On transient transport/stream error (NOT non-FF and NOT auth/404):
+      // 1. Check origin first — if the commit already landed (e.g. response tail dropped), finish cleanly!
+      // 2. Otherwise reset the Wisp client and retry the push once cleanly before ever surfacing an error.
+      if (!isNonFFError(msg) && !isAuthOrPermError(msg)) {
+        emitDiag(`WORKER push transient ERR ${repoName}: ${msg}${lastWispErr ? ` [${lastWispErr}]` : ''} — verifying remote head…`);
+        const remoteNow = await fastCheckRemoteHead(repoDesc.url, currentBranch, login).catch(() => null);
+        if (remoteNow?.oid && remoteNow.oid === localHead) {
+          emitDiag(`WORKER push verified landed on origin (${currentBranch}@${localHead.slice(0, 7)}) after transient error`);
+          await markPushSucceeded();
+          return;
+        }
+        try {
+          if (workerConfig.gitTransport === 'wisp') wispMod.resetClient();
+          emitDiag(`WORKER push retry ${repoName} (${currentBranch}@${localHead.slice(0, 7)}) after transient error`);
+          await runPushOnce();
+          await markPushSucceeded();
+          return;
+        } catch (retryErr) {
+          activeErr = retryErr;
+          msg = activeErr?.message || String(activeErr);
+          if (localHead && msg.includes(`is at ${localHead}`)) {
+            emitDiag(`WORKER push retry already landed on origin (${currentBranch}@${localHead.slice(0, 7)})`);
+            await markPushSucceeded();
+            return;
+          }
+          // One final remote check in case the retry landed right before a response-tail drop
+          const remoteAfterRetry = await fastCheckRemoteHead(repoDesc.url, currentBranch, login).catch(() => null);
+          if (remoteAfterRetry?.oid && remoteAfterRetry.oid === localHead) {
+            emitDiag(`WORKER push retry verified landed on origin (${currentBranch}@${localHead.slice(0, 7)})`);
+            await markPushSucceeded();
+            return;
+          }
+        }
+      }
+
+      emitDiag(`WORKER push ERR ${repoName}: ${msg}${lastWispErr ? ` [${lastWispErr}]` : ''}`);
       // Only diverge to a -session- branch on genuine non-fast-forward rejection (never on transient cannot-lock-ref / network blips)
-      const isNonFF = /non-fast-forward|not a simple fast-forward|Updates were rejected/i.test(msg);
-      if (!isNonFF || currentBranch.includes('-session-')) {
-        throw err;
+      if (!isNonFFError(msg) || currentBranch.includes('-session-')) {
+        if (lastWispErr && !msg.includes('WISP ERR')) {
+          const wrapped = new Error(`${msg} (${lastWispErr})`);
+          wrapped.cause = activeErr;
+          throw wrapped;
+        }
+        throw activeErr;
       }
       const sessionBranch = `${primary}-session-${Date.now()}`;
       await enqueueRepo(repoDesc.slug, () => git.branch({ fs: pfs, dir, ref: sessionBranch, checkout: true }));
@@ -1667,6 +1716,10 @@ export function createRepoCore({
     }
 
     if (method === 'deactivateFs') {
+      if (syncInFlight.size > 0 || syncPending.size > 0) {
+        emitDiag(`WORKER deactivateFs skipped (${syncInFlight.size} sync(s) in flight)`);
+        return { ok: true, skipped: true };
+      }
       try { await pfs._deactivate?.(); } catch {}
       return { ok: true };
     }

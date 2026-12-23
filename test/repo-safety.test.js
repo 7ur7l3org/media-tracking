@@ -427,3 +427,174 @@ Deno.test('repo-core.js: recognizes "cannot lock ref ... is at <localHead>" as a
     globalThis.fetch = origFetch;
   }
 });
+
+Deno.test('wisp-http.js: preserves real ReadableStream error and detaches failed EpoxyClient on non-retried git-receive-pack', async () => {
+  const clients = [];
+  _setEpoxyLoaderForTest(async () => ({
+    EpoxyClientOptions: class {},
+    EpoxyClient: class {
+      constructor() {
+        this.id = clients.length + 1;
+        this.freed = false;
+        clients.push(this);
+      }
+      free() { this.freed = true; }
+      async fetch(url) {
+        if (this.id === 1 && url.includes('git-receive-pack')) {
+          const stream = new ReadableStream({
+            pull(controller) {
+              controller.error(new Error('Wisp stream closed mid-body (UnexpectedEof)'));
+            },
+          });
+          return new Response(stream, { status: 200 });
+        }
+        return new Response('ok', { status: 200 });
+      }
+    },
+  }));
+
+  try {
+    const http = createWispGitHttp('wss://test/api/wisp');
+    let errMsg = '';
+    try {
+      await http.request({
+        url: 'https://github.com/org/repo/git-receive-pack',
+        method: 'POST',
+        body: [new Uint8Array([1, 2])],
+      });
+    } catch (e) {
+      errMsg = e?.message || String(e);
+    }
+    assert(errMsg.includes('UnexpectedEof'), `Expected real stream error, got: ${errMsg}`);
+    assertEquals(clients[0].freed, true, 'Failed EpoxyClient must be detached & freed so it never poisons the next request');
+
+    // Subsequent request must get a brand new healthy Client #2
+    const res2 = await wispFetch('https://github.com/org/repo/info/refs', { method: 'GET' }, 'wss://test/api/wisp');
+    assertEquals(res2.status, 200);
+    assertEquals(clients.length, 2, 'Next request should open a fresh EpoxyClient');
+  } finally {
+    _setEpoxyLoaderForTest(null);
+    resetClient();
+  }
+});
+
+Deno.test('repo-core.js: transient push error after commit already landed verifies remote head -> ok (zero retry, zero SYNC FAILED)', async () => {
+  const fs = new MockLightningFS();
+  const repoDir = '/repos/org__track';
+  let remoteOid = '';
+  const mockGit = createMockGit(fs, {
+    onPush: async ({ oid }) => {
+      // Simulate GitHub accepting the push, then response-tail dropping before client finishes reading
+      remoteOid = oid;
+      throw new TypeError('Failed to fetch');
+    },
+  });
+  remoteOid = await mockGit.seedRepo(repoDir, 'mistress');
+
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('/info/refs')) {
+      return new Response(`001e# service=git-upload-pack\n0000003f${remoteOid} refs/heads/mistress\n0000`, { status: 200 });
+    }
+    return new Response('{}', { status: 200 });
+  };
+
+  const emitted = [];
+  try {
+    const core = createRepoCore({
+      LightningFS: class { constructor() { return fs; } },
+      ensureGitLoaded: async () => {},
+      getGit: () => mockGit,
+      getGitHttp: () => ({}),
+      emit: (m) => emitted.push(m),
+    });
+    await core.handleCommand('setConfig', {
+      gitTransport: 'cors',
+      loginFallback: { token: 'ghs_test', authType: 'github-app', repoUrl: 'https://github.com/org/track', user: { login: 'u' } },
+      mountedReposCache: [{ slug: 'org__track', owner: 'org', repo: 'track', url: 'https://github.com/org/track', branch: 'mistress', mode: 'rw', label: 'track' }],
+    });
+    await core.handleCommand('hello', {});
+    await core.handleCommand('intent', {
+      intentType: 'recordViewed',
+      args: { qid: 'Q3', title: 'Response Tail Drop', repoSlug: 'org__track' },
+    });
+    await new Promise(r => setTimeout(r, 80));
+
+    assertEquals(mockGit.pushedRefs.length, 1, 'Should NOT retry push once fastCheckRemoteHead confirms commit already landed');
+    const st = emitted.filter(m => m.type === 'repos-status').at(-1)?.statuses?.org__track;
+    assertEquals(st?.state, 'ok');
+    assertEquals(st?.syncFailed, false);
+    assertEquals(emitted.some(m => m.type === 'repos-status' && m.statuses?.org__track?.syncFailed === true), false, 'Must NEVER flash syncFailed when commit landed');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+Deno.test('repo-core.js: transient push error before landing retries once cleanly + deactivateFs skipped while sync in flight', async () => {
+  const fs = new MockLightningFS();
+  let deactivated = false;
+  fs.promises._deactivate = async () => { deactivated = true; };
+  const repoDir = '/repos/org__track';
+  let remoteOid = '';
+  let pushAttempts = 0;
+  let releaseFirstPush;
+  const firstPushGate = new Promise((r) => { releaseFirstPush = r; });
+  const mockGit = createMockGit(fs, {
+    onPush: async ({ ref, oid }) => {
+      pushAttempts++;
+      if (pushAttempts === 1) {
+        await firstPushGate;
+        throw new TypeError('Failed to fetch');
+      }
+      remoteOid = oid;
+      return { ok: true, refs: { [`refs/heads/${ref}`]: { ok: true, error: '' } } };
+    },
+  });
+  remoteOid = await mockGit.seedRepo(repoDir, 'mistress');
+
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('/info/refs')) {
+      return new Response(`001e# service=git-upload-pack\n0000003f${remoteOid} refs/heads/mistress\n0000`, { status: 200 });
+    }
+    return new Response('{}', { status: 200 });
+  };
+
+  const emitted = [];
+  try {
+    const core = createRepoCore({
+      LightningFS: class { constructor() { return fs; } },
+      ensureGitLoaded: async () => {},
+      getGit: () => mockGit,
+      getGitHttp: () => ({}),
+      emit: (m) => emitted.push(m),
+    });
+    await core.handleCommand('setConfig', {
+      gitTransport: 'cors',
+      loginFallback: { token: 'ghs_test', authType: 'github-app', repoUrl: 'https://github.com/org/track', user: { login: 'u' } },
+      mountedReposCache: [{ slug: 'org__track', owner: 'org', repo: 'track', url: 'https://github.com/org/track', branch: 'mistress', mode: 'rw', label: 'track' }],
+    });
+    await core.handleCommand('hello', {});
+    await core.handleCommand('intent', {
+      intentType: 'recordViewed',
+      args: { qid: 'Q4', title: 'Transient Retry', repoSlug: 'org__track' },
+    });
+    // While push #1 is in flight, simulate pagehide -> deactivateFs: MUST be skipped!
+    await new Promise(r => setTimeout(r, 30));
+    const deactRes = await core.handleCommand('deactivateFs', {});
+    assertEquals(deactRes.skipped, true, 'deactivateFs must be skipped while push/sync is in flight');
+    assertEquals(deactivated, false, 'pfs._deactivate must NOT be called mid-push');
+
+    // Release push #1 (fails transiently) -> pushOrDivergeRepo verifies remote didn't get it -> retries -> succeeds!
+    releaseFirstPush();
+    await new Promise(r => setTimeout(r, 80));
+
+    assertEquals(pushAttempts, 2, 'Should have retried once after verifying commit did not land');
+    const st = emitted.filter(m => m.type === 'repos-status').at(-1)?.statuses?.org__track;
+    assertEquals(st?.state, 'ok');
+    assertEquals(st?.syncFailed, false);
+    assertEquals(emitted.some(m => m.type === 'repos-status' && m.statuses?.org__track?.syncFailed === true), false, 'Must NEVER flash syncFailed when retry succeeds');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
