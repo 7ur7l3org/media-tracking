@@ -13,8 +13,19 @@
  */
 
 // ---------- Storage Functions for Login Info ----------
+let _loginDbPromise = null;
+
 async function openLoginDatabase() {
-  return new Promise((resolve, reject) => {
+  if (_loginDbPromise) return _loginDbPromise;
+  _loginDbPromise = new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        _loginDbPromise = null;
+        reject(new Error("IndexedDB openLoginDatabase timed out after 3s"));
+      }
+    }, 3000);
     const request = indexedDB.open("GitHubEditorDB", 4);
     request.onupgradeneeded = (event) => {
       const db = event.target.result;
@@ -25,9 +36,31 @@ async function openLoginDatabase() {
         db.createObjectStore("login_info");
       }
     };
-    request.onsuccess = (event) => resolve(event.target.result);
-    request.onerror = () => reject("IndexedDB error in openLoginDatabase");
+    request.onblocked = () => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        _loginDbPromise = null;
+        reject(new Error("IndexedDB GitHubEditorDB is blocked by another tab"));
+      }
+    };
+    request.onsuccess = (event) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      const db = event.target.result;
+      db.onversionchange = () => { db.close(); _loginDbPromise = null; };
+      resolve(db);
+    };
+    request.onerror = (event) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      _loginDbPromise = null;
+      reject(new Error("IndexedDB error in openLoginDatabase: " + (event?.target?.error?.message || "unknown")));
+    };
   });
+  return _loginDbPromise;
 }
 
 async function saveLoginIndexedDB(loginData) {
@@ -44,14 +77,16 @@ async function saveLoginIndexedDB(loginData) {
 async function getLoginIndexedDB() {
   try {
     const db = await openLoginDatabase();
-    return new Promise((resolve, reject) => {
+    return await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("IndexedDB login read timed out after 3s")), 3000);
       const tx = db.transaction("login_info", "readonly");
       const store = tx.objectStore("login_info");
       const req = store.get("login");
-      req.onsuccess = () => resolve(req.result || null);
-      req.onerror = () => resolve(null);
+      req.onsuccess = () => { clearTimeout(timer); resolve(req.result || null); };
+      req.onerror = () => { clearTimeout(timer); resolve(null); };
     });
   } catch (err) {
+    window._lastLoginError = err?.message || String(err);
     console.error("Error getting login info from IndexedDB:", err);
     return null;
   }
@@ -62,8 +97,10 @@ function saveLoginLocal(loginData) {
 }
 
 function getLoginLocal() {
-  const str = localStorage.getItem("login_info");
-  return str ? JSON.parse(str) : null;
+  try {
+    const str = localStorage.getItem("login_info");
+    return str ? JSON.parse(str) : null;
+  } catch { return null; }
 }
 
 function saveLoginSession(loginData) {
@@ -71,8 +108,10 @@ function saveLoginSession(loginData) {
 }
 
 function getLoginSession() {
-  const str = sessionStorage.getItem("login_info");
-  return str ? JSON.parse(str) : null;
+  try {
+    const str = sessionStorage.getItem("login_info");
+    return str ? JSON.parse(str) : null;
+  } catch { return null; }
 }
 
 function clearAllLogin() {
@@ -102,14 +141,19 @@ async function saveLogin(loginData) {
 
 let _refreshInFlight = null;
 
-async function getLogin() {
-  let login = await getLoginIndexedDB();
-  if (!login || login.token === undefined) login = getLoginLocal();
+async function getLogin(opts = {}) {
+  const skipRefresh = Boolean(opts && opts.skipRefresh);
+  window._lastLoginError = null;
+  // Check synchronous storages first (0ms), then IndexedDB (3s timeout)
+  let login = getLoginLocal();
   if (!login || login.token === undefined) login = getLoginSession();
+  if (!login || login.token === undefined) login = await getLoginIndexedDB();
   if (!login || login.token === undefined) return null;
 
-  // Auto-refresh expiring GitHub App user access tokens via 6-month sliding refresh token
+  // Auto-refresh expiring GitHub App user access tokens via 6-month sliding refresh token.
+  // Skipped for local-only reads (loadBackendData) so local tracking NEVER blocks on network OAuth!
   if (
+    !skipRefresh &&
     login.authType === "github-app" &&
     login.refreshToken &&
     login.expiresAt &&
@@ -118,8 +162,10 @@ async function getLogin() {
   ) {
     try {
       if (!_refreshInFlight) {
-        _refreshInFlight = window.yew.githubAuth.refreshAccessToken(login.refreshToken)
-          .finally(() => { _refreshInFlight = null; });
+        _refreshInFlight = Promise.race([
+          window.yew.githubAuth.refreshAccessToken(login.refreshToken),
+          new Promise((_, rej) => setTimeout(() => rej(new Error("GitHub token refresh timed out after 12s")), 12000)),
+        ]).finally(() => { _refreshInFlight = null; });
       }
       const fresh = await _refreshInFlight;
       const updated = {
@@ -132,7 +178,11 @@ async function getLogin() {
       await saveLogin(updated);
       return updated;
     } catch (err) {
-      console.warn("GitHub App token refresh failed:", err);
+      const msg = err?.message || String(err);
+      console.warn("GitHub App token refresh failed:", msg);
+      if (typeof updateGitSyncStatus === "function") {
+        updateGitSyncStatus(`GitHub token refresh failed (${msg})`, true);
+      }
     }
   }
   return login;

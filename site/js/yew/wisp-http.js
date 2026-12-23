@@ -91,15 +91,19 @@ async function getClient(wispUrl = getWispUrl()) {
 /**
  * End-to-end encrypted fetch() through Wisp + Epoxy-TLS (rustls in WASM).
  */
-export async function wispFetch(url, options = {}, wispUrl = getWispUrl()) {
-  const client = await getClient(wispUrl);
+export async function wispFetch(url, options = {}, wispUrl = getWispUrl(), timeoutMs = 20000) {
+  const withTimeout = (p) => Promise.race([
+    p,
+    new Promise((_, rej) => setTimeout(() => rej(new Error(`Wisp request timed out after ${Math.round(timeoutMs / 1000)}s`)), timeoutMs)),
+  ]);
+  const client = await withTimeout(getClient(wispUrl));
   try {
-    return await client.fetch(url, options);
+    return await withTimeout(client.fetch(url, options));
   } catch (err) {
     // WebSocket may have been closed due to idle timeout; retry once with a fresh client
     resetClient();
-    const retryClient = await getClient(wispUrl);
-    return await retryClient.fetch(url, options);
+    const retryClient = await withTimeout(getClient(wispUrl));
+    return await withTimeout(retryClient.fetch(url, options));
   }
 }
 

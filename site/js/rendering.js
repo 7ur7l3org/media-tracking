@@ -535,9 +535,26 @@ async function mountEarlyEntityShell(qid) {
       seriesSlot.innerHTML = `<p class="small-id" data-loading-placeholder="1">Loading series/sequencing…</p>`;
     }
 
+    // Paint initial Tracking status ("Loading tracking data…" if signed in) BEFORE awaiting IndexedDB/LightningFS
+    if (!window.currentLogin?.token && !window._backendLoadState) {
+      window._backendLoadState = 'loading';
+    }
+    const initialBackendHtml = typeof renderBackendDetails === 'function' ? renderBackendDetails(qid) : '';
+    if (initialBackendHtml) {
+      let earlyBackendEl = document.getElementById('backendDetailsContainer');
+      if (!earlyBackendEl) {
+        earlyBackendEl = document.createElement('div');
+        earlyBackendEl.id = 'backendDetailsContainer';
+        infoDisplay.prepend(earlyBackendEl);
+      }
+      if (!earlyBackendEl.innerHTML.trim()) {
+        earlyBackendEl.innerHTML = initialBackendHtml;
+      }
+    }
+
     await loadBackendData();
     // If renderEntity already ran while we awaited loadBackendData, don't overwrite it
-    if (window.currentEntity?.id === qid && document.getElementById('backendDetailsContainer')) return;
+    if (window.currentEntity?.id === qid && document.getElementById('backendDetailsContainer')?.querySelector('#backendDetails .quick-log-bar')) return;
 
     const backendSection = renderBackendDetails(qid);
     let backendEl = document.getElementById('backendDetailsContainer');
@@ -550,7 +567,19 @@ async function mountEarlyEntityShell(qid) {
     window.backendModule?.attachAddEntryHandlers?.(qid);
     window.__ueueMark?.('earlyTrack', document.readyState);
   } catch (err) {
-    console.warn('mountEarlyEntityShell failed:', err);
+    console.error('mountEarlyEntityShell failed:', err);
+    window._backendLoadState = 'error';
+    window._lastBackendLoadError = err?.message || String(err);
+    const infoDisplay = document.getElementById('infoDisplay');
+    if (infoDisplay && typeof renderBackendDetails === 'function') {
+      let backendEl = document.getElementById('backendDetailsContainer');
+      if (!backendEl) {
+        backendEl = document.createElement('div');
+        backendEl.id = 'backendDetailsContainer';
+        infoDisplay.prepend(backendEl);
+      }
+      backendEl.innerHTML = renderBackendDetails(qid);
+    }
   }
 }
 
@@ -569,8 +598,12 @@ async function renderEntity(entity, qid, updateHistory = true) {
 
   window.currentEntity = entity;
   window._pendingEntityQid = qid;
-  // Paint whatever local tracking data is already in memory immediately (0ms, non-blocking);
-  // refresh from LightningFS / IndexedDB in the background so a stalled storage/auth layer can NEVER block page rendering!
+  // Paint whatever local tracking data is already in memory (or a visible "Loading tracking data…" status
+  // when signed in) immediately (0ms, non-blocking); refresh from LightningFS in the background and
+  // surface any storage/auth errors visibly right inside #backendDetailsContainer!
+  if (!window.currentLogin?.token && !window._backendLoadState) {
+    window._backendLoadState = 'loading';
+  }
   const backendSection = typeof renderBackendDetails === 'function' ? renderBackendDetails(qid) : '';
   loadBackendData()
     .then((backend) => {
@@ -588,7 +621,16 @@ async function renderEntity(entity, qid, updateHistory = true) {
         }
       }
     })
-    .catch(err => console.warn("Background loadBackendData failed:", err));
+    .catch(err => {
+      console.error("Background loadBackendData failed:", err);
+      window._backendLoadState = 'error';
+      window._lastBackendLoadError = err?.message || String(err);
+      if (token !== activeRenderToken) return;
+      const el = document.getElementById('backendDetailsContainer');
+      if (el && typeof renderBackendDetails === 'function') {
+        el.innerHTML = renderBackendDetails(qid);
+      }
+    });
 
   const aliasList = [];
   const rawAliases = entity.aliases?.en || entity.aliases?.mul || [];

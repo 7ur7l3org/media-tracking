@@ -66,35 +66,49 @@ function fallbackMergeRepos(repoDocs) {
   return { media: {}, meta: { queues: [], queueOwners: {}, repos: [] } };
 }
 
+function withFsTimeout(promise, label, ms = 5000) {
+  return Promise.race([
+    promise,
+    new Promise((_, rej) => setTimeout(() => rej(new Error(`${label} timed out after ${Math.round(ms / 1000)}s`)), ms)),
+  ]);
+}
+
 async function loadBackendData() {
-  const login = typeof getLogin === 'function' ? await getLogin() : window.currentLogin;
+  window._backendLoadState = 'loading';
+  window._lastBackendLoadError = null;
+  // Local LightningFS reads must NEVER block on network GitHub App OAuth token refresh
+  const login = typeof getLogin === 'function' ? await getLogin({ skipRefresh: true }) : window.currentLogin;
   if (!login || !login.token) {
     backendData = { media: {}, meta: { queues: [], queueOwners: {}, repos: [] } };
     window.backendData = backendData;
+    window._backendLoadState = 'done';
     return backendData;
   }
   window.currentLogin = login;
 
   const repos = window.gitSync?.getMountedRepos?.() || [];
   const repoDocs = [];
+  const loadErrors = [];
 
   for (const repoDesc of repos) {
     const dir = gitSync.getRepoDir(repoDesc);
     const filePath = `${dir}/${repoDesc.file || 'ueue-media-tracking.json'}`;
     let fileContent = null;
     try {
-      fileContent = await gitSync.pfs.readFile(filePath, 'utf8');
+      fileContent = await withFsTimeout(gitSync.pfs.readFile(filePath, 'utf8'), `Reading ${repoDesc.label || repoDesc.repo}`);
     } catch (err) {
       if (err && err.code === 'ENOENT') {
         // Check if cloned; never create stub before initial clone, and never write to ro repos
         let hasGit = false;
-        try { await gitSync.pfs.stat(dir + '/.git'); hasGit = true; } catch {}
+        try { await withFsTimeout(gitSync.pfs.stat(dir + '/.git'), `Checking ${repoDesc.label || repoDesc.repo}`, 3000); hasGit = true; } catch {}
         if (hasGit && repoDesc.mode !== 'ro') {
           const emptyDoc = { $schema: CONTENT_SCHEMA_URL, media: {}, meta: { queues: [] } };
           repoDocs.push({ repo: repoDesc, doc: emptyDoc });
         }
         continue;
       }
+      const msg = `${repoDesc.label || repoDesc.repo}: ${err?.message || err}`;
+      loadErrors.push(msg);
       console.error(`Error reading ${filePath}:`, err);
       continue;
     }
@@ -103,6 +117,8 @@ async function loadBackendData() {
       repoDocs.push({ repo: repoDesc, doc: parsed });
     } catch (parseErr) {
       // NEVER overwrite a corrupt JSON file with an empty init!
+      const msg = `${repoDesc.label || repoDesc.repo} has invalid JSON (not overwritten): ${parseErr?.message || parseErr}`;
+      loadErrors.push(msg);
       console.error(`${filePath} has invalid JSON — refusing to overwrite:`, parseErr);
       if (typeof updateGitSyncStatus === 'function') {
         updateGitSyncStatus(`Error: ${repoDesc.label} has invalid JSON (not overwritten).`, true);
@@ -110,8 +126,12 @@ async function loadBackendData() {
     }
   }
 
+  if (loadErrors.length) {
+    window._lastBackendLoadError = loadErrors.join(' · ');
+  }
   backendData = fallbackMergeRepos(repoDocs);
   window.backendData = backendData;
+  window._backendLoadState = 'done';
   return backendData;
 }
 
@@ -318,8 +338,40 @@ function escapeHtmlAttr(s) {
  * Renders the backend tracking details for the given QID across all mounted content repos.
  */
 function renderBackendDetails(qid) {
+  let expectsLogin = false;
+  try { expectsLogin = localStorage.getItem('ueue.hasLogin') === '1'; } catch {}
   if (!window.currentLogin || !window.currentLogin.token) {
-    return '';
+    if (!expectsLogin) return '';
+    const errMsg = window._lastBackendLoadError || window._lastLoginError || '';
+    const state = window._backendLoadState || 'loading';
+    if (errMsg) {
+      return `<div id="backendDetails">
+        <div class="properties-toolbar"><span class="section-label">Tracking</span></div>
+        <div class="tracking-panel">
+          <p class="small-id" style="color:var(--error-color, #e06c75);margin:0;">
+            Failed to load tracking: ${escapeHtmlAttr(errMsg)}
+            · <button type="button" class="btn-ghost" onclick="loadBackendData().then(() => document.dispatchEvent(new Event('backendUpdated')))">retry</button>
+            · <a href="/settings.html">settings</a>
+          </p>
+        </div>
+      </div>`;
+    }
+    if (state === 'done') {
+      return `<div id="backendDetails">
+        <div class="properties-toolbar"><span class="section-label">Tracking</span></div>
+        <div class="tracking-panel">
+          <p class="small-id" style="color:var(--error-color, #e06c75);margin:0;">
+            Not signed in (no login found in browser storage). <a href="/settings.html">Open Settings to sign in</a>.
+          </p>
+        </div>
+      </div>`;
+    }
+    return `<div id="backendDetails">
+      <div class="properties-toolbar"><span class="section-label">Tracking</span></div>
+      <div class="tracking-panel">
+        <p class="small-id" style="margin:0;">Loading tracking data…</p>
+      </div>
+    </div>`;
   }
   const key = 'http://www.wikidata.org/entity/' + qid;
   const data = (backendData?.media && backendData.media[key])
@@ -419,11 +471,16 @@ function renderBackendDetails(qid) {
       </div>
     </div>` : `<div class="quick-log-bar"><span class="small-id">All mounted repositories are read-only.</span></div>`;
 
+  const loadErrBanner = window._lastBackendLoadError
+    ? `<p class="small-id" style="color:var(--error-color, #e06c75);margin:0 0 0.5rem;">Tracking load error: ${escapeHtmlAttr(window._lastBackendLoadError)} · <button type="button" class="btn-ghost" onclick="loadBackendData().then(() => document.dispatchEvent(new Event('backendUpdated')))">retry</button></p>`
+    : '';
+
   let html = `<div id="backendDetails">
     <div class="properties-toolbar">
       <span class="section-label">Tracking</span>
     </div>
     <div class="tracking-panel">
+    ${loadErrBanner}
     ${quickLogHtml}
     <details id="trackingDetails" class="tracking-history-details"${wasOpen ? ' open' : ''}>
       <summary>
