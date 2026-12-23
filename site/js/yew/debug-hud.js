@@ -310,7 +310,12 @@ export function initDebugHud({ sparql, onEvent = null }) {
     const out = [];
     out.push('=== UEUE ART DIAGNOSTICS ===');
     out.push(`url: ${location.href}`);
-    out.push(`build: ${buildVersionText || 'unknown'}`);
+    const verLine = [
+      buildTime ? `version: ${buildTime}` : '',
+      `sha: ${codeFingerprint}`,
+      buildCommit ? `commit: ${buildCommit}` : '',
+    ].filter(Boolean).join(' · ');
+    out.push(`build: ${verLine || 'unknown'}`);
     const swCtrl = typeof navigator !== 'undefined' && navigator.serviceWorker?.controller;
     out.push(`cover-sw: ${swCtrl ? `active (${swCtrl.state})` : ('serviceWorker' in navigator ? 'uncontrolled/registering' : 'unsupported')}`);
 
@@ -800,11 +805,17 @@ export function initDebugHud({ sparql, onEvent = null }) {
 
     const escHtml = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const infraLines = collectInfraLines();
+    const artReportText = buildArtDiagnosticReport();
     const errPreText = errorsLog.map(e => `[${e.ts}] (${e.kind}) ${e.message}${e.stack ? `\n  ${e.stack}` : ''}`).join('\n');
 
     hudTop.innerHTML = `
       ${toolsBar}
       ${lastNotice ? `<div style="margin-top:6px;color:#0a0;">${escHtml(lastNotice)}</div>` : ''}
+      <div style="margin-top:8px;">
+        <strong>Art / Covers</strong>
+        <button type="button" data-act="copy-art-diag" style="margin-left:6px;font-size:11px;padding:1px 6px;">Copy Art</button>
+        <pre style="max-height:160px;overflow:auto;margin:4px 0 0;white-space:pre-wrap;font-size:11px;opacity:0.9;">${escHtml(artReportText)}</pre>
+      </div>
       <div style="margin-top:8px;">
         <strong>System / Auth / Pipe / Repos / Locks</strong>
         <button type="button" data-act="copy-sec" data-sec="infra" style="margin-left:6px;font-size:11px;padding:1px 6px;">Copy</button>
