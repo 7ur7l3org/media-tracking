@@ -598,3 +598,63 @@ Deno.test('repo-core.js: transient push error before landing retries once cleanl
     globalThis.fetch = origFetch;
   }
 });
+
+Deno.test('wisp-http.js: wispFetch buffers body while client is retained so sibling resetClient cannot free() WASM mid-body and hang res.text()', async () => {
+  const clients = [];
+  let releaseBody;
+  const bodyGate = new Promise((r) => { releaseBody = r; });
+
+  _setEpoxyLoaderForTest(async () => ({
+    EpoxyClientOptions: class {},
+    EpoxyClient: class {
+      constructor() {
+        this.id = clients.length + 1;
+        this.freed = false;
+        clients.push(this);
+      }
+      free() { this.freed = true; }
+      async fetch(url) {
+        if (this.id === 1 && url.includes('settings')) {
+          const self = this;
+          const stream = new ReadableStream({
+            async start(controller) {
+              await bodyGate;
+              if (self.freed) {
+                // Simulate WASM EpoxyClient.free() killing the stream forever (never resolves!)
+                return;
+              }
+              controller.enqueue(new TextEncoder().encode('hello-settings-body'));
+              controller.close();
+            },
+          });
+          return new Response(stream, { status: 200, headers: { etag: '"v1"' } });
+        }
+        if (this.id === 1 && url.includes('boom')) {
+          throw new Error('Wisp(MuxTaskEnded)');
+        }
+        return new Response('ok', { status: 200 });
+      }
+    },
+  }));
+
+  try {
+    // Start wispFetch (default _readArrayBuffer: false, like fastCheckRemoteHead)
+    const settingsPromise = wispFetch('https://github.com/org/settings/info/refs', { method: 'GET' }, 'wss://test/api/wisp');
+    // While settings body is still streaming, sibling hits MuxTaskEnded and calls resetClient(client1)
+    const siblingRes = await wispFetch('https://github.com/org/boom/info/refs', { method: 'GET' }, 'wss://test/api/wisp');
+    assertEquals(siblingRes.status, 200);
+    // Client #1 MUST NOT be freed yet while settings body is still being read!
+    assertEquals(clients[0].freed, false, 'Client #1 was freed while wispFetch body was still streaming!');
+
+    // Now finish streaming body -> res.text() must resolve cleanly and THEN free detached Client #1
+    releaseBody();
+    const settingsRes = await settingsPromise;
+    assertEquals(settingsRes.status, 200);
+    assertEquals(settingsRes.headers.get('etag'), '"v1"');
+    assertEquals(await settingsRes.text(), 'hello-settings-body');
+    assertEquals(clients[0].freed, true, 'Detached Client #1 should be freed after body read completes');
+  } finally {
+    _setEpoxyLoaderForTest(null);
+    resetClient();
+  }
+});

@@ -196,11 +196,21 @@ async function executeWithClient(client, url, options, readArrayBuffer) {
     }
     const fetchOpts = { ...options, headers: plainHeaders };
     const res = await client.fetch(url, fetchOpts);
-    if (!readArrayBuffer) return { res, buf: null };
-    // Read via ReadableStream reader instead of res.arrayBuffer() so Chromium Blink
-    // never masks the actual stream/Wisp error as an opaque "TypeError: Failed to fetch".
+    // ALWAYS read the full body via ReadableStream reader BEFORE releasing client!
+    // Otherwise a sibling resetClient() can call client.free() while the caller is still
+    // awaiting res.text()/res.json(), hanging the WASM ReadableStream forever.
+    // Reading via getReader() also prevents Chromium Blink from masking stream errors as "Failed to fetch".
     const buf = await readResponseBytes(res);
-    return { res, buf };
+    if (readArrayBuffer) return { res, buf };
+    const status = res.status;
+    const nullBody = status === 101 || status === 204 || status === 205 || status === 304 ||
+      (options?.method || '').toUpperCase() === 'HEAD';
+    const detached = new Response(nullBody ? null : buf, {
+      status,
+      statusText: res.statusText || '',
+      headers: res.headers,
+    });
+    return { res: detached, buf: null };
   } finally {
     releaseClient(client);
   }
