@@ -274,31 +274,16 @@ function renderUnifiedSearchState(state) {
   resultsEl.innerHTML = html;
   hydrateSearchThumbs(merged.map(r => r.id), state.claimsData, state.seq);
 
-  // Auto-open when search settles on a single unique match (keeping the search result inside #searchDetails
-  // so clicking back into the search box reveals the provider/match details at any time!)
-  if (!anyLoading && merged.length === 1 && state.offset === 0 && state.allowAutoOpen && !state.autoOpened && typeof fetchEntity === 'function') {
+  // Auto-open when search settles on a single unique match using real browser navigation (no SPA pushState/fetchEntity).
+  if (!anyLoading && merged.length === 1 && state.offset === 0 && state.allowAutoOpen && !state.autoOpened) {
     state.autoOpened = true;
     const sole = merged[0];
     const itemSlug = window.yew?.router?.buildEntitySlug?.(sole.label, sole.meta?.year || '') || '';
     const baseHref = window.yew?.router?.formatEntityPath ? window.yew.router.formatEntityPath(sole.id, { slug: itemSlug }) : `/${sole.id}`;
     const targetUrl = sole.magicHit ? `${baseHref}${magicHash}` : baseHref;
-    const det = document.getElementById('searchDetails');
-    if (det) {
-      det.open = false;
-      det.removeAttribute('open');
+    if (window.location.pathname + window.location.hash !== targetUrl) {
+      window.location.assign(targetUrl);
     }
-    document.getElementById('searchInput')?.blur();
-    window._activeRouteRef = null;
-    try {
-      history.pushState({}, '', targetUrl);
-    } catch {}
-    if (sole.magicHit && typeof renderMagicNoticeBanner === 'function') {
-      renderMagicNoticeBanner(state.magicNorm || state.term, sole.magicHit, {
-        endpoints: state.providers.magic.endpoint ? [state.providers.magic.endpoint] : [],
-        durationMs: state.providers.magic.ms,
-      });
-    }
-    fetchEntity(sole.id, false);
   }
 
   // Pagination (for mwapi results)

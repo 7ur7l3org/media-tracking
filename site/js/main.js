@@ -164,10 +164,7 @@ async function resolveMagicRoute(rawInput) {
       const slug = buildSlug(hit.itemLabel);
       const canonicalPath = formatPath(hit.qid, { slug });
       const magicHash = formatMagicHash(norm);
-      window._activeRouteRef = null;
-      history.replaceState({}, '', canonicalPath + magicHash);
-      renderMagicNoticeBanner(norm, hit, res._meta);
-      fetchEntity(hit.qid, false);
+      window.location.replace(canonicalPath + magicHash);
       return;
     }
 
