@@ -466,7 +466,8 @@ export async function onRequest(context) {
       const bestSegs = (Array.isArray(resolved.canonicalSegments) && resolved.canonicalSegments.length === route.ordinals.length)
         ? resolved.canonicalSegments
         : route.ordinals;
-      const rootSlug = resolved.rootLabel ? buildEntitySlug(resolved.rootLabel) : (rootBundle.canonicalSlug || route.slug);
+      const rootYear = disambig?.[route.rootQid]?.year || '';
+      const rootSlug = rootBundle.canonicalSlug || (resolved.rootLabel ? buildEntitySlug(resolved.rootLabel, rootYear) : route.slug);
       const normPartPath = formatEntityPath(route.rootQid, { slug: rootSlug, ordinals: bestSegs });
       if (url.pathname !== normPartPath) {
         return redirect301(normPartPath, url);

@@ -50,7 +50,7 @@ export async function onRequestGet(context) {
   }
 
   const store = createEdgeStore(context);
-  const cacheKey = `hierarchy:v3:${qid}`;
+  const cacheKey = `hierarchy:v4:${qid}`;
 
   if (!force) {
     const { value: data, tier } = await store.getJson(cacheKey, { l1TtlSec: EDGE_TTL_SECONDS });

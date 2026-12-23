@@ -289,18 +289,21 @@ async function navigateFromUrl() {
       }
       try {
         const hierarchy = await SeriesDataAPI.getHierarchyForEntity(route.rootQid);
-        let disambigMap = hierarchy?.structure?.disambig || null;
-        if (!disambigMap) {
+        let disambigMap = hierarchy?.structure?.disambig ? { ...hierarchy.structure.disambig } : null;
+        if (!disambigMap || !disambigMap[route.rootQid]) {
           const colliding = window.yew.router.findCollidingSiblingQids?.(hierarchy) || [];
-          disambigMap = colliding.length > 0 ? await window.yew.router.fetchDisambigMap(colliding) : {};
+          const need = Array.from(new Set([...colliding, route.rootQid])).filter(q => !disambigMap?.[q]);
+          const fetched = need.length > 0 ? await window.yew.router.fetchDisambigMap(need) : {};
+          disambigMap = { ...(disambigMap || {}), ...fetched };
         }
         const res = window.yew.router.resolvePartonomyPath(hierarchy, route.rootQid, route.ordinals, disambigMap);
         if (res.status === 'ok') {
-          // Normalize root slug & upgrade any slug segments to cleaner P1545 ordinals when available!
+          // Normalize root slug (including canonical -YYYY year) & upgrade any slug segments to cleaner P1545 ordinals when available!
           const bestSegs = (Array.isArray(res.canonicalSegments) && res.canonicalSegments.length === route.ordinals.length)
             ? res.canonicalSegments
             : route.ordinals;
-          const rootSlug = res.rootLabel ? window.yew.router.buildEntitySlug(res.rootLabel) : route.slug;
+          const rootYear = disambigMap?.[route.rootQid]?.year || '';
+          const rootSlug = res.rootLabel ? window.yew.router.buildEntitySlug(res.rootLabel, rootYear) : route.slug;
           const normPath = window.yew.router.formatEntityPath(route.rootQid, { slug: rootSlug || route.slug, ordinals: bestSegs });
           if (normPath !== window.location.pathname) {
             const keepParams = new URLSearchParams(window.location.search);

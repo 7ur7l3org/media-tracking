@@ -283,11 +283,11 @@ export function createHierarchyService({ sparql, transport = null, cache = null,
       }
     }
 
-    // Enrich & cache P31 type + year for colliding siblings AND all ancestor QIDs so every
-    // canonical alternate ref path in the @ refs bar includes the exact ancestor -YYYY year!
+    // Enrich & cache P31 type + year for colliding siblings, all ancestor QIDs, and entityId itself
+    // so every canonical alternate ref path and partonomy root slug includes the exact -YYYY year!
     const collidingQids = findCollidingSiblingQids({ structure, ancestry: ancRes.data });
     const ancQids = (ancRes.data || []).map(a => a?.id).filter(Boolean);
-    const enrichQids = Array.from(new Set([...collidingQids, ...ancQids]));
+    const enrichQids = Array.from(new Set([...collidingQids, ...ancQids, entityId]));
     if (enrichQids.length > 0) {
       const fetchFn = transport
         ? (url) => transport(url, { timeoutMs: 10000 })
@@ -469,7 +469,7 @@ export function createHierarchyService({ sparql, transport = null, cache = null,
   }
 
   async function exploreHierarchy(entityId, { onRevalidate = null, onRevalidateError = null } = {}) {
-    const cacheKey = `yew:hierarchy:v3:${entityId}`;
+    const cacheKey = `yew:hierarchy:v4:${entityId}`;
     if (cache) {
       const hit = await cache.get(cacheKey);
       if (hit && hit.fresh) {
