@@ -73,13 +73,38 @@ async function loadEpoxy() {
   return epoxyModPromise;
 }
 
-export function resetClient() {
+export function resetClient(expectedClient = null) {
+  if (expectedClient && cachedClient && cachedClient !== expectedClient) {
+    // Another request already replaced cachedClient with a fresh instance; don't clobber it!
+    expectedClient._detached = true;
+    if ((expectedClient._refs || 0) <= 0) {
+      try { expectedClient.free?.(); } catch {}
+    }
+    return;
+  }
   clientInitPromise = null;
   clientInitUrl = '';
   if (cachedClient) {
-    try { cachedClient.free?.(); } catch {}
+    const old = cachedClient;
     cachedClient = null;
     cachedClientUrl = '';
+    old._detached = true;
+    // NEVER call free() while other requests are still in-flight on this WASM EpoxyClient!
+    if ((old._refs || 0) <= 0) {
+      try { old.free?.(); } catch {}
+    }
+  }
+}
+
+function retainClient(client) {
+  if (client) client._refs = (client._refs || 0) + 1;
+}
+
+function releaseClient(client) {
+  if (!client) return;
+  client._refs = Math.max(0, (client._refs || 1) - 1);
+  if (client._detached && client._refs === 0) {
+    try { client.free?.(); } catch {}
   }
 }
 
@@ -93,9 +118,12 @@ async function getClient(wispUrl = getWispUrl()) {
     const opts = new EpoxyClientOptions();
     opts.wisp_v2 = false; // Wisp v1
     opts.redirect_limit = 5;
-    cachedClient = new EpoxyClient(wispUrl, opts);
+    const client = new EpoxyClient(wispUrl, opts);
+    client._refs = 0;
+    client._detached = false;
+    cachedClient = client;
     cachedClientUrl = wispUrl;
-    return cachedClient;
+    return client;
   })().finally(() => {
     clientInitPromise = null;
     clientInitUrl = '';
@@ -117,7 +145,19 @@ export function getInFlightWisp() {
   }));
 }
 
-export async function wispFetch(url, options = {}, wispUrl = getWispUrl()) {
+async function executeWithClient(client, url, options, readArrayBuffer) {
+  retainClient(client);
+  try {
+    const res = await client.fetch(url, options);
+    if (!readArrayBuffer) return { res, buf: null };
+    const buf = new Uint8Array(await res.arrayBuffer());
+    return { res, buf };
+  } finally {
+    releaseClient(client);
+  }
+}
+
+export async function wispFetch(url, options = {}, wispUrl = getWispUrl(), { _readArrayBuffer = false } = {}) {
   const t0 = Date.now();
   const reqId = nextWispReqId++;
   const method = (options?.method || 'GET').toUpperCase();
@@ -143,23 +183,23 @@ export async function wispFetch(url, options = {}, wispUrl = getWispUrl()) {
     const clientMs = Date.now() - tc0;
     try {
       const tf0 = Date.now();
-      const res = await client.fetch(url, options);
+      const { res, buf } = await executeWithClient(client, url, options, _readArrayBuffer);
       const fetchMs = Date.now() - tf0;
       const ms = Date.now() - t0;
       emit(`WISP ${method} ${shortTarget} -> ${res.status} (${ms}ms: client=${clientMs}ms${wasCold ? `[wasm=${lastEpoxyLoadMs}ms]` : ''}, fetch=${fetchMs}ms)`);
       dbg?.recordSlot?.('wisp', { status: 'ok', durationMs: ms, detail: `${res.status} ${shortTarget}` });
-      return res;
+      return _readArrayBuffer ? { res, buf } : res;
     } catch (err) {
       emit(`WISP retry ${method} ${shortTarget}: ${err?.message || err}`);
-      // WebSocket may have been closed due to idle timeout; retry once with a fresh client
-      resetClient();
+      // Detach ONLY the failed client (without freeing it while sibling requests are still using it!)
+      resetClient(client);
       try {
         const retryClient = await getClient(wispUrl);
-        const res = await retryClient.fetch(url, options);
+        const { res, buf } = await executeWithClient(retryClient, url, options, _readArrayBuffer);
         const ms = Date.now() - t0;
         emit(`WISP ${method} ${shortTarget} -> ${res.status} (${ms}ms, retry)`);
         dbg?.recordSlot?.('wisp', { status: 'ok', durationMs: ms, detail: `${res.status} ${shortTarget} (retry)` });
-        return res;
+        return _readArrayBuffer ? { res, buf } : res;
       } catch (err2) {
         const ms = Date.now() - t0;
         emit(`WISP ERR ${method} ${shortTarget} (${ms}ms): ${err2?.message || err2}`);
@@ -206,12 +246,11 @@ export function createWispGitHttp(wispUrl = getWispUrl()) {
       if (collected !== undefined && method !== 'GET' && method !== 'HEAD') {
         fetchOpts.body = collected;
       }
-      const res = await wispFetch(url, fetchOpts, wispUrl);
+      const { res, buf } = await wispFetch(url, fetchOpts, wispUrl, { _readArrayBuffer: true });
       const resHeaders = {};
       if (res.headers && typeof res.headers.forEach === 'function') {
         res.headers.forEach((v, k) => { resHeaders[k.toLowerCase()] = v; });
       }
-      const buf = new Uint8Array(await res.arrayBuffer());
       return {
         url: res.url || url,
         method,
