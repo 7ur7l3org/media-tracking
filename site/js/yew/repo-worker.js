@@ -204,6 +204,7 @@ function broadcast(msg) {
 function emitDiag(line) {
   broadcast({ type: 'diag', line, ts: tsMs() });
 }
+self.__ueueWorkerDiag = emitDiag;
 
 function getRepoDir(repoOrSlug) {
   const slug = typeof repoOrSlug === 'string' ? repoOrSlug : repoOrSlug?.slug;
@@ -526,7 +527,9 @@ async function rebuildMergedData(reason = 'load', changedSlug = null, changedQid
   cachedQueueChoices = choices;
   const queuesMs = Date.now() - tq0;
   const totalMs = Date.now() - tStart;
-  emitDiag(`WORKER rebuild(${reason}): total=${totalMs}ms (login=${tLogin - tStart}ms, mods=${tMods - tLogin}ms, read=${readMsTotal}ms [${Math.round(totalBytes / 1024)}KB], parse=${parseMsTotal}ms, merge=${mergeMs}ms, queues=${queuesMs}ms)`);
+  let rootEntries = '';
+  try { rootEntries = (await pfs.readdir('/')).join(','); } catch {}
+  emitDiag(`WORKER rebuild(${reason}): total=${totalMs}ms (login=${tLogin - tStart}ms, mods=${tMods - tLogin}ms, read=${readMsTotal}ms [${Math.round(totalBytes / 1024)}KB], parse=${parseMsTotal}ms, merge=${mergeMs}ms, queues=${queuesMs}ms) root=[${rootEntries}]`);
 
   stateRev++;
   if (reason !== 'init') {
@@ -915,7 +918,9 @@ async function syncAllRepos({ force = false } = {}) {
     lastDag = dagResult;
     mountedRepos = dagResult.repos;
     lastAllSyncAt = Date.now();
-    await rebuildMergedData(anyUpdated ? 'sync' : 'sync-noop');
+    if (anyUpdated || stateRev === 0) {
+      await rebuildMergedData(anyUpdated ? 'sync' : 'init');
+    }
     const count = mountedRepos.length;
     pushStatus(count > 0 ? 'tracking synced' : 'no tracking repos', false, 'green', `${count} tracking repo(s) synced`);
     broadcast({ type: 'repos-status', statuses: repoStatuses, dag: lastDag, mountedRepos });

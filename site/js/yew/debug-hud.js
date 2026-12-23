@@ -256,7 +256,10 @@ export function initDebugHud({ sparql, onEvent = null }) {
       lines.push(`locks: held=[${(locksSnapshot.held || []).join(', ')}] · pending=[${(locksSnapshot.pending || []).join(', ')}]${locksSnapshot.error ? ` · ERR=${locksSnapshot.error}` : ''}`);
     }
     if (cacheStats) {
-      lines.push(`caches: wikidataCache=${cacheStats.wd.count}(${formatBytes(cacheStats.wd.bytes)}) · yewSwrCache=${cacheStats.swr.count}(${formatBytes(cacheStats.swr.bytes)})`);
+      const rfs = cacheStats.repoFs;
+      const rfsStr = rfs ? ` · repoFS=${rfs.count} keys (superblock=${formatBytes(rfs.sbBytes)}, stores=[${(rfs.stores || []).join(',')}])` : '';
+      const estStr = cacheStats.storageEst ? ` · originStorage=${formatBytes(cacheStats.storageEst.usage)}/${formatBytes(cacheStats.storageEst.quota)}` : '';
+      lines.push(`caches: wikidataCache=${cacheStats.wd.count}(${formatBytes(cacheStats.wd.bytes)}) · yewSwrCache=${cacheStats.swr.count}(${formatBytes(cacheStats.swr.bytes)})${rfsStr}${estStr}`);
     }
     return lines;
   }
@@ -311,11 +314,44 @@ export function initDebugHud({ sparql, onEvent = null }) {
   }
 
   async function refreshCacheStats() {
-    const [wd, swr] = await Promise.all([
+    const [wd, swr, repoFs] = await Promise.all([
       inspectObjectStore('wikidataCache', 'cache'),
       inspectObjectStore('yewSwrCache', 'entries'),
+      inspectObjectStore('repoFS', 'repoFS_lock'),
     ]);
-    cacheStats = { wd, swr };
+    // LightningFS stores entries in objectStore named "repoFS" (or first store in DB)
+    const repoStore = await new Promise((resolve) => {
+      if (typeof indexedDB === 'undefined') return resolve({ dbName: 'repoFS', count: 0, bytes: 0, stores: [] });
+      const req = indexedDB.open('repoFS');
+      req.onerror = () => resolve({ dbName: 'repoFS', count: 0, bytes: 0, stores: [], err: true });
+      req.onsuccess = () => {
+        const db = req.result;
+        const names = Array.from(db.objectStoreNames || []);
+        if (!names.length) { db.close(); return resolve({ dbName: 'repoFS', count: 0, bytes: 0, stores: [] }); }
+        const storeName = names[0];
+        const tx = db.transaction(storeName, 'readonly');
+        const st = tx.objectStore(storeName);
+        const cntReq = st.count();
+        const sbReq = st.get('!superblock');
+        let count = 0, sbBytes = 0;
+        cntReq.onsuccess = () => { count = cntReq.result || 0; };
+        sbReq.onsuccess = () => {
+          const v = sbReq.result;
+          if (typeof v === 'string') sbBytes = v.length;
+          else if (v) { try { sbBytes = JSON.stringify(v).length; } catch {} }
+        };
+        tx.oncomplete = () => { db.close(); resolve({ dbName: 'repoFS', count, sbBytes, stores: names }); };
+        tx.onerror = () => { db.close(); resolve({ dbName: 'repoFS', count, sbBytes, stores: names, err: true }); };
+      };
+    });
+    let storageEst = null;
+    try {
+      if (navigator.storage?.estimate) {
+        const est = await navigator.storage.estimate();
+        storageEst = { usage: est.usage || 0, quota: est.quota || 0 };
+      }
+    } catch {}
+    cacheStats = { wd, swr, repoFs: repoStore, storageEst };
     render();
   }
 
