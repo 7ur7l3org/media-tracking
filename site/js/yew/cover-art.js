@@ -363,9 +363,15 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
           if (!parentEntity) continue;
           const parentHit = await resolveFresh(parentEntity, tvdbKey, depth + 1, visited);
           if (parentHit) {
+            const hopDepth = (parentHit.viaDepth || 0) + 1;
+            const relLabel = hopDepth === 1 ? 'parent' : hopDepth === 2 ? 'grandparent' : `ancestor ×${hopDepth}`;
+            const viaQid = parentHit.viaQid || parentQid;
+            const baseSource = String(parentHit.source || '').replace(/\s*\(via [^)]+\)/i, '');
             const inherited = {
               ...parentHit,
-              source: parentHit.source.includes('via ') ? parentHit.source : `${parentHit.source} (via ${parentQid})`,
+              viaDepth: hopDepth,
+              viaQid,
+              source: `${baseSource} (via ${relLabel} ${viaQid})`,
             };
             if (depth === 0 && entity.id && String(inherited.source || '').startsWith('tvdb') && typeof window !== 'undefined') {
               window.yew?.settingsSync?.recordTvdbCover?.(entity.id, inherited);

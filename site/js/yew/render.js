@@ -111,13 +111,16 @@ export function renderArtBadgeHtml(cover) {
   if (!rawSrc) return '';
   const bgUrl = cover?.backgroundUrl || cover?.thumbUrl || cover?.url || '';
   if (!bgUrl) return '';
-  const viaParent = /parent/i.test(rawSrc);
+  const viaMatch = rawSrc.match(/\(via\s+([^)]+)\)/i);
+  const viaLabel = viaMatch
+    ? (/^(?:parent|grandparent|ancestor)\b/i.test(viaMatch[1].trim()) ? viaMatch[1].trim() : `parent ${viaMatch[1].trim()}`)
+    : (/parent/i.test(rawSrc) ? 'parent' : '');
   const prettySrc = rawSrc.startsWith('tvdb') ? 'tvdb'
     : rawSrc.includes('wiki') ? 'wikipedia'
     : rawSrc.includes('commons') ? 'wikimedia'
     : rawSrc.replace(/\s*\(.*\)/, '');
   if (!prettySrc) return '';
-  const text = viaParent ? `art: ${prettySrc} · parent ↗` : `art: ${prettySrc} ↗`;
+  const text = viaLabel ? `art: ${prettySrc} (from ${viaLabel}) ↗` : `art: ${prettySrc} ↗`;
   return `<a class="hero-art-source" href="${escHtml(bgUrl)}" target="_blank" rel="noopener" title="Open raw cover art (${escHtml(rawSrc)})">${escHtml(text)}</a>`;
 }
 
