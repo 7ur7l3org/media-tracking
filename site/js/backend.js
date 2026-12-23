@@ -471,6 +471,18 @@ function renderBackendDetails(qid) {
       </div>
     </div>`;
   }
+  const hasLoadedAnyData =
+    window._backendLoadState === 'done' ||
+    Object.keys(backendData?.media || {}).length > 0 ||
+    (backendData?.meta?.queues || []).length > 0;
+  if (!hasLoadedAnyData) {
+    return `<div id="backendDetails">
+      <div class="properties-toolbar"><span class="section-label">Tracking</span></div>
+      <div class="tracking-panel">
+        <p class="small-id" style="margin:0;">Loading tracking data…</p>
+      </div>
+    </div>`;
+  }
   const key = 'http://www.wikidata.org/entity/' + qid;
   const data = (backendData?.media && backendData.media[key])
     ? backendData.media[key]
