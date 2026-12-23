@@ -36,6 +36,7 @@ const gitLog = [];
 const repoQueues = new Map();     // slug -> Promise chain (serialized inside worker)
 const syncInFlight = new Map();   // slug -> Promise
 const repoStatuses = {};          // slug -> status object
+const infoRefsCache = new Map();  // `${repoUrl}#${branch}` -> { etag, oid }
 let allSyncPromise = null;
 let lastAllSyncAt = 0;
 let settingsSyncPromise = null;
@@ -266,6 +267,65 @@ function getAuthObj(login) {
   return { username: 'x-access-token', password: login.token, oauth2format: 'github' };
 }
 
+/**
+ * Universal Git Smart HTTP fast-check: 1 pre-authenticated GET /info/refs?service=git-upload-pack
+ * with If-None-Match ETag. Works on every Git host (GitHub, GitLab, Codeberg, Forgejo, self-hosted)
+ * and avoids isomorphic-git's wasted 401 probe + redundant POST /git-upload-pack when remote hasn't moved.
+ */
+async function fastCheckRemoteHead(repoUrl, branch, login) {
+  if (!repoUrl || !branch) return null;
+  const cleanUrl = String(repoUrl).replace(/\/+$/, '').replace(/\.git$/i, '');
+  const infoUrl = `${cleanUrl}.git/info/refs?service=git-upload-pack`;
+  const cacheKey = `${cleanUrl}#${branch}`;
+  const cached = infoRefsCache.get(cacheKey);
+
+  const headers = {
+    'User-Agent': 'git/isomorphic-git',
+    'Accept': 'application/x-git-upload-pack-advertisement',
+  };
+  if (login?.token) {
+    headers['Authorization'] = `Basic ${btoa(`x-access-token:${login.token}`)}`;
+  }
+  if (cached?.etag) {
+    headers['If-None-Match'] = cached.etag;
+  }
+
+  try {
+    const { wispMod } = await loadMods();
+    let res;
+    if (workerConfig.gitTransport === 'wisp') {
+      const wUrl = workerConfig.wispUrl || wispMod.getDefaultWispUrl();
+      res = await wispMod.wispFetch(infoUrl, { method: 'GET', headers }, wUrl, 12000);
+    } else {
+      const proxy = (login?.corsProxy || '').replace(/\/+$/, '');
+      const target = proxy ? `${proxy}/${infoUrl.replace(/^https?:\/\//, '')}` : infoUrl;
+      res = await fetch(target, { method: 'GET', headers });
+    }
+    if (res.status === 304 && cached?.oid) {
+      return { oid: cached.oid, notModified: true };
+    }
+    if (res.status !== 200) return null;
+    const text = await res.text();
+    const refTarget = `refs/heads/${branch}`;
+    let oid = null;
+    for (const rawLine of text.split('\n')) {
+      const line = rawLine.split('\0')[0].trim();
+      // pkt-line format: <4-hex-len><40-hex-oid> <refname>
+      const m = line.match(/([0-9a-f]{40})\s+(\S+)$/);
+      if (m && m[2] === refTarget) {
+        oid = m[1];
+        break;
+      }
+    }
+    if (!oid) return null;
+    const etag = res.headers?.get?.('etag') || res.headers?.get?.('ETag') || '';
+    infoRefsCache.set(cacheKey, { etag, oid });
+    return { oid, notModified: false };
+  } catch {
+    return null;
+  }
+}
+
 // ---------- Mounted Repos & Merged State ----------
 async function readAccountSettingsImports() {
   try {
@@ -472,6 +532,16 @@ async function cloneOrFetchRepoUnlocked(repoDesc, login) {
     if (currentOrigin && currentOrigin.replace(/\.git$/, '') !== repoDesc.url.replace(/\.git$/, '')) {
       await git.setConfig({ fs: pfs, dir, path: 'remote.origin.url', value: repoDesc.url });
     }
+    const primary = await detectPrimaryBranch(repoDesc);
+    const knownRemoteHead = await git.resolveRef({ fs: pfs, dir, ref: `origin/${primary}` }).catch(() => null);
+    if (knownRemoteHead) {
+      const fast = await fastCheckRemoteHead(repoDesc.url, primary, login);
+      if (fast?.oid && fast.oid === knownRemoteHead) {
+        setRepoStatus(repoDesc, { state: 'ok', message: repoDesc.mode === 'ro' ? 'up to date' : 'up to date', error: null });
+        appendLog(`up to date (${knownRemoteHead.slice(0, 7)}${fast.notModified ? ', 304' : ', fast'})`, repoDesc);
+        return false;
+      }
+    }
     pushStatus(`fetching ${repoName} via ${pipe.short}…`, false, null, `fetching ${repoDesc.url} via ${pipe.full}…`, repoDesc);
     await git.fetch({
       fs: pfs,
@@ -482,7 +552,6 @@ async function cloneOrFetchRepoUnlocked(repoDesc, login) {
       onAuth,
       ...(repoDesc.branch ? { ref: repoDesc.branch } : {}),
     });
-    const primary = await detectPrimaryBranch(repoDesc);
     const localHead = await git.resolveRef({ fs: pfs, dir, ref: 'HEAD' }).catch(() => null);
     const remoteHead = await git.resolveRef({ fs: pfs, dir, ref: `origin/${primary}` }).catch(() => null);
     if (remoteHead && localHead !== remoteHead) {
@@ -681,22 +750,27 @@ async function syncSettingsRepoInWorker({ force = false } = {}) {
           onAuth,
         });
       } else {
-        pushStatus('fetching settings…', false, null, '[settings] Fetching settings…');
-        await git.fetch({
-          fs: pfs,
-          ...httpOpts,
-          dir,
-          singleBranch: true,
-          onAuth,
-        });
         const branch = await git.currentBranch({ fs: pfs, dir }) || 'main';
         const localOid = await git.resolveRef({ fs: pfs, dir, ref: 'HEAD' }).catch(() => null);
-        const remoteOid = await git.resolveRef({ fs: pfs, dir, ref: `origin/${branch}` }).catch(() => null);
-        if (remoteOid && localOid && remoteOid !== localOid) {
-          const isAnc = await git.isDescendent({ fs: pfs, dir, oid: remoteOid, ancestor: localOid }).catch(() => false);
-          if (isAnc) {
-            await git.writeRef({ fs: pfs, dir, ref: `refs/heads/${branch}`, value: remoteOid, force: true });
-            await git.checkout({ fs: pfs, dir, ref: branch, force: true });
+        const fast = localOid ? await fastCheckRemoteHead(settingsRepo, branch, login) : null;
+        if (fast?.oid && fast.oid === localOid) {
+          appendLog(`[settings] up to date (${localOid.slice(0, 7)}${fast.notModified ? ', 304' : ', fast'})`);
+        } else {
+          pushStatus('fetching settings…', false, null, '[settings] Fetching settings…');
+          await git.fetch({
+            fs: pfs,
+            ...httpOpts,
+            dir,
+            singleBranch: true,
+            onAuth,
+          });
+          const remoteOid = await git.resolveRef({ fs: pfs, dir, ref: `origin/${branch}` }).catch(() => null);
+          if (remoteOid && localOid && remoteOid !== localOid) {
+            const isAnc = await git.isDescendent({ fs: pfs, dir, oid: remoteOid, ancestor: localOid }).catch(() => false);
+            if (isAnc) {
+              await git.writeRef({ fs: pfs, dir, ref: `refs/heads/${branch}`, value: remoteOid, force: true });
+              await git.checkout({ fs: pfs, dir, ref: branch, force: true });
+            }
           }
         }
       }
