@@ -77,6 +77,7 @@ function handleWorkerMessage(msg) {
     if (logEl) {
       logEl.textContent = logEl.textContent ? `${logEl.textContent}\n${msg.line}` : msg.line;
     }
+    window.yew?.debug?.logOp?.(`GIT(worker) ${msg.rawMessage || msg.line}`, msg.ts ? `${msg.ts} +${Math.round(performance.now())}ms` : null);
     return;
   }
 

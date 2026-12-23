@@ -172,8 +172,14 @@ async function getBranchAndCommitForDir(dir) {
   return `${branch} ${commit.slice(0, 7)}`;
 }
 
+function tsMs() {
+  const d = new Date();
+  const p = (n, w = 2) => String(n).padStart(w, '0');
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
+}
+
 async function appendLog(message, repoDesc = null) {
-  const ts = new Date().toLocaleTimeString();
+  const ts = tsMs();
   const prefix = repoDesc ? `[${repoDesc.label || repoDesc.repo}] ` : '';
   let line;
   try {
@@ -185,7 +191,7 @@ async function appendLog(message, repoDesc = null) {
   }
   gitLog.push(line);
   if (gitLog.length > 250) gitLog.shift();
-  broadcast({ type: 'log', line });
+  broadcast({ type: 'log', line, ts, rawMessage: `${prefix}${message}` });
 }
 
 function setRepoStatus(repoDesc, patch) {

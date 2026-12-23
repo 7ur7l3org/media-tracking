@@ -428,7 +428,13 @@ export function initDebugHud({ sparql, onEvent = null }) {
   }
 
   function tsNow() {
-    return new Date().toLocaleTimeString();
+    const d = new Date();
+    const p = (n, w = 2) => String(n).padStart(w, '0');
+    return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
+  }
+
+  function relMs() {
+    try { return `+${Math.round(performance.now())}ms`; } catch { return ''; }
   }
 
   const container = document.createElement('details');
@@ -933,9 +939,9 @@ export function initDebugHud({ sparql, onEvent = null }) {
       if (onEvent) onEvent({ type: 'slot', name, ...info, url: location.pathname + location.search });
       render();
     },
-    logOp(line) {
-      opsLog.push({ ts: tsNow(), line });
-      if (opsLog.length > 150) opsLog.shift();
+    logOp(line, customTs = null) {
+      opsLog.push({ ts: customTs || `${tsNow()} ${relMs()}`.trim(), line });
+      if (opsLog.length > 200) opsLog.shift();
       render();
     },
     recordError,

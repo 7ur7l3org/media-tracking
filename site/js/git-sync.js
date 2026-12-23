@@ -61,7 +61,9 @@ async function getBranchAndCommitForDir(dir) {
 }
 
 async function logGitOperation(message, repoDesc = null) {
-  const timestamp = new Date().toLocaleTimeString();
+  const d = new Date();
+  const p = (n, w = 2) => String(n).padStart(w, '0');
+  const timestamp = `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
   const prefix = repoDesc ? `[${repoDesc.label || repoDesc.repo}] ` : '';
   try {
     const dir = repoDesc ? getRepoDir(repoDesc) : (mountedRepos[0] ? getRepoDir(mountedRepos[0]) : null);
@@ -71,6 +73,7 @@ async function logGitOperation(message, repoDesc = null) {
   } catch {
     gitOperationsLog.push(`[${timestamp}] ${prefix}${message}`);
   }
+  window.yew?.debug?.logOp?.(`GIT ${prefix}${message}`, `${timestamp} +${Math.round(performance.now())}ms`);
   updateGitLogDisplay();
 }
 
