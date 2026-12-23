@@ -37,31 +37,34 @@ export function pickCoverFromSources({ entity, wiki = null, det = undefined, thu
   const wikiUrl = typeof wiki === 'string' ? wiki : (wiki?.url || wiki?.thumbUrl || '');
   const wikiSource = typeof wiki === 'string' ? 'wiki' : (wiki?.source || 'wiki');
 
-  if (wikiUrl) {
-    return {
-      url: wikiUrl,
-      fallbackUrl: resolvedDet?.thumbUrl || commonsUrl || '',
-      source: wikiSource,
-      verified: true,
-    };
-  }
   if (resolvedDet?.thumbUrl) {
     return {
       url: resolvedDet.thumbUrl,
-      fallbackUrl: commonsUrl || '',
+      fallbackUrl: wikiUrl || commonsUrl || '',
+      fallbackSource: wikiUrl ? wikiSource : (commonsUrl ? 'commons' : ''),
       source: resolvedDet.source,
       verified: false,
+    };
+  }
+  if (wikiUrl) {
+    return {
+      url: wikiUrl,
+      fallbackUrl: commonsUrl || '',
+      fallbackSource: commonsUrl ? 'commons' : '',
+      source: wikiSource,
+      verified: true,
     };
   }
   if (commonsUrl) {
     return {
       url: commonsUrl,
       fallbackUrl: '',
+      fallbackSource: '',
       source: 'commons',
       verified: true,
     };
   }
-  return { url: '', fallbackUrl: '', source: '', verified: false };
+  return { url: '', fallbackUrl: '', fallbackSource: '', source: '', verified: false };
 }
 
 /**
@@ -331,7 +334,7 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
             thumbUrl: base.fallbackUrl,
             fullUrl: base.fallbackUrl,
             backgroundUrl: null,
-            source: 'commons',
+            source: base.fallbackSource || 'wiki',
           });
         }
       }
@@ -385,7 +388,7 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
   async function resolveCover(entity) {
     const qid = entity?.id;
     const tvdbKey = (typeof getTvdbKey === 'function' ? getTvdbKey() : '')?.trim() || '';
-    const cacheKey = qid ? `yew:cover:v4:${tvdbKey ? 'tvdb:' : ''}${qid}` : null;
+    const cacheKey = qid ? `yew:cover:v5:${tvdbKey ? 'tvdb:' : ''}${qid}` : null;
     if (cache && cacheKey) {
       const hit = await cache.get(cacheKey);
       if (hit && (hit.fresh || hit.stale)) {
@@ -412,8 +415,8 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
     }
     if (!cache) return null;
     const keys = tvdbKey
-      ? [`yew:cover:v4:tvdb:${qid}`, `yew:cover:v4:${qid}`]
-      : [`yew:cover:v4:${qid}`];
+      ? [`yew:cover:v5:tvdb:${qid}`, `yew:cover:v5:${qid}`]
+      : [`yew:cover:v5:${qid}`];
     for (const k of keys) {
       const hit = await cache.get(k);
       const url = hit?.data?.thumbUrl || hit?.data?.fullUrl || hit?.data?.backgroundUrl;
@@ -634,6 +637,7 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
       covers[qid] = {
         url: picked.url,
         fallbackUrl: picked.fallbackUrl || undefined,
+        fallbackSource: picked.fallbackSource || undefined,
         source: picked.source,
         verified: picked.verified,
       };
