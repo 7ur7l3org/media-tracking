@@ -516,10 +516,9 @@ function attachAddEntryHandlers(qid) {
       const repoSlug = document.getElementById('consumeRepoSelector')?.value || null;
       consumptionBtn.disabled = true;
       consumptionBtn.textContent = 'Saving…';
-      updateGitSyncStatus('New consumption: committing & pushing…');
+      updateGitSyncStatus('saving consumption…');
       try {
         await addNewConsumption(qid, note, repoSlug);
-        updateGitSyncStatus('New consumption added and synced.', false, 'green');
         window.refreshEntity(qid);
       } catch (e) {
         console.error(e);
@@ -543,7 +542,6 @@ function attachAddEntryHandlers(qid) {
       row.innerHTML = `<td colspan="3"><em>Removing consumption: committing…</em></td>`;
       try {
         await removeConsumption(qid, index, repoSlug, match);
-        updateGitSyncStatus('Consumption removed.', false, 'green');
         window.refreshEntity(qid);
       } catch (e) {
         console.error(e);
@@ -600,10 +598,9 @@ function attachAddEntryHandlers(qid) {
       const note = document.getElementById('newQueueNote').value.trim();
       queueVoteBtn.disabled = true;
       queueVoteBtn.textContent = 'Saving…';
-      updateGitSyncStatus('New queue vote: committing & pushing…');
+      updateGitSyncStatus('saving queue vote…');
       try {
         await addNewQueueVote(qid, queueName, note, repoSlug);
-        updateGitSyncStatus('New queue vote added and synced.', false, 'green');
         window.refreshEntity(qid);
       } catch (e) {
         console.error(e);
@@ -628,7 +625,6 @@ function attachAddEntryHandlers(qid) {
       row.innerHTML = `<td colspan="3"><em>Removing queue vote: committing…</em></td>`;
       try {
         await removeQueueVote(qid, queueName, index, repoSlug, match);
-        updateGitSyncStatus('Queue vote removed.', false, 'green');
         window.refreshEntity(qid);
       } catch (e) {
         console.error(e);

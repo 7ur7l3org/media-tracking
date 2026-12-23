@@ -557,31 +557,44 @@ export function createRepoCore({
     return 'mistress';
   }
 
-  async function commitRepoUnlocked(repoDesc, commitMessage, login) {
-    if (repoDesc.mode === 'ro') return false;
+  async function commitRepoUnlocked(repoDesc, commitMessage, login, { requireCommit = false } = {}) {
+    if (repoDesc.mode === 'ro') return { committed: false, oid: null };
     const git = await loadGit();
     const dir = getRepoDir(repoDesc);
     const fileName = repoDesc.file || 'ueue-media-tracking.json';
     try {
       await pfs.stat(`${dir}/${fileName}`);
+    } catch (statErr) {
+      if (requireCommit) throw new Error(`Cannot commit ${fileName}: file missing (${statErr?.message || statErr})`);
+      return { committed: false, oid: null };
+    }
+    try {
       await git.add({ fs: pfs, dir, filepath: fileName });
-    } catch {
-      return false;
+    } catch (addErr) {
+      emitDiag(`WORKER commit ERR git.add(${fileName}): ${addErr?.message || addErr}`);
+      throw addErr;
     }
     const statusMatrix = await git.statusMatrix({ fs: pfs, dir });
     const hasStaged = statusMatrix.some(([, head, workdir, stage]) => head !== stage || head !== workdir);
-    if (!hasStaged) return false;
+    if (!hasStaged) {
+      emitDiag(`WORKER commit skipped: no staged changes for ${fileName} (matrix=${JSON.stringify(statusMatrix.filter(r => r[0] === fileName))})`);
+      if (requireCommit) {
+        throw new Error(`git.add(${fileName}) produced no staged diff (HEAD unchanged)`);
+      }
+      return { committed: false, oid: null };
+    }
 
     const authorName = (repoDesc.authorName || login?.user?.login || 'ueue').trim();
     const authorEmail = `${authorName}@users.noreply.github.com`;
-    await git.commit({
+    const oid = await git.commit({
       fs: pfs,
       dir,
       message: commitMessage,
       author: { name: authorName, email: authorEmail },
     });
-    pushStatus(`committed: ${commitMessage}`, false, null, `committed: ${commitMessage}`, repoDesc);
-    return true;
+    const shortOid = (oid || '').slice(0, 7);
+    pushStatus(`committed (${shortOid}), pushing…`, false, null, `committed ${shortOid}: ${commitMessage}`, repoDesc);
+    return { committed: true, oid };
   }
 
   async function cloneOrFetchRepo(repoDesc, login) {
@@ -1223,6 +1236,7 @@ export function createRepoCore({
     }
 
     let changed = false;
+    let commitResult = null;
     await enqueueRepo(repoDesc.slug, async () => {
       const filePath = `${dir}/${repoDesc.file || 'ueue-media-tracking.json'}`;
 
@@ -1301,14 +1315,14 @@ export function createRepoCore({
 
       if (!changed) return;
       await pfs.writeFile(filePath, JSON.stringify(doc, null, 2) + '\n', 'utf8');
-      await commitRepoUnlocked(repoDesc, commitMessage, login);
+      commitResult = await commitRepoUnlocked(repoDesc, commitMessage, login, { requireCommit: true });
       await rebuildMergedData('mutation', repoDesc.slug, qid || null);
     });
 
     if (changed) {
       scheduleBackgroundSync(repoDesc);
     }
-    return { ok: true, changed, rev: stateRev };
+    return { ok: true, changed, committed: Boolean(commitResult?.committed), oid: commitResult?.oid || null, rev: stateRev };
   }
 
   // ---------- Unified RPC Command Router ----------
