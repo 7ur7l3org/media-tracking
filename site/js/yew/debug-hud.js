@@ -306,20 +306,13 @@ export function initDebugHud({ sparql, onEvent = null }) {
     return lines;
   }
 
-  async function buildArtDiagnosticReport() {
+  function buildArtDiagnosticReport() {
     const out = [];
     out.push('=== UEUE ART DIAGNOSTICS ===');
     out.push(`url: ${location.href}`);
     out.push(`build: ${buildVersionText || 'unknown'}`);
     const swCtrl = typeof navigator !== 'undefined' && navigator.serviceWorker?.controller;
-    let swCacheCount = '-';
-    if (typeof caches !== 'undefined') {
-      try {
-        const c = await caches.open('ueue-cover-cache-v1');
-        swCacheCount = String((await c.keys()).length);
-      } catch {}
-    }
-    out.push(`cover-sw: ${swCtrl ? `active (${swCtrl.state})` : ('serviceWorker' in navigator ? 'uncontrolled/registering' : 'unsupported')} · cacheEntries=${swCacheCount}`);
+    out.push(`cover-sw: ${swCtrl ? `active (${swCtrl.state})` : ('serviceWorker' in navigator ? 'uncontrolled/registering' : 'unsupported')}`);
 
     // Entity hero poster (if on an entity page)
     const heroImg = document.querySelector('img.entity-hero-poster');
@@ -850,11 +843,11 @@ export function initDebugHud({ sparql, onEvent = null }) {
       const report = await buildFullDiagnosticReport();
       await copyText(report, btn, 'ALL diagnostics');
     }));
-    container.querySelectorAll('[data-act="copy-art-diag"]').forEach(btn => btn.addEventListener('click', async (e) => {
+    container.querySelectorAll('[data-act="copy-art-diag"]').forEach(btn => btn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      const report = await buildArtDiagnosticReport();
-      await copyText(report, btn, 'Art diagnostics');
+      const report = buildArtDiagnosticReport();
+      copyText(report, btn, 'Art diagnostics');
     }));
     container.querySelector('[data-act="refresh-diag"]')?.addEventListener('click', async () => {
       await Promise.all([refreshCacheStats(), refreshLocksSnapshot()]);
