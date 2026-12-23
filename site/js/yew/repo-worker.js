@@ -98,49 +98,6 @@ let workerConfig = {
   mountedReposCache: null,
 };
 
-// ---------- Derived Raw-IndexedDB Snapshot Cache (5ms cold boot, zero repoFS_lock wait!) ----------
-let snapDbPromise = null;
-function openSnapDB() {
-  if (snapDbPromise) return snapDbPromise;
-  snapDbPromise = new Promise((resolve, reject) => {
-    const req = indexedDB.open('ueueWorkerSnap', 1);
-    req.onupgradeneeded = (e) => {
-      const db = e.target.result;
-      if (!db.objectStoreNames.contains('snap')) db.createObjectStore('snap');
-    };
-    req.onsuccess = (e) => {
-      const db = e.target.result;
-      db.onversionchange = () => { db.close(); snapDbPromise = null; };
-      resolve(db);
-    };
-    req.onerror = (e) => { snapDbPromise = null; reject(e?.target?.error || new Error('snap DB err')); };
-  });
-  return snapDbPromise;
-}
-
-async function readWorkerSnapshot() {
-  try {
-    const db = await openSnapDB();
-    return await new Promise((resolve) => {
-      const req = db.transaction('snap', 'readonly').objectStore('snap').get('latest');
-      req.onsuccess = () => resolve(req.result || null);
-      req.onerror = () => resolve(null);
-    });
-  } catch { return null; }
-}
-
-async function writeWorkerSnapshot(snap) {
-  try {
-    const db = await openSnapDB();
-    await new Promise((resolve) => {
-      const tx = db.transaction('snap', 'readwrite');
-      tx.objectStore('snap').put(snap, 'latest');
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-    });
-  } catch {}
-}
-
 // ---------- IndexedDB Login Access (same GitHubEditorDB as auth.js) ----------
 let loginDbPromise = null;
 function openLoginDB() {
@@ -493,6 +450,24 @@ async function rebuildMergedData(reason = 'load', changedSlug = null, changedQid
   let parseMsTotal = 0;
   let totalBytes = 0;
 
+  // Root-cause probe on first LightningFS activation: separate locks vs IDB open vs _activate() vs readFile()
+  if (reason === 'init') {
+    let preLocks = 'n/a';
+    try {
+      const q = await navigator.locks?.query?.();
+      if (q) preLocks = `held=[${(q.held || []).map(l => l.name).join(',')}] pending=[${(q.pending || []).map(l => l.name).join(',')}]`;
+    } catch {}
+    const ta0 = Date.now();
+    try { await pfs._activate?.(); } catch {}
+    const actMs = Date.now() - ta0;
+    let postLocks = 'n/a';
+    try {
+      const q2 = await navigator.locks?.query?.();
+      if (q2) postLocks = `held=[${(q2.held || []).map(l => l.name).join(',')}]`;
+    } catch {}
+    emitDiag(`WORKER lfs-probe: pre(${preLocks}) -> _activate=${actMs}ms -> post(${postLocks})`);
+  }
+
   for (const repoDesc of repos) {
     const dir = getRepoDir(repoDesc);
     const filePath = `${dir}/${repoDesc.file || 'ueue-media-tracking.json'}`;
@@ -575,14 +550,6 @@ async function rebuildMergedData(reason = 'load', changedSlug = null, changedQid
   emitDiag(`WORKER rebuild(${reason}): total=${totalMs}ms (login=${tLogin - tStart}ms, mods=${tMods - tLogin}ms, read=${readMsTotal}ms [${Math.round(totalBytes / 1024)}KB], parse=${parseMsTotal}ms, merge=${mergeMs}ms, queues=${queuesMs}ms) root=[${rootEntries}]`);
 
   stateRev++;
-  // Persist derived snapshot to raw IndexedDB in background (5ms cold boot on next worker spawn, zero repoFS_lock!)
-  writeWorkerSnapshot({
-    mergedData,
-    queueChoices: cachedQueueChoices,
-    mountedRepos: repos,
-    loadError: lastLoadError,
-    savedAt: Date.now(),
-  });
   if (reason !== 'init') {
     broadcast({
       type: 'state-updated',
@@ -1163,18 +1130,7 @@ self.onconnect = (event) => {
           }
         }
         if (stateRev === 0) {
-          const ts0 = Date.now();
-          const snap = await readWorkerSnapshot();
-          if (snap && snap.mergedData && Array.isArray(snap.mountedRepos) && snap.mountedRepos.length > 0) {
-            mergedData = snap.mergedData;
-            cachedQueueChoices = Array.isArray(snap.queueChoices) ? snap.queueChoices : [];
-            if (mountedRepos.length === 0) mountedRepos = snap.mountedRepos;
-            lastLoadError = snap.loadError || null;
-            stateRev = 1;
-            emitDiag(`WORKER warm-snap: ${Date.now() - ts0}ms (${Object.keys(mergedData?.media || {}).length} items, ${mountedRepos.length} repos, 0ms LightningFS!)`);
-          } else {
-            await rebuildMergedData('init');
-          }
+          await rebuildMergedData('init');
         }
         reply(true, {
           rev: stateRev,
