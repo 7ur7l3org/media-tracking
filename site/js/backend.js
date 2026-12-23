@@ -1,26 +1,27 @@
 /* js/backend.js */
 
 /**
- * Multi-Repo Tracking Backend & Unified Roll-up.
- *
- * - Reads `ueue-media-tracking.json` (or configured `file`) from every mounted
- *   content repository in LightningFS (`/repos/<slug>/<file>`).
- * - Builds a unified in-memory roll-up via `window.yew.repos.mergeContentRepos`,
- *   tagging each consumption & queue vote with `_repo`, `_repoLabel`, `_repoMode`,
- *   and `_rawIndex` (in-memory only, never written to disk).
- * - All mutations use `mutateRepo(slug, mutator, commitMessage)` which acquires
- *   that repo's independent cross-tab lock (`ueue-git-lock:<slug>`), re-reads
- *   fresh JSON from disk, stamps `by` from GitHub login (or repo `authorName`),
- *   writes, rebuilds roll-up, notifies other tabs, commits, and syncs.
+ * Tab-side Tracking Store & Panel Renderer.
+ * All LightningFS reads, JSON merges, commits, and remote syncs are owned exclusively
+ * by repo-core.js via window.yew.repoClient (zero duplicated git/FS logic here).
  */
 
-const CONTENT_SCHEMA_URL = 'https://ueue.7ur.it/schemas/ueue-content.schema.json';
 const LAST_WRITE_REPO_KEY = 'ueue.lastWriteRepo';
 
 let backendData = { media: {}, meta: { queues: [], queueOwners: {}, repos: [] } };
 window.backendData = backendData;
 let activeEntitySlice = null; // { qid, record, queueChoices, mediaCount, queueCount, rev }
 window._entitySlice = null;
+
+async function getRepoClient() {
+  if (!window.yew?.repoClient && typeof window.waitForYew === 'function') {
+    await window.waitForYew();
+  }
+  const rc = window.yew?.repoClient;
+  if (!rc) return null;
+  if (!rc.isSharedWorkerReady()) await rc.initRepoClient();
+  return rc;
+}
 
 async function loadEntityTrackingSlice(qid) {
   if (!qid) return null;
@@ -34,29 +35,29 @@ async function loadEntityTrackingSlice(qid) {
     return null;
   }
   window.currentLogin = login;
-  const rc = window.yew?.repoClient;
-  if (rc) {
-    if (!rc.isSharedWorkerReady()) await rc.initRepoClient().catch(() => false);
-    if (rc.isSharedWorkerReady()) {
-      try {
-        const slice = await rc.getEntitySlice(qid);
-        if (slice) {
-          activeEntitySlice = slice;
-          window._entitySlice = slice;
-          window._lastBackendLoadError = slice.loadError || null;
-          window._backendLoadState = 'done';
-          window.yew?.debug?.recordSlot?.('backend', {
-            status: slice.loadError ? 'degraded' : 'ok',
-            detail: `slice(${qid}) rev=${slice.rev} · ${slice.mediaCount} items`,
-          });
-          return slice;
-        }
-      } catch (err) {
-        console.warn('SharedWorker getEntitySlice failed, falling back:', err);
-      }
-    }
+  const rc = await getRepoClient();
+  if (!rc) {
+    window._backendLoadState = 'done';
+    return null;
   }
-  await loadBackendData();
+  try {
+    const slice = await rc.getEntitySlice(qid);
+    if (slice) {
+      activeEntitySlice = slice;
+      window._entitySlice = slice;
+      window._lastBackendLoadError = slice.loadError || null;
+      window._backendLoadState = 'done';
+      window.yew?.debug?.recordSlot?.('backend', {
+        status: slice.loadError ? 'degraded' : 'ok',
+        detail: `slice(${qid}) rev=${slice.rev} · ${slice.mediaCount} items`,
+      });
+      return slice;
+    }
+  } catch (err) {
+    window._lastBackendLoadError = err?.message || String(err);
+    window._backendLoadState = 'done';
+    window.yew?.debug?.recordSlot?.('backend', { status: 'error', detail: window._lastBackendLoadError });
+  }
   return null;
 }
 window.loadEntityTrackingSlice = loadEntityTrackingSlice;
@@ -84,33 +85,9 @@ function setLastWriteRepo(slug) {
   try { localStorage.setItem(LAST_WRITE_REPO_KEY, slug); } catch {}
 }
 
-function getAuthorHandle(repoDesc, login) {
-  return (repoDesc?.authorName || login?.user?.login || '').trim();
-}
-
-function fallbackMergeRepos(repoDocs) {
-  if (window.yew?.repos?.mergeContentRepos) {
-    return window.yew.repos.mergeContentRepos(repoDocs);
-  }
-  // Minimal inline fallback if bridge.js hasn't loaded yet
-  const first = repoDocs[0]?.doc;
-  if (first) {
-    return {
-      media: first.media || {},
-      meta: {
-        queues: Array.isArray(first.meta?.queues) ? first.meta.queues : [],
-        queueOwners: {},
-        repos: repoDocs.map(x => x.repo),
-      },
-    };
-  }
-  return { media: {}, meta: { queues: [], queueOwners: {}, repos: [] } };
-}
-
 async function loadBackendData() {
   window._backendLoadState = 'loading';
   window._lastBackendLoadError = null;
-  // Local LightningFS reads must NEVER block on network GitHub App OAuth token refresh
   const login = typeof getLogin === 'function' ? await getLogin({ skipRefresh: true }) : window.currentLogin;
   if (!login || !login.token) {
     backendData = { media: {}, meta: { queues: [], queueOwners: {}, repos: [] } };
@@ -120,353 +97,116 @@ async function loadBackendData() {
   }
   window.currentLogin = login;
 
-  // Fast path: read authoritative merged snapshot from SharedWorker (0 LightningFS reads in tab!)
-  const rc = window.yew?.repoClient;
-  if (rc) {
-    if (!rc.isSharedWorkerReady()) {
-      await rc.initRepoClient().catch(() => false);
-    }
-    if (rc.isSharedWorkerReady()) {
-      try {
-        const res = await rc.getWorkerState();
-        if (res && res.data) {
-          backendData = res.data;
-          window.backendData = backendData;
-          window._lastBackendLoadError = res.loadError || null;
-          window._backendLoadState = 'done';
-          const itemCount = Object.keys(backendData?.media || {}).length;
-          const repoCount = (res.mountedRepos || []).length;
-          window.yew?.debug?.recordSlot?.('backend', {
-            status: res.loadError ? 'degraded' : 'ok',
-            detail: `worker rev=${res.rev} · ${repoCount} repos · ${itemCount} items`,
-          });
-          return backendData;
-        }
-      } catch (err) {
-        console.warn('SharedWorker getWorkerState failed, falling back to in-tab read:', err);
-      }
-    }
+  const rc = await getRepoClient();
+  if (!rc) {
+    window._backendLoadState = 'done';
+    return backendData;
   }
-
-  const repos = window.gitSync?.getMountedRepos?.() || [];
-  const repoDocs = [];
-  const loadErrors = [];
-
-  for (const repoDesc of repos) {
-    const dir = gitSync.getRepoDir(repoDesc);
-    const filePath = `${dir}/${repoDesc.file || 'ueue-media-tracking.json'}`;
-    let fileContent = null;
-    try {
-      fileContent = await gitSync.pfs.readFile(filePath, 'utf8');
-    } catch (err) {
-      if (err && err.code === 'ENOENT') {
-        // Check if cloned; never create stub before initial clone, and never write to ro repos
-        let hasGit = false;
-        try { await gitSync.pfs.stat(dir + '/.git'); hasGit = true; } catch {}
-        if (hasGit && repoDesc.mode !== 'ro') {
-          const emptyDoc = { $schema: CONTENT_SCHEMA_URL, media: {}, meta: { queues: [] } };
-          repoDocs.push({ repo: repoDesc, doc: emptyDoc });
-        }
-        continue;
-      }
-      const msg = `${repoDesc.label || repoDesc.repo}: ${err?.message || err}`;
-      loadErrors.push(msg);
-      console.error(`Error reading ${filePath}:`, err);
-      continue;
+  try {
+    const res = await rc.getWorkerState();
+    if (res && res.data) {
+      backendData = res.data;
+      window.backendData = backendData;
+      window._lastBackendLoadError = res.loadError || null;
+      window._backendLoadState = 'done';
+      const itemCount = Object.keys(backendData?.media || {}).length;
+      const repoCount = (res.mountedRepos || []).length;
+      window.yew?.debug?.recordSlot?.('backend', {
+        status: res.loadError ? 'degraded' : 'ok',
+        detail: `worker rev=${res.rev} · ${repoCount} repos · ${itemCount} items`,
+      });
+      return backendData;
     }
-    try {
-      const parsed = JSON.parse(fileContent);
-      repoDocs.push({ repo: repoDesc, doc: parsed });
-    } catch (parseErr) {
-      // NEVER overwrite a corrupt JSON file with an empty init!
-      const msg = `${repoDesc.label || repoDesc.repo} has invalid JSON (not overwritten): ${parseErr?.message || parseErr}`;
-      loadErrors.push(msg);
-      console.error(`${filePath} has invalid JSON — refusing to overwrite:`, parseErr);
-      if (typeof updateGitSyncStatus === 'function') {
-        updateGitSyncStatus(`Error: ${repoDesc.label} has invalid JSON (not overwritten).`, true);
-      }
-    }
+  } catch (err) {
+    window._lastBackendLoadError = err?.message || String(err);
+    window._backendLoadState = 'done';
+    window.yew?.debug?.recordSlot?.('backend', { status: 'error', detail: window._lastBackendLoadError });
   }
-
-  if (loadErrors.length) {
-    window._lastBackendLoadError = loadErrors.join(' · ');
-  }
-  backendData = fallbackMergeRepos(repoDocs);
-  window.backendData = backendData;
-  window._backendLoadState = 'done';
-  const itemCount = Object.keys(backendData?.media || {}).length;
-  window.yew?.debug?.recordSlot?.('backend', {
-    status: loadErrors.length ? 'degraded' : 'ok',
-    detail: `${repoDocs.length}/${repos.length} repos · ${itemCount} items${loadErrors.length ? ` · ERR: ${window._lastBackendLoadError}` : ''}`,
-  });
   return backendData;
 }
 
-/**
- * Atomic cross-tab read-modify-write transaction on a single writable content repo.
- * Acquires `ueue-git-lock:<slug>`, re-reads fresh JSON from LightningFS, applies
- * `mutator(freshDoc, repoDesc, authorHandle)`, writes, rebuilds roll-up, notifies
- * other tabs, commits, and syncs just that repo.
- */
-async function mutateRepo(repoSlug, mutator, commitMessage) {
-  const login = typeof getLogin === 'function' ? await getLogin() : window.currentLogin;
-  if (!login || !login.token) {
-    throw new Error('Not signed in');
-  }
-  window.currentLogin = login;
-
-  const repoDesc = (repoSlug ? gitSync.getMountedRepo(repoSlug) : null) || getDefaultWriteRepo();
-  if (!repoDesc) {
-    throw new Error('No writable content repository mounted');
-  }
-  if (repoDesc.mode === 'ro') {
-    throw new Error(`Repository "${repoDesc.label}" is read-only`);
-  }
-
-  return gitSync.withRepoLock(repoDesc.slug, async () => {
-    const dir = gitSync.getRepoDir(repoDesc);
-    const filePath = `${dir}/${repoDesc.file || 'ueue-media-tracking.json'}`;
-
-    let hasHead = false;
-    try {
-      await gitSync.pfs.stat(dir + '/.git');
-      const headOid = await git.resolveRef({ fs: gitSync.pfs, dir, ref: 'HEAD' });
-      hasHead = Boolean(headOid);
-    } catch {}
-    if (!hasHead) {
-      await gitSync.cloneOrFetchRepo(repoDesc, login);
-      try {
-        const headOid = await git.resolveRef({ fs: gitSync.pfs, dir, ref: 'HEAD' });
-        hasHead = Boolean(headOid);
-      } catch {}
-    }
-    if (!hasHead) {
-      throw new Error(`Local clone of ${repoDesc.label || repoDesc.repo} is incomplete (no HEAD) — refusing to create an orphan commit.`);
-    }
-
-    let freshData;
-    try {
-      const raw = await gitSync.pfs.readFile(filePath, 'utf8');
-      freshData = JSON.parse(raw);
-    } catch (err) {
-      if (err && err.code === 'ENOENT') {
-        freshData = { $schema: CONTENT_SCHEMA_URL, media: {}, meta: { queues: [] } };
-      } else {
-        throw new Error(`Refusing to mutate invalid ${repoDesc.file}: ` + (err?.message || err));
-      }
-    }
-    if (!freshData.media) freshData.media = {};
-    if (!freshData.meta) freshData.meta = { queues: [] };
-
-    const author = getAuthorHandle(repoDesc, login);
-    const changed = mutator(freshData, repoDesc, author);
-    if (changed === false) {
-      return false;
-    }
-
-    await gitSync.pfs.writeFile(filePath, JSON.stringify(freshData, null, 2) + '\n', 'utf8');
-    await loadBackendData();
-    document.dispatchEvent(new Event('backendUpdated'));
-    gitSync.broadcastRepoUpdated?.('mutation', repoDesc.slug);
-    await gitSync.commitChangesInRepo(repoDesc, commitMessage, login);
-    await gitSync.syncSingleRepoUnlocked(repoDesc, login);
-    return true;
-  });
-}
-
-// Back-compat alias targeting the default writable repo
-async function mutateBackend(mutator, commitMessage) {
-  const def = getDefaultWriteRepo();
-  return mutateRepo(def?.slug || null, mutator, commitMessage);
-}
-
-function ensureMediaEntryIn(doc, qid) {
-  if (!doc.media) doc.media = {};
-  const key = 'http://www.wikidata.org/entity/' + qid;
-  if (!doc.media[key]) {
-    doc.media[key] = {
-      meta: {},
-      notes: '',
-      consumptions: [],
-      'queue-votes': {},
-    };
-  }
-  return key;
-}
-
-function sanitizeMediaRecordIn(doc, qid, entity) {
-  const key = 'http://www.wikidata.org/entity/' + qid;
-  if (!doc.media || !doc.media[key]) return;
-  const record = doc.media[key];
-  if (entity) {
-    record.meta.title = (entity.labels && entity.labels.en) ? entity.labels.en.value : qid;
-    record.meta.description = (entity.descriptions && entity.descriptions.en) ? entity.descriptions.en.value : '';
-  }
-  for (const queue in record['queue-votes']) {
-    if (!Array.isArray(record['queue-votes'][queue]) || record['queue-votes'][queue].length === 0) {
-      delete record['queue-votes'][queue];
-    }
-  }
-}
-
-/**
- * Records viewed entity metadata safely inside the lock (no-op if title already saved
- * in any mounted repo or if no writable repo is mounted).
- */
 async function recordViewedEntity(qid, title, description) {
   const key = 'http://www.wikidata.org/entity/' + qid;
   if (backendData?.media?.[key]?.meta?.title) return false;
+  if (activeEntitySlice?.qid === qid && activeEntitySlice?.record?.meta?.title) return false;
   const def = getDefaultWriteRepo();
   if (!def) return false;
-  if (window.yew?.repoClient?.isSharedWorkerReady?.()) {
-    const res = await window.yew.repoClient.dispatchIntent('recordViewed', { repoSlug: def.slug, qid, title, description });
-    return Boolean(res?.changed);
-  }
-  return mutateRepo(def.slug, (doc) => {
-    if (doc.media[key]?.meta?.title) return false;
-    ensureMediaEntryIn(doc, qid);
-    doc.media[key].meta.title = title;
-    doc.media[key].meta.description = description || '';
-    return true;
-  }, `Viewed ${qid} (${title})`);
+  const rc = await getRepoClient();
+  if (!rc) return false;
+  const res = await rc.dispatchIntent('recordViewed', { repoSlug: def.slug, qid, title, description });
+  return Boolean(res?.changed);
 }
 
 async function addNewConsumption(qid, note, repoSlug = null) {
-  const target = (repoSlug ? gitSync.getMountedRepo(repoSlug) : null) || getDefaultWriteRepo();
+  const target = (repoSlug ? window.gitSync?.getMountedRepo?.(repoSlug) : null) || getDefaultWriteRepo();
   if (!target) throw new Error('No writable content repository mounted');
   setLastWriteRepo(target.slug);
-  if (window.yew?.repoClient?.isSharedWorkerReady?.()) {
-    const ent = window.currentEntity?.id === qid ? window.currentEntity : null;
-    const meta = ent ? {
-      title: ent.labels?.en?.value || qid,
-      description: ent.descriptions?.en?.value || '',
-    } : null;
-    await window.yew.repoClient.dispatchIntent('addConsumption', { repoSlug: target.slug, qid, note: note || '', meta });
-    await loadEntityTrackingSlice(qid);
-    document.dispatchEvent(new Event('backendUpdated'));
-    return;
-  }
-  await mutateRepo(target.slug, (doc, _repo, author) => {
-    const key = ensureMediaEntryIn(doc, qid);
-    const entry = {
-      when: new Date().toISOString(),
-      note: note || '',
-      rating: null,
-    };
-    if (author) entry.by = author;
-    doc.media[key].consumptions.push(entry);
-    sanitizeMediaRecordIn(doc, qid, window.currentEntity?.id === qid ? window.currentEntity : null);
-    return true;
-  }, 'Added new consumption for ' + qid);
+  const rc = await getRepoClient();
+  if (!rc) throw new Error('Repo coordinator unavailable');
+  const ent = window.currentEntity?.id === qid ? window.currentEntity : null;
+  const meta = ent ? {
+    title: ent.labels?.en?.value || qid,
+    description: ent.descriptions?.en?.value || '',
+  } : null;
+  await rc.dispatchIntent('addConsumption', { repoSlug: target.slug, qid, note: note || '', meta });
+  await loadEntityTrackingSlice(qid);
+  document.dispatchEvent(new Event('backendUpdated'));
 }
 
 async function removeConsumption(qid, rawIndex, repoSlug = null, match = null) {
-  if (window.yew?.repoClient?.isSharedWorkerReady?.()) {
-    await window.yew.repoClient.dispatchIntent('removeConsumption', {
-      repoSlug,
-      qid,
-      rawIndex,
-      when: match?.when || '',
-      note: match?.note || '',
-      by: match?.by || '',
-    });
-    await loadEntityTrackingSlice(qid);
-    document.dispatchEvent(new Event('backendUpdated'));
-    return;
-  }
-  await mutateRepo(repoSlug, (doc) => {
-    const key = 'http://www.wikidata.org/entity/' + qid;
-    const arr = doc.media?.[key]?.consumptions;
-    if (!Array.isArray(arr)) return false;
-    let idx = rawIndex;
-    if (match?.when) {
-      const exact = arr.findIndex(e => e?.when === match.when && String(e?.note || '') === String(match.note || ''));
-      if (exact !== -1) idx = exact;
-    }
-    if (idx < 0 || idx >= arr.length) return false;
-    arr.splice(idx, 1);
-    sanitizeMediaRecordIn(doc, qid);
-    return true;
-  }, 'Removed consumption #' + rawIndex + ' for ' + qid);
+  const rc = await getRepoClient();
+  if (!rc) throw new Error('Repo coordinator unavailable');
+  await rc.dispatchIntent('removeConsumption', {
+    repoSlug,
+    qid,
+    rawIndex,
+    when: match?.when || '',
+    note: match?.note || '',
+    by: match?.by || '',
+  });
+  await loadEntityTrackingSlice(qid);
+  document.dispatchEvent(new Event('backendUpdated'));
 }
 
 async function addNewQueueVote(qid, queueName, note, repoSlug = null) {
-  const target = (repoSlug ? gitSync.getMountedRepo(repoSlug) : null) || getDefaultWriteRepo();
+  const target = (repoSlug ? window.gitSync?.getMountedRepo?.(repoSlug) : null) || getDefaultWriteRepo();
   if (!target) throw new Error('No writable content repository mounted');
-  if (window.yew?.repoClient?.isSharedWorkerReady?.()) {
-    const ent = window.currentEntity?.id === qid ? window.currentEntity : null;
-    const meta = ent ? {
-      title: ent.labels?.en?.value || qid,
-      description: ent.descriptions?.en?.value || '',
-    } : null;
-    await window.yew.repoClient.dispatchIntent('addQueueVote', { repoSlug: target.slug, qid, queueName, note: note || '', meta });
-    await loadEntityTrackingSlice(qid);
-    document.dispatchEvent(new Event('backendUpdated'));
-    return;
-  }
-  await mutateRepo(target.slug, (doc, _repo, author) => {
-    const key = ensureMediaEntryIn(doc, qid);
-    if (!doc.media[key]['queue-votes'][queueName]) {
-      doc.media[key]['queue-votes'][queueName] = [];
-    }
-    const entry = {
-      when: new Date().toISOString(),
-      note: note || '',
-    };
-    if (author) entry.by = author;
-    doc.media[key]['queue-votes'][queueName].push(entry);
-    sanitizeMediaRecordIn(doc, qid, window.currentEntity?.id === qid ? window.currentEntity : null);
-    return true;
-  }, 'Added new queue vote (' + queueName + ') for ' + qid);
+  const rc = await getRepoClient();
+  if (!rc) throw new Error('Repo coordinator unavailable');
+  const ent = window.currentEntity?.id === qid ? window.currentEntity : null;
+  const meta = ent ? {
+    title: ent.labels?.en?.value || qid,
+    description: ent.descriptions?.en?.value || '',
+  } : null;
+  await rc.dispatchIntent('addQueueVote', { repoSlug: target.slug, qid, queueName, note: note || '', meta });
+  await loadEntityTrackingSlice(qid);
+  document.dispatchEvent(new Event('backendUpdated'));
 }
 
 async function removeQueueVote(qid, queueName, rawIndex, repoSlug = null, match = null) {
-  if (window.yew?.repoClient?.isSharedWorkerReady?.()) {
-    await window.yew.repoClient.dispatchIntent('removeQueueVote', {
-      repoSlug,
-      qid,
-      queueName,
-      rawIndex,
-      when: match?.when || '',
-      note: match?.note || '',
-      by: match?.by || '',
-    });
-    await loadEntityTrackingSlice(qid);
-    document.dispatchEvent(new Event('backendUpdated'));
-    return;
-  }
-  await mutateRepo(repoSlug, (doc) => {
-    const key = 'http://www.wikidata.org/entity/' + qid;
-    const arr = doc.media?.[key]?.['queue-votes']?.[queueName];
-    if (!Array.isArray(arr)) return false;
-    let idx = rawIndex;
-    if (match?.when) {
-      const exact = arr.findIndex(e => e?.when === match.when && String(e?.note || '') === String(match.note || ''));
-      if (exact !== -1) idx = exact;
-    }
-    if (idx < 0 || idx >= arr.length) return false;
-    arr.splice(idx, 1);
-    sanitizeMediaRecordIn(doc, qid);
-    return true;
-  }, 'Removed queue vote #' + rawIndex + ' from (' + queueName + ') for ' + qid);
+  const rc = await getRepoClient();
+  if (!rc) throw new Error('Repo coordinator unavailable');
+  await rc.dispatchIntent('removeQueueVote', {
+    repoSlug,
+    qid,
+    queueName,
+    rawIndex,
+    when: match?.when || '',
+    note: match?.note || '',
+    by: match?.by || '',
+  });
+  await loadEntityTrackingSlice(qid);
+  document.dispatchEvent(new Event('backendUpdated'));
 }
 
 async function addNewQueue(queueName, repoSlug = null) {
   const clean = (queueName || '').trim();
   if (!clean) return;
-  if (window.yew?.repoClient?.isSharedWorkerReady?.()) {
-    await window.yew.repoClient.dispatchIntent('addQueue', { repoSlug, queueName: clean });
-    await loadBackendData();
-    document.dispatchEvent(new Event('backendUpdated'));
-    return;
-  }
-  await mutateRepo(repoSlug, (doc) => {
-    if (!doc.meta) doc.meta = { queues: [] };
-    if (!Array.isArray(doc.meta.queues)) doc.meta.queues = [];
-    if (doc.meta.queues.includes(clean)) return false;
-    doc.meta.queues.push(clean);
-    return true;
-  }, 'Added new queue: ' + clean);
+  const rc = await getRepoClient();
+  if (!rc) throw new Error('Repo coordinator unavailable');
+  await rc.dispatchIntent('addQueue', { repoSlug, queueName: clean });
+  await loadBackendData();
+  document.dispatchEvent(new Event('backendUpdated'));
 }
 
 function escapeHtmlAttr(s) {
@@ -924,6 +664,5 @@ window.backendModule = {
   renderBackendDetails,
   attachAddEntryHandlers,
   refreshBackendSection,
-  mutateRepo,
   getWritableRepos,
 };

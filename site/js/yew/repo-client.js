@@ -1,9 +1,14 @@
 // site/js/yew/repo-client.js
-// Thin tab-side client for the shared repo-worker.js coordinator.
-// Falls back cleanly if SharedWorker is unavailable (e.g. older Android WebViews / iOS < 16).
+// Single tab-side RPC client for repo-core.js.
+// Transport:
+//   1. SharedWorker (repo-worker.js) on Chrome / Firefox / Edge (default, single thread across all tabs).
+//   2. Direct in-tab host of the EXACT same repo-core.js ONLY if SharedWorker is absent (e.g. iOS Safari).
+// Zero parallel git/data implementations anywhere.
 
 let worker = null;
 let port = null;
+let localCore = null;
+let transportMode = 'uninitialized'; // 'shared-worker' | 'in-tab-core'
 let ready = false;
 let initError = null;
 let nextReqId = 1;
@@ -13,6 +18,9 @@ let lastKnownRev = 0;
 let lastTabCount = 0;
 let workerVerTag = '';
 let cachedState = null;
+let cachedMountedRepos = [];
+let cachedRepoStatuses = {};
+let cachedDag = { repos: [], edges: [], cycles: [] };
 
 function readTabConfigSnapshot() {
   let gitTransport = 'cors';
@@ -25,7 +33,7 @@ function readTabConfigSnapshot() {
     wispUrl = (localStorage.getItem('ueue.wispUrl') || '').trim();
     const mr = localStorage.getItem('ueue.mountedRepos');
     if (mr) mountedReposCache = JSON.parse(mr);
-    const li = localStorage.getItem('ueue.localImports');
+    const li = localStorage.getItem('ueue.imports') || localStorage.getItem('ueue.localImports');
     if (li) localImports = JSON.parse(li);
     if (!Array.isArray(localImports) || localImports.length === 0) {
       const cachedCfg = window.yew?.settingsSync?.getCachedAccountConfig?.();
@@ -58,8 +66,21 @@ function getWorkerScriptUrl() {
   return tag ? `/js/yew/repo-worker.js?v=${tag}` : '/js/yew/repo-worker.js';
 }
 
+function loadClassicScript(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = src;
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error(`Failed to load ${src}`));
+    document.head.appendChild(s);
+  });
+}
+
 function rpc(method, payload = {}, timeoutMs = 30000) {
-  if (!port) return Promise.reject(new Error('SharedWorker not connected'));
+  if (localCore) {
+    return localCore.handleCommand(method, payload);
+  }
+  if (!port) return Promise.reject(new Error('Repo coordinator not connected'));
   return new Promise((resolve, reject) => {
     const id = nextReqId++;
     const timer = setTimeout(() => {
@@ -110,11 +131,17 @@ function handleWorkerMessage(msg) {
   }
 
   if (msg.type === 'repos-status') {
-    if (Array.isArray(msg.mountedRepos) && msg.mountedRepos.length > 0) {
-      try { localStorage.setItem('ueue.mountedRepos', JSON.stringify(msg.mountedRepos)); } catch {}
+    if (msg.statuses) cachedRepoStatuses = msg.statuses;
+    if (msg.dag) cachedDag = msg.dag;
+    if (Array.isArray(msg.mountedRepos)) {
+      cachedMountedRepos = msg.mountedRepos;
+      try {
+        if (msg.mountedRepos.length > 0) localStorage.setItem('ueue.mountedRepos', JSON.stringify(msg.mountedRepos));
+        else localStorage.removeItem('ueue.mountedRepos');
+      } catch {}
     }
     window.dispatchEvent(new CustomEvent('ueue:reposStatus', {
-      detail: { statuses: msg.statuses || {}, dag: msg.dag || { repos: [], edges: [], cycles: [] } },
+      detail: { statuses: cachedRepoStatuses, dag: cachedDag },
     }));
     return;
   }
@@ -130,9 +157,12 @@ function handleWorkerMessage(msg) {
 
   if (msg.type === 'state-updated') {
     lastKnownRev = msg.rev || lastKnownRev;
-    cachedState = null; // invalidate tab cache so next read fetches fresh rev
-    if (Array.isArray(msg.mountedRepos) && msg.mountedRepos.length > 0) {
-      try { localStorage.setItem('ueue.mountedRepos', JSON.stringify(msg.mountedRepos)); } catch {}
+    cachedState = null;
+    if (Array.isArray(msg.mountedRepos)) {
+      cachedMountedRepos = msg.mountedRepos;
+      try {
+        if (msg.mountedRepos.length > 0) localStorage.setItem('ueue.mountedRepos', JSON.stringify(msg.mountedRepos));
+      } catch {}
     }
     const activeQid = window.currentEntity?.id || window._pendingEntityQid || '';
     if (activeQid && typeof window.loadEntityTrackingSlice === 'function') {
@@ -149,19 +179,77 @@ function handleWorkerMessage(msg) {
   }
 }
 
+async function bootInTabCore() {
+  if (!window.LightningFS) {
+    await loadClassicScript('/external/@isomorphic-git_lightning-fs@4.10.5_dist_lightning-fs.min.js');
+  }
+  const { createRepoCore } = await import('./repo-core.js');
+  let gitScriptsLoaded = false;
+  const bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('ueue-repo-core-sync') : null;
+  if (bc) {
+    bc.onmessage = (ev) => {
+      if (ev?.data?.type === 'state-updated') {
+        cachedState = null;
+        localCore?.handleCommand('getState', { forceReload: true }).then(() => {
+          handleWorkerMessage({ type: 'state-updated', rev: lastKnownRev + 1 });
+        }).catch(() => {});
+      }
+    };
+  }
+  localCore = createRepoCore({
+    LightningFS: window.LightningFS,
+    ensureGitLoaded: async () => {
+      if (gitScriptsLoaded && window.git) return;
+      await loadClassicScript('/external/isomorphic-git@1.45.16_index.umd.min.js');
+      await loadClassicScript('/external/isomorphic-git@1.45.16_http_web_index.umd.js');
+      gitScriptsLoaded = true;
+    },
+    getGit: () => window.git,
+    getGitHttp: () => window.GitHttp,
+    emit: (msg) => {
+      handleWorkerMessage(msg);
+      if (bc && msg?.type === 'state-updated') {
+        try { bc.postMessage({ type: 'state-updated' }); } catch {}
+      }
+    },
+    getTabCount: () => 1,
+  });
+  transportMode = 'in-tab-core';
+  workerVerTag = getPageBuildTag() || 'in-tab';
+  const info = await localCore.handleCommand('hello', readTabConfigSnapshot());
+  ready = true;
+  applyHelloInfo(info);
+  window.yew?.debug?.logOp?.(`WORKER in-tab repo-core ready (SharedWorker unavailable, rev=${lastKnownRev})`);
+  return true;
+}
+
+function applyHelloInfo(info) {
+  lastKnownRev = info.rev || 0;
+  lastTabCount = info.tabCount || 1;
+  if (Array.isArray(info.mountedRepos)) cachedMountedRepos = info.mountedRepos;
+  if (info.repoStatuses) cachedRepoStatuses = info.repoStatuses;
+  if (info.dag) cachedDag = info.dag;
+  if (Array.isArray(info.gitLog) && info.gitLog.length > 0) {
+    const logEl = document.getElementById('gitLogContent');
+    if (logEl && !logEl.textContent.trim()) {
+      logEl.textContent = info.gitLog.join('\n');
+    }
+  }
+  if (info.lastStatus) {
+    handleWorkerMessage({ type: 'status', status: info.lastStatus });
+  }
+}
+
 let initPromise = null;
 export function initRepoClient() {
   if (initPromise) return initPromise;
-  if (typeof SharedWorker === 'undefined') {
-    initError = 'SharedWorker unsupported in this browser';
-    initPromise = Promise.resolve(false);
-    return initPromise;
-  }
   initPromise = (async () => {
+    if (typeof SharedWorker === 'undefined') {
+      return bootInTabCore();
+    }
     try {
       const tSpawn = Date.now();
       const url = getWorkerScriptUrl();
-      // Name includes ?v= fingerprint so deploys spin up a fresh worker with the new code!
       const verTag = getPageBuildTag() || 'dev';
       workerVerTag = verTag;
       worker = new SharedWorker(url, { name: `ueue-repo-worker-${verTag}` });
@@ -176,18 +264,9 @@ export function initRepoClient() {
 
       const info = await rpc('hello', readTabConfigSnapshot(), 5000);
       const helloMs = Date.now() - tSpawn;
+      transportMode = 'shared-worker';
       ready = true;
-      lastKnownRev = info.rev || 0;
-      lastTabCount = info.tabCount || 1;
-      if (Array.isArray(info.gitLog) && info.gitLog.length > 0) {
-        const logEl = document.getElementById('gitLogContent');
-        if (logEl && !logEl.textContent.trim()) {
-          logEl.textContent = info.gitLog.join('\n');
-        }
-      }
-      if (info.lastStatus) {
-        handleWorkerMessage({ type: 'status', status: info.lastStatus });
-      }
+      applyHelloInfo(info);
       window.addEventListener('pagehide', () => {
         try { port?.postMessage({ method: 'disconnect' }); } catch {}
       });
@@ -195,24 +274,23 @@ export function initRepoClient() {
       return true;
     } catch (err) {
       initError = err?.message || String(err);
-      ready = false;
       port = null;
       worker = null;
-      window.yew?.debug?.logOp?.(`WORKER fallback to in-tab (${initError})`);
-      return false;
+      window.yew?.debug?.logOp?.(`WORKER SharedWorker failed (${initError}), hosting repo-core in-tab`);
+      return bootInTabCore();
     }
   })();
   return initPromise;
 }
 
 export function isSharedWorkerReady() {
-  return Boolean(ready && port);
+  return Boolean(ready && (port || localCore));
 }
 
 export function getWorkerInfo() {
   return {
-    active: Boolean(ready && port),
-    mode: (ready && port) ? 'shared-worker' : 'in-tab-fallback',
+    active: Boolean(ready && (port || localCore)),
+    mode: transportMode,
     ver: workerVerTag || 'none',
     tabCount: lastTabCount,
     rev: lastKnownRev,
@@ -220,33 +298,77 @@ export function getWorkerInfo() {
   };
 }
 
+export function getMountedRepos() {
+  if (cachedMountedRepos.length > 0) return cachedMountedRepos;
+  try {
+    const raw = localStorage.getItem('ueue.mountedRepos');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {}
+  return [];
+}
+
+export function getRepoStatuses() {
+  return { ...cachedRepoStatuses };
+}
+
+export function getLastDag() {
+  return cachedDag;
+}
+
+async function ensureReady() {
+  if (!isSharedWorkerReady()) {
+    await initRepoClient();
+  }
+}
+
 export async function getWorkerState({ forceReload = false } = {}) {
-  if (!isSharedWorkerReady()) return null;
+  await ensureReady();
   if (!forceReload && cachedState && cachedState.rev === lastKnownRev) {
     return cachedState;
   }
   const res = await rpc('getState', { forceReload }, 15000);
   lastKnownRev = res.rev || lastKnownRev;
   lastTabCount = res.tabCount || lastTabCount;
+  if (Array.isArray(res.mountedRepos)) cachedMountedRepos = res.mountedRepos;
   cachedState = res;
   return res;
 }
 
 export async function getEntitySlice(qid, { forceReload = false } = {}) {
-  if (!isSharedWorkerReady() || !qid) return null;
+  if (!qid) return null;
+  await ensureReady();
   const res = await rpc('getEntitySlice', { qid, forceReload }, 15000);
   lastKnownRev = res.rev || lastKnownRev;
   lastTabCount = res.tabCount || lastTabCount;
+  if (Array.isArray(res.mountedRepos)) cachedMountedRepos = res.mountedRepos;
   return res;
 }
 
 export async function syncSettings({ force = false } = {}) {
-  if (!isSharedWorkerReady()) throw new Error('SharedWorker not active');
+  await ensureReady();
   return await rpc('syncSettings', { force }, 30000);
 }
 
+export async function pushSettings({ config, tvdbCovers, message } = {}) {
+  await ensureReady();
+  return await rpc('pushSettings', { config, tvdbCovers, message }, 30000);
+}
+
+export async function getLastSettingsCommitInfo() {
+  await ensureReady();
+  return await rpc('getLastSettingsCommitInfo', {}, 10000);
+}
+
+export async function writeTvdbCovers(covers) {
+  await ensureReady();
+  return await rpc('writeTvdbCovers', { covers }, 10000);
+}
+
 export async function dispatchIntent(intentType, args = {}) {
-  if (!isSharedWorkerReady()) throw new Error('SharedWorker not active');
+  await ensureReady();
   const res = await rpc('intent', { intentType, args }, 20000);
   if (res?.rev) {
     lastKnownRev = res.rev;
@@ -256,13 +378,29 @@ export async function dispatchIntent(intentType, args = {}) {
 }
 
 export async function syncAll({ force = false } = {}) {
-  if (!isSharedWorkerReady()) throw new Error('SharedWorker not active');
+  await ensureReady();
   const res = await rpc('syncAll', { force }, 60000);
   if (res?.rev) {
     lastKnownRev = res.rev;
     cachedState = null;
   }
+  if (Array.isArray(res?.repos)) cachedMountedRepos = res.repos;
   return res;
+}
+
+export async function verifyAllBranchesOnRemote() {
+  await ensureReady();
+  return await rpc('verifyAllBranchesOnRemote', {}, 30000);
+}
+
+export async function clearLocalRepo({ includeSettings = false } = {}) {
+  await ensureReady();
+  cachedState = null;
+  cachedMountedRepos = [];
+  cachedRepoStatuses = {};
+  cachedDag = { repos: [], edges: [], cycles: [] };
+  try { localStorage.removeItem('ueue.mountedRepos'); } catch {}
+  return await rpc('clearLocalRepo', { includeSettings }, 15000);
 }
 
 export async function pushConfigUpdate() {
