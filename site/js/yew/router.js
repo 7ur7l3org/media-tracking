@@ -487,7 +487,8 @@ export function computePartonomyRefs(hierarchyData, targetQid, disambigMap = {})
       const nextRev = [...revSegments, p.segment];
       const ordinals = [...nextRev].reverse();
       const rootLabel = p.parentLabel || labels.get(p.parentId) || '';
-      const rootSlug = buildEntitySlug(rootLabel);
+      const rootYear = hierarchyData?.structure?.disambig?.[p.parentId]?.year || disambigMap?.[p.parentId]?.year || '';
+      const rootSlug = buildEntitySlug(rootLabel, rootYear);
       const path = formatEntityPath(p.parentId, { slug: rootSlug, ordinals });
       if (!seenPaths.has(path)) {
         seenPaths.add(path);

@@ -283,13 +283,16 @@ export function createHierarchyService({ sparql, transport = null, cache = null,
       }
     }
 
-    // If any unordered siblings collide on slug, enrich & cache their P31 type + year right inside the hierarchy payload
+    // Enrich & cache P31 type + year for colliding siblings AND all ancestor QIDs so every
+    // canonical alternate ref path in the @ refs bar includes the exact ancestor -YYYY year!
     const collidingQids = findCollidingSiblingQids({ structure, ancestry: ancRes.data });
-    if (collidingQids.length > 0) {
+    const ancQids = (ancRes.data || []).map(a => a?.id).filter(Boolean);
+    const enrichQids = Array.from(new Set([...collidingQids, ...ancQids]));
+    if (enrichQids.length > 0) {
       const fetchFn = transport
         ? (url) => transport(url, { timeoutMs: 10000 })
         : (typeof fetch === 'function' ? fetch : null);
-      structure.disambig = await fetchDisambigMap(collidingQids, fetchFn);
+      structure.disambig = await fetchDisambigMap(enrichQids, fetchFn);
     }
 
     const endpointsUsed = new Set([
