@@ -568,6 +568,7 @@ export function createRepoCore({
       if (requireCommit) throw new Error(`Cannot commit ${fileName}: file missing (${statErr?.message || statErr})`);
       return { committed: false, oid: null };
     }
+    const tAdd0 = Date.now();
     try {
       await git.add({ fs: pfs, dir, filepath: fileName });
     } catch (addErr) {
@@ -575,17 +576,19 @@ export function createRepoCore({
       throw addErr;
     }
     const statusMatrix = await git.statusMatrix({ fs: pfs, dir });
+    const fileRows = statusMatrix.filter(r => r[0] === fileName);
     const hasStaged = statusMatrix.some(([, head, workdir, stage]) => head !== stage || head !== workdir);
     if (!hasStaged) {
-      emitDiag(`WORKER commit skipped: no staged changes for ${fileName} (matrix=${JSON.stringify(statusMatrix.filter(r => r[0] === fileName))})`);
+      emitDiag(`WORKER commit skipped: no staged changes for ${fileName} (add=${Date.now() - tAdd0}ms, rows=${JSON.stringify(fileRows)})`);
       if (requireCommit) {
-        throw new Error(`git.add(${fileName}) produced no staged diff (HEAD unchanged)`);
+        throw new Error(`git.add(${fileName}) produced no staged diff (HEAD unchanged, rows=${JSON.stringify(fileRows)})`);
       }
       return { committed: false, oid: null };
     }
 
     const authorName = (repoDesc.authorName || login?.user?.login || 'ueue').trim();
     const authorEmail = `${authorName}@users.noreply.github.com`;
+    const tCommit0 = Date.now();
     const oid = await git.commit({
       fs: pfs,
       dir,
@@ -593,6 +596,11 @@ export function createRepoCore({
       author: { name: authorName, email: authorEmail },
     });
     const shortOid = (oid || '').slice(0, 7);
+    const verifiedHead = await readGitHeadFast(dir);
+    emitDiag(`WORKER commit OK: ${repoDesc.slug} ${shortOid} (add=${tCommit0 - tAdd0}ms, commit=${Date.now() - tCommit0}ms, verifiedHead=${verifiedHead?.oid?.slice(0, 7) || 'null'})`);
+    if (requireCommit && verifiedHead?.oid && oid && verifiedHead.oid !== oid) {
+      throw new Error(`Post-commit HEAD verification mismatch: expected ${shortOid}, got ${verifiedHead.oid.slice(0, 7)}`);
+    }
     pushStatus(`committed (${shortOid}), pushing…`, false, null, `committed ${shortOid}: ${commitMessage}`, repoDesc);
     return { committed: true, oid };
   }
@@ -640,6 +648,7 @@ export function createRepoCore({
       const updated = await enqueueRepo(repoDesc.slug, async () => {
         const localHead = await git.resolveRef({ fs: pfs, dir, ref: 'HEAD' }).catch(() => null);
         const remoteHead = await git.resolveRef({ fs: pfs, dir, ref: `origin/${primary}` }).catch(() => null);
+        emitDiag(`WORKER fetch-result ${repoName}: branch=${primary} local=${localHead?.slice(0, 7) || 'null'} origin=${remoteHead?.slice(0, 7) || 'null'}`);
         if (remoteHead && localHead !== remoteHead) {
           let localHasRemote = false;
           if (localHead) {
@@ -650,6 +659,7 @@ export function createRepoCore({
             if (localHead) {
               try { remoteHasLocal = await git.isDescendent({ fs: pfs, dir, oid: remoteHead, ancestor: localHead }); } catch {}
             }
+            emitDiag(`WORKER fetch-ff-check ${repoName}: localHasRemote=${localHasRemote} remoteHasLocal=${remoteHasLocal} mode=${repoDesc.mode}`);
             if (remoteHasLocal || repoDesc.mode === 'ro') {
               await git.checkout({ fs: pfs, dir, ref: primary, force: true }).catch(() => {});
               await git.writeRef({ fs: pfs, dir, ref: `refs/heads/${primary}`, value: remoteHead, force: true });
@@ -689,14 +699,22 @@ export function createRepoCore({
     if (repoDesc.mode === 'ro') return;
     const dir = getRepoDir(repoDesc);
     const primary = await detectPrimaryBranch(repoDesc);
+    const repoName = repoDesc.label || repoDesc.repo || 'repo';
     const fastHead = await readGitHeadFast(dir);
     const fastRemote = await readGitRefFast(dir, `refs/remotes/origin/${primary}`);
-    if (fastHead?.oid && fastRemote && fastHead.branch === primary && fastHead.oid === fastRemote) return;
+    if (fastHead?.oid && fastRemote && fastHead.branch === primary && fastHead.oid === fastRemote) {
+      emitDiag(`WORKER push-check ${repoName}: clean (${primary}@${fastHead.oid.slice(0, 7)} == origin/${primary})`);
+      return;
+    }
+    emitDiag(`WORKER push-check ${repoName}: ahead/diverged (head=${fastHead?.branch || '?'}@${fastHead?.oid?.slice(0, 7) || 'null'}, origin/${primary}=${fastRemote?.slice(0, 7) || 'null'})`);
     const git = await loadGit();
     const currentBranch = await git.currentBranch({ fs: pfs, dir, fullname: false }) || primary;
     const localHead = await git.resolveRef({ fs: pfs, dir, ref: 'HEAD' }).catch(() => null);
     const remoteHead = await git.resolveRef({ fs: pfs, dir, ref: `origin/${primary}` }).catch(() => null);
-    if (!localHead) return;
+    if (!localHead) {
+      emitDiag(`WORKER push-check ${repoName}: no local HEAD, aborting push`);
+      return;
+    }
     if (currentBranch === primary && localHead === remoteHead) return;
 
     if (currentBranch.includes('-session-') && remoteHead) {
@@ -707,7 +725,7 @@ export function createRepoCore({
           await git.writeRef({ fs: pfs, dir, ref: `refs/heads/${primary}`, value: remoteHead, force: true });
           await git.checkout({ fs: pfs, dir, ref: primary, force: true });
         });
-        pushStatus(`re-aligned ${repoDesc.label || repoDesc.repo} to ${primary}`, false, 'green', `merged session branch ${currentBranch} -> ${primary}`, repoDesc);
+        pushStatus(`re-aligned ${repoName} to ${primary}`, false, 'green', `merged session branch ${currentBranch} -> ${primary}`, repoDesc);
         return;
       }
     }
@@ -716,12 +734,12 @@ export function createRepoCore({
     const onAuth = authObj ? () => authObj : undefined;
     const httpOpts = getGitHttpOptions(login);
     const pipe = getPipeLabels(login);
-    const repoName = repoDesc.label || repoDesc.repo || 'repo';
 
     // Network push runs OUTSIDE ueue-git-lock so local commits never block on a slow/hung push!
-    pushStatus(`pushing ${repoName}…`, false, null, `pushing ${repoDesc.url} (${currentBranch}) via ${pipe.full}…`, repoDesc);
+    pushStatus(`pushing ${repoName} (${localHead.slice(0, 7)})…`, false, null, `pushing ${repoDesc.url} (${currentBranch}@${localHead.slice(0, 7)}) via ${pipe.full}…`, repoDesc);
     try {
-      await git.push({
+      const tPush0 = Date.now();
+      const pushRes = await git.push({
         fs: pfs,
         ...httpOpts,
         dir,
@@ -729,9 +747,14 @@ export function createRepoCore({
         ref: currentBranch,
         onAuth,
       });
-      pushStatus(`pushed ${repoName}`, false, 'green', `pushed ${repoName}`, repoDesc);
+      emitDiag(`WORKER push-res ${repoName}: ok=${pushRes?.ok} err=${pushRes?.error || 'none'} refs=${JSON.stringify(pushRes?.refs || {})} (${Date.now() - tPush0}ms)`);
+      if (pushRes && pushRes.ok === false) {
+        throw new Error(pushRes.error || `git.push rejected: ${JSON.stringify(pushRes.refs || pushRes)}`);
+      }
+      pushStatus(`pushed ${repoName} (${localHead.slice(0, 7)})`, false, 'green', `pushed ${repoName} (${currentBranch}@${localHead.slice(0, 7)})`, repoDesc);
     } catch (err) {
       const msg = err?.message || String(err);
+      emitDiag(`WORKER push ERR ${repoName}: ${msg}`);
       const isNonFF = /non-fast-forward|rejected|cannot lock ref|Updates were rejected/i.test(msg);
       if (!isNonFF || currentBranch.includes('-session-')) {
         throw err;
@@ -739,7 +762,7 @@ export function createRepoCore({
       const sessionBranch = `${primary}-session-${Date.now()}`;
       await enqueueRepo(repoDesc.slug, () => git.branch({ fs: pfs, dir, ref: sessionBranch, checkout: true }));
       pushStatus(`diverged: pushing ${sessionBranch}…`, false, 'orange', `non-ff push on ${primary}, diverged to ${sessionBranch}`, repoDesc);
-      await git.push({
+      const pushRes2 = await git.push({
         fs: pfs,
         ...httpOpts,
         dir,
@@ -747,6 +770,10 @@ export function createRepoCore({
         ref: sessionBranch,
         onAuth,
       });
+      emitDiag(`WORKER push-res(diverged) ${repoName}: ok=${pushRes2?.ok} err=${pushRes2?.error || 'none'}`);
+      if (pushRes2 && pushRes2.ok === false) {
+        throw new Error(pushRes2.error || `diverged git.push rejected`);
+      }
       pushStatus(`pushed diverged branch ${sessionBranch}`, false, 'orange', `pushed ${sessionBranch} (open PR on GitHub to merge)`, repoDesc);
     }
   }
@@ -802,13 +829,24 @@ export function createRepoCore({
 
   function scheduleBackgroundSync(repoDesc) {
     if (!repoDesc?.slug) return;
-    if (syncInFlight.has(repoDesc.slug)) return;
+    if (syncInFlight.has(repoDesc.slug)) {
+      emitDiag(`WORKER bg-sync ${repoDesc.slug}: already in-flight, will chain after current sync`);
+      syncInFlight.get(repoDesc.slug).finally(() => scheduleBackgroundSync(repoDesc));
+      return;
+    }
+    emitDiag(`WORKER bg-sync ${repoDesc.slug}: starting async remote push/sync`);
     (async () => {
       const login = await getValidLogin();
-      if (!login?.token) return;
+      if (!login?.token) {
+        emitDiag(`WORKER bg-sync ${repoDesc.slug}: aborted (no login token)`);
+        return;
+      }
       const updated = await syncSingleRepo(repoDesc, login);
       if (updated) await rebuildMergedData('sync', repoDesc.slug);
-    })().catch(() => {});
+    })().catch((err) => {
+      emitDiag(`WORKER bg-sync ERR ${repoDesc.slug}: ${err?.message || err}`);
+      pushStatus(`push error (${repoDesc.label || repoDesc.repo}): ${err?.message || err}`, true, null, null, repoDesc);
+    });
   }
 
   async function readLocalRepoConfig(repoDesc) {
@@ -1223,6 +1261,7 @@ export function createRepoCore({
     if (!repoDesc) throw new Error('No writable content repository mounted');
     if (repoDesc.mode === 'ro') throw new Error(`Repository "${repoDesc.label}" is read-only`);
 
+    emitDiag(`WORKER intent(${intentType}) start: qid=${payload.qid || '-'} repo=${repoDesc.slug} queue=${payload.queueName || '-'}`);
     const dir = getRepoDir(repoDesc);
     let hasHead = Boolean((await readGitHeadFast(dir))?.oid);
     if (!hasHead) {
@@ -1313,8 +1352,13 @@ export function createRepoCore({
         throw new Error(`Unknown intent: ${intentType}`);
       }
 
-      if (!changed) return;
-      await pfs.writeFile(filePath, JSON.stringify(doc, null, 2) + '\n', 'utf8');
+      if (!changed) {
+        emitDiag(`WORKER intent(${intentType}) no-op (changed=false)`);
+        return;
+      }
+      const serialized = JSON.stringify(doc, null, 2) + '\n';
+      await pfs.writeFile(filePath, serialized, 'utf8');
+      emitDiag(`WORKER intent(${intentType}) wrote ${serialized.length}B to ${filePath}`);
       commitResult = await commitRepoUnlocked(repoDesc, commitMessage, login, { requireCommit: true });
       await rebuildMergedData('mutation', repoDesc.slug, qid || null);
     });
