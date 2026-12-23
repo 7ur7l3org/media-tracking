@@ -1019,7 +1019,7 @@ export async function fetchRecentlyReleased({
   const cleanGenres = Array.from(new Set((genreQids || []).map(q => String(q).trim()).filter(q => /^Q\d+$/.test(q)))).sort();
   const isCustomFilter = cleanClasses.length > 0 || cleanGenres.length > 0 || off > 0 || cap !== 50 || win.period !== 'feed';
   const keySuffix = `${cleanClasses.length ? `:c=${cleanClasses.join(',')}` : ''}${cleanGenres.length ? `:g=${cleanGenres.join(',')}` : ''}`;
-  const cacheKey = `home:rel:raw:v2:${win.period}:${win.val || 'feed'}:${off}:${cap}${keySuffix}`;
+  const cacheKey = `home:rel:raw:v3:${win.period}:${win.val || 'feed'}:${off}:${cap}${keySuffix}`;
 
   const deriveReleased = (raw) => {
     const ents = raw.ents || {};
@@ -1399,7 +1399,7 @@ export async function fetchWikipediaTrending({
 
   // Cache the raw unfiltered upstream slice per (period, val, poolCap) — immutable past periods live forever in KV!
   const poolCap = Math.max(cap, excl.size > 0 ? Math.min(60, cap + 16) : cap);
-  const cacheKey = `home:trend:raw:v2:${initWin.period}:${initWin.val}:${poolCap}`;
+  const cacheKey = `home:trend:raw:v3:${initWin.period}:${initWin.val}:${poolCap}`;
 
   const deriveTrending = (raw) => {
     const ents = raw.ents || {};

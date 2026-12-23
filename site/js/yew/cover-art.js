@@ -299,7 +299,7 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
 
     // 1. SINGLE unified cover resolver (N=1 executes the EXACT same resolveCoversBatch + pickCoverFromSources as N=50!)
     if (transport) {
-      const batch = await resolveCoversBatch({ [qid]: entity }, { transport, size: 'large', thumbWidth: 600 }).catch(() => ({}));
+      const batch = await resolveCoversBatch({ [qid]: entity }, { transport, size: 'large', thumbWidth: 600, maxParentDepth: 0 }).catch(() => ({}));
       const base = batch[qid];
       if (base?.url) {
         const [thumbOk, bgOk] = await Promise.all([
@@ -406,7 +406,7 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
   async function resolveCover(entity) {
     const qid = entity?.id;
     const tvdbKey = (typeof getTvdbKey === 'function' ? getTvdbKey() : '')?.trim() || '';
-    const cacheKey = qid ? `yew:cover:v5:${tvdbKey ? 'tvdb:' : ''}${qid}` : null;
+    const cacheKey = qid ? `yew:cover:v6:${tvdbKey ? 'tvdb:' : ''}${qid}` : null;
     if (cache && cacheKey) {
       const hit = await cache.get(cacheKey);
       if (hit && (hit.fresh || hit.stale)) {
@@ -543,7 +543,7 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
     return null;
   };
 
-  const fetchWikiLangBatch = async (lang, titleToQids) => {
+  const fetchWikiLangBatch = async (lang, titleToQids, targetMap = wikiThumbByQid) => {
     const titles = Array.from(titleToQids.keys());
     if (!titles.length || (!transport && !fetchJson)) return;
     for (let i = 0; i < titles.length; i += 50) {
@@ -568,8 +568,8 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
           if (!thumb) continue;
           const origTitle = canonToOrig.get(page.title) || page.title;
           for (const qid of (titleToQids.get(origTitle) || [])) {
-            if (!wikiThumbByQid.has(qid)) {
-              wikiThumbByQid.set(qid, { url: thumb, source: `${lang}wiki` });
+            if (!targetMap.has(qid)) {
+              targetMap.set(qid, { url: thumb, source: `${lang}wiki` });
             }
           }
         }
@@ -616,18 +616,10 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
     }
   }
   if (otherLangMaps.size) {
-    const minRarity = (m) => {
-      let best = 999;
-      for (const qids of m.values()) {
-        for (const q of qids) {
-          const c = sitelinkCountByQid.get(q) || 999;
-          if (c < best) best = c;
-        }
-      }
-      return best;
-    };
+    // Strictly deterministic language order (alphabetical by lang code) so Home (N=50)
+    // and Entity (N=1) ALWAYS select the exact same *wiki image regardless of batch composition or network race!
     const sortedLangs = Array.from(otherLangMaps.entries())
-      .sort((a, b) => (b[1].size - a[1].size) || (minRarity(a[1]) - minRarity(b[1])));
+      .sort((a, b) => a[0].localeCompare(b[0]));
     for (let i = 0; i < sortedLangs.length; i += 6) {
       const wave = sortedLangs.slice(i, i + 6).map(([lang, m]) => {
         // Prune QIDs that already resolved in an earlier wave
@@ -639,7 +631,17 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
         return needed.size ? [lang, needed] : null;
       }).filter(Boolean);
       if (!wave.length) continue;
-      await Promise.all(wave.map(([lang, m]) => fetchWikiLangBatch(lang, m)));
+      // Collect each language's hits into its own map, then merge in strict sortedLangs order (zero race!)
+      const waveResults = await Promise.all(wave.map(async ([lang, m]) => {
+        const hits = new Map();
+        await fetchWikiLangBatch(lang, m, hits);
+        return hits;
+      }));
+      for (const hits of waveResults) {
+        for (const [qid, hit] of hits.entries()) {
+          if (!wikiThumbByQid.has(qid)) wikiThumbByQid.set(qid, hit);
+        }
+      }
     }
   }
 

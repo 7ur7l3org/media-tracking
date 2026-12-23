@@ -89,7 +89,7 @@ function makeSchemaTypeCache(store, context, { forceRefresh = false } = {}) {
 }
 
 // Bump whenever entity SSR bundle shape or public art providers change so stale KV entries auto-refresh.
-const ENTITY_SSR_SCHEMA_VERSION = 13;
+const ENTITY_SSR_SCHEMA_VERSION = 14;
 
 async function storeBundleInEdgeCache(store, qid, bundle) {
   if (!store || !bundle || bundle.status !== 'ok') return;
