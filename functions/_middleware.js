@@ -7,6 +7,7 @@ import { createSparqlClient } from '../site/js/yew/sparql.js';
 import { createHierarchyService } from '../site/js/yew/hierarchy.js';
 import { createMagicResolver } from '../site/js/yew/magic.js';
 import { createEdgeStore } from './lib/edge-store.js';
+import { onRequest as handleWisp } from './api/wisp.js';
 import {
   parseRoute,
   resolvePartonomyPath,
@@ -167,7 +168,11 @@ export async function onRequest(context) {
   }
 
   const url = new URL(request.url);
-  // Never intercept /api/* routes (handled by functions/api/*)
+  // Handle /api/wisp directly without context.next(): Cloudflare Pages context.next() breaks 101 WebSocket message delivery!
+  if (url.pathname === '/api/wisp') {
+    return handleWisp(context);
+  }
+  // Never intercept other /api/* routes (handled by functions/api/*)
   if (url.pathname.startsWith('/api/')) {
     return context.next();
   }

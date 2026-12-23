@@ -156,7 +156,10 @@ export async function onRequest(context) {
   safeSend(makeContinuePacket(0, INITIAL_BUFFER));
 
   server.addEventListener('message', (event) => {
-    const raw = event.data;
+    let raw = event.data;
+    if (ArrayBuffer.isView(raw)) {
+      raw = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
+    }
     if (!(raw instanceof ArrayBuffer) || raw.byteLength < 5) return;
 
     const view = new DataView(raw);
