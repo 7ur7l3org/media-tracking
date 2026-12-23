@@ -78,6 +78,13 @@ try {
   if (localStorage.getItem("ueue.hasLogin") === "1") {
     document.documentElement.setAttribute("data-logged-in", "1");
   }
+  const urlSize = new URLSearchParams(location.search).get("size");
+  const prefSize = (urlSize === "s" || urlSize === "m" || urlSize === "l")
+    ? urlSize
+    : (localStorage.getItem("ueue.homeSize") || "");
+  if (prefSize === "s" || prefSize === "m" || prefSize === "l") {
+    document.documentElement.setAttribute("data-home-size", prefSize);
+  }
 } catch {}
 
 // Ensure updateSystemThemeListener() is called at least once on load (e.g. if using system theme preference, watch it if it changes)

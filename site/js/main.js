@@ -396,10 +396,8 @@ async function navigateFromUrl() {
         const hit = await getCached(qid).catch(() => null);
         if (!hit?.url) return;
         const existingImg = poster.querySelector('img');
-        if (existingImg) {
-          if (existingImg.src !== hit.url) existingImg.src = hit.url;
-          return;
-        }
+        // Never jarringly overwrite an already-rendered poster image on Home; only fill imageless cards!
+        if (existingImg) return;
         const typo = poster.querySelector('.home-typo-cover');
         const img = document.createElement('img');
         img.src = hit.url;
@@ -416,6 +414,7 @@ async function navigateFromUrl() {
       const s = (size === 's' || size === 'l') ? size : 'm';
       homeEl.classList.remove('home-view-cards', 'home-view-list', 'home-size-s', 'home-size-m', 'home-size-l');
       homeEl.classList.add(`home-view-${v}`, `home-size-${s}`);
+      document.documentElement.setAttribute('data-home-size', s);
       homeEl.setAttribute('data-view', v);
       homeEl.setAttribute('data-size', s);
       homeEl.querySelectorAll('a[data-home-view]').forEach(a => a.classList.toggle('active', a.getAttribute('data-home-view') === v));

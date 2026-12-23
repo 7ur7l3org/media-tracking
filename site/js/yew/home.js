@@ -1005,15 +1005,15 @@ function deriveCardCover(entity, wikiThumb, altWikiThumb) {
     : '';
   const verifiedWiki = wikiThumb || altWikiThumb || '';
   if (verifiedWiki) {
-    return { thumbUrl: verifiedWiki, fallbackThumbUrl: det?.thumbUrl || commonsUrl || '' };
+    return { thumbUrl: verifiedWiki, fallbackThumbUrl: det?.thumbUrl || commonsUrl || '', thumbVerified: true };
   }
   if (det?.thumbUrl) {
-    return { thumbUrl: det.thumbUrl, fallbackThumbUrl: commonsUrl || '' };
+    return { thumbUrl: det.thumbUrl, fallbackThumbUrl: commonsUrl || '', thumbVerified: false };
   }
   if (commonsUrl) {
-    return { thumbUrl: commonsUrl, fallbackThumbUrl: '' };
+    return { thumbUrl: commonsUrl, fallbackThumbUrl: '', thumbVerified: true };
   }
-  return { thumbUrl: '', fallbackThumbUrl: '' };
+  return { thumbUrl: '', fallbackThumbUrl: '', thumbVerified: false };
 }
 
 export async function fetchRecentlyReleased({
@@ -1064,6 +1064,7 @@ export async function fetchRecentlyReleased({
         genres: x.genres,
         thumbUrl: cov.thumbUrl,
         fallbackThumbUrl: cov.fallbackThumbUrl,
+        thumbVerified: cov.thumbVerified,
         views30d,
       };
     });
@@ -1413,6 +1414,7 @@ export async function fetchWikipediaTrending({
         releaseDate: extractReleaseIso(e),
         thumbUrl: cov.thumbUrl,
         fallbackThumbUrl: cov.fallbackThumbUrl,
+        thumbVerified: cov.thumbVerified,
       };
     });
     return {
@@ -1900,8 +1902,9 @@ export function renderHomeCardHtml(item, { badgeText = '', badgeSubText = '', sc
     ? ` data-fb="${escHtml(item.fallbackThumbUrl)}" onerror="${onErr}"`
     : ` onerror="${onErr}"`;
   const loadingAttr = eager ? 'eager' : 'lazy';
+  const hideTypoInitially = Boolean(item.thumbUrl && item.thumbVerified !== false);
   const posterInner = item.thumbUrl
-    ? `${typoCoverHtml(true)}<img src="${escHtml(item.thumbUrl)}" alt="${escHtml(item.label)}" loading="${loadingAttr}"${fbAttr}>`
+    ? `${typoCoverHtml(hideTypoInitially)}<img src="${escHtml(item.thumbUrl)}" alt="${escHtml(item.label)}" loading="${loadingAttr}"${fbAttr}>`
     : typoCoverHtml(false);
 
   const viewAttrs = item.views

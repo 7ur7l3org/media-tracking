@@ -2502,17 +2502,20 @@ footer.git-info {
   50% { opacity: 0.3; }
 }
 
-/* Card size knobs (S / M / L) */
+/* Card size knobs (S / M / L) — :root[data-home-size] applied synchronously in theme.js for zero M->S/L layout jump */
+:root[data-home-size="s"] .home-card-grid,
 .home-size-s .home-card-grid {
   grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
   gap: 0.65rem;
 }
 
+:root[data-home-size="m"] .home-card-grid,
 .home-size-m .home-card-grid {
   grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
   gap: 0.85rem;
 }
 
+:root[data-home-size="l"] .home-card-grid,
 .home-size-l .home-card-grid {
   grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
   gap: 1rem;
