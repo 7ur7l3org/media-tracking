@@ -255,10 +255,28 @@ export function createHierarchyService({ sparql, transport = null, cache = null,
       getFlatGroups(entityId),
     ]);
 
-    const treeResults = await Promise.all(rootsRes.data.map(root => getP527Tree(root)));
+    let roots = rootsRes.data;
+    // If entityId isn't directly inside a P527 tree (e.g. an uncollected chapter linked via P179/P361
+    // to a series that IS inside a P527 hierarchy), resolve the P527 roots of its primary upward container
+    // so the entity renders the exact same hierarchy tree as its parent series instead of a flat dump!
+    if (roots.length === 1 && roots[0] === entityId) {
+      const upwardContainers = (flatRes.data || [])
+        .map(fg => fg.container)
+        .filter(c => c && c !== entityId);
+      if (upwardContainers.length > 0) {
+        const parentRootsResults = await Promise.all(upwardContainers.map(c => getP527Roots(c)));
+        const mergedRoots = new Set(roots);
+        for (const pr of parentRootsResults) {
+          for (const r of (pr.data || [])) mergedRoots.add(r);
+        }
+        roots = Array.from(mergedRoots);
+      }
+    }
+
+    const treeResults = await Promise.all(roots.map(root => getP527Tree(root)));
     const structure = { trees: [] };
     const p527CoveredIds = new Set();
-    rootsRes.data.forEach((root, idx) => {
+    roots.forEach((root, idx) => {
       const edges = treeResults[idx].data;
       if (edges.length > 0) {
         structure.trees.push({ type: 'hierarchy', root, edges });
@@ -283,11 +301,12 @@ export function createHierarchyService({ sparql, transport = null, cache = null,
       }
     }
 
-    // Enrich & cache P31 type + year for colliding siblings, all ancestor QIDs, and entityId itself
+    // Enrich & cache P31 type + year for colliding siblings, all ancestor QIDs, P527 roots, and entityId itself
     // so every canonical alternate ref path and partonomy root slug includes the exact -YYYY year!
     const collidingQids = findCollidingSiblingQids({ structure, ancestry: ancRes.data });
     const ancQids = (ancRes.data || []).map(a => a?.id).filter(Boolean);
-    const enrichQids = Array.from(new Set([...collidingQids, ...ancQids, entityId]));
+    const treeRoots = structure.trees.map(t => t.root || t.container).filter(Boolean);
+    const enrichQids = Array.from(new Set([...collidingQids, ...ancQids, ...treeRoots, entityId]));
     if (enrichQids.length > 0) {
       const fetchFn = transport
         ? (url) => transport(url, { timeoutMs: 10000 })
@@ -469,7 +488,7 @@ export function createHierarchyService({ sparql, transport = null, cache = null,
   }
 
   async function exploreHierarchy(entityId, { onRevalidate = null, onRevalidateError = null } = {}) {
-    const cacheKey = `yew:hierarchy:v4:${entityId}`;
+    const cacheKey = `yew:hierarchy:v5:${entityId}`;
     if (cache) {
       const hit = await cache.get(cacheKey);
       if (hit && hit.fresh) {
