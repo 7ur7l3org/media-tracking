@@ -19,7 +19,7 @@
 </head>
 <body>
   <header class="site-header">
-    <div class="site-title">ueue🫵 — Test Workbench</div>
+    <div class="site-title">ueue🫵 — Test Workbench <span id="testBuildBadge" class="small-id" style="font-weight:normal;opacity:0.75;margin-left:0.5rem;"></span></div>
     <nav class="site-nav">
       [<a href="index.html">Media</a>]
       [<a href="test.html" class="active">Test</a>]
@@ -59,6 +59,13 @@
   </table>
 
   <script type="module">
+    fetch(`build-info.json?t=${Date.now()}`, { cache: 'no-store' })
+      .then(r => r.ok ? r.json() : null)
+      .then(b => {
+        const el = document.getElementById('testBuildBadge');
+        if (el && b) el.textContent = `build ${b.commit || '?'} · ${b.time || ''} · fp ${b.fingerprint || ''}`;
+      }).catch(() => {});
+
     import { getConfig } from './js/yew/config.js';
     import { createTransport } from './js/yew/transport.js';
     import { createSparqlClient } from './js/yew/sparql.js';
