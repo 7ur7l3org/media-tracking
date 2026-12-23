@@ -166,38 +166,6 @@ async function fetchEntityForCover(qid, transport) {
   return data?.entities?.[qid] || null;
 }
 
-function isBrowserImageUrl(url) {
-  if (!url) return false;
-  const path = String(url).split('?')[0].toLowerCase();
-  return !/\.(pdf|djvu|tiff?|og[gv]|webm|mp4|svgz)$/i.test(path);
-}
-
-async function fetchWikiPageImage(lang, title, transport) {
-  const url = `https://${lang}.wikipedia.org/w/api.php?action=query&format=json&origin=*` +
-    `&titles=${encodeURIComponent(title)}&prop=pageimages&piprop=thumbnail|original&pithumbsize=600&pilicense=any&redirects=1`;
-  const res = await transport(url, { timeoutMs: 8000 });
-  if (!res.ok) return null;
-  const data = await res.json();
-  const pages = Object.values(data?.query?.pages || {});
-  for (const p of pages) {
-    const thumb = p?.thumbnail?.source || null;
-    const rawOrig = p?.original?.source || null;
-    const safeOrig = isBrowserImageUrl(rawOrig) ? rawOrig : null;
-    if (thumb || safeOrig) {
-      return {
-        thumbUrl: thumb || safeOrig,
-        fullUrl: safeOrig || thumb,
-        backgroundUrl: null,
-        width: p?.thumbnail?.width || p?.original?.width || null,
-        height: p?.thumbnail?.height || p?.original?.height || null,
-        source: `${lang}wiki`,
-        pageTitle: p.title || title,
-      };
-    }
-  }
-  return null;
-}
-
 export function createCoverArtService({ transport, cache = null, getTvdbKey = null } = {}) {
   // In-memory TVDB JWT cache keyed by apiKey (valid ~1 month, refresh every 12h)
   const tvdbTokens = new Map(); // apiKey -> { token, expiresAt }
@@ -317,10 +285,10 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
 
   async function resolveFresh(entity, tvdbKey, depth = 0, visited = new Set()) {
     if (!entity) return null;
+    const qid = entity.id || '_single';
     if (entity.id) visited.add(entity.id);
 
     const det = getDeterministicCoverFromClaims(entity, { size: 'large' });
-    // Helper: optionally enrich a Wikipedia poster with a verified widescreen backdrop from Metahub/Steam
     const attachBackdrop = async (hit) => {
       if (!hit || hit.backgroundUrl || !det?.backgroundUrl || !transport) return hit;
       if (await probeImageOk(det.backgroundUrl)) {
@@ -329,51 +297,47 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
       return hit;
     };
 
-    // 1. Wikipedia (enwiki -> ALL other *wiki sitelinks) — 100% identical poster order to Home & Search!
-    const enTitle = entity.sitelinks?.enwiki?.title;
-    if (enTitle && transport) {
-      try {
-        const hit = await fetchWikiPageImage('en', enTitle, transport);
-        if (hit) return attachBackdrop(hit);
-      } catch {}
-    }
-
-    if (entity.sitelinks && transport) {
-      const otherWikis = [];
-      for (const [siteKey, sl] of Object.entries(entity.sitelinks)) {
-        if (siteKey === 'enwiki' || !siteKey.endsWith('wiki') || siteKey === 'commonswiki') continue;
-        const lang = siteKey.slice(0, -4).replace(/_/g, '-');
-        if (!/^[a-z-]{2,12}$/.test(lang) || !sl?.title) continue;
-        otherWikis.push({ lang, title: sl.title });
-      }
-      for (let i = 0; i < otherWikis.length; i += 6) {
-        const wave = otherWikis.slice(i, i + 6);
-        const hits = await Promise.all(
-          wave.map(w => fetchWikiPageImage(w.lang, w.title, transport).catch(() => null))
-        );
-        const found = hits.find(Boolean);
-        if (found) return attachBackdrop(found);
-      }
-    }
-
-    // 2. Deterministic gap-fillers (Metahub P345, Steam P1733, CoverArtArchive P436, OpenLibrary P648/P212)
-    if (transport && det) {
-      const [thumbOk, bgOk] = await Promise.all([
-        det.thumbUrl ? probeImageOk(det.thumbUrl) : Promise.resolve(false),
-        det.backgroundUrl ? probeImageOk(det.backgroundUrl) : Promise.resolve(false),
-      ]);
-      if (thumbOk || bgOk) {
-        const bg = bgOk ? det.backgroundUrl : null;
-        return {
-          ...det,
-          thumbUrl: thumbOk ? det.thumbUrl : bg,
-          fullUrl: thumbOk ? (det.fullUrl || det.thumbUrl) : bg,
-          backgroundUrl: bg,
-        };
+    // 1. SINGLE unified cover resolver (N=1 executes the EXACT same resolveCoversBatch + pickCoverFromSources as N=50!)
+    if (transport) {
+      const batch = await resolveCoversBatch({ [qid]: entity }, { transport, size: 'large', thumbWidth: 600 }).catch(() => ({}));
+      const base = batch[qid];
+      if (base?.url) {
+        if (base.verified) {
+          return attachBackdrop({
+            thumbUrl: base.url,
+            fullUrl: base.url,
+            backgroundUrl: null,
+            source: base.source,
+            sourceUrl: base.sourceUrl || undefined,
+          });
+        }
+        // Unverified deterministic URL (Metahub/Steam/CAA/OL): HEAD-probe before rendering on entity page
+        const [thumbOk, bgOk] = await Promise.all([
+          probeImageOk(base.url),
+          det?.backgroundUrl ? probeImageOk(det.backgroundUrl) : Promise.resolve(false),
+        ]);
+        if (thumbOk || bgOk) {
+          const bg = bgOk ? det.backgroundUrl : null;
+          return {
+            thumbUrl: thumbOk ? base.url : bg,
+            fullUrl: thumbOk ? (det?.fullUrl || base.url) : bg,
+            backgroundUrl: bg,
+            source: base.source,
+            sourceUrl: det?.sourceUrl || undefined,
+          };
+        }
+        if (base.fallbackUrl) {
+          return attachBackdrop({
+            thumbUrl: base.fallbackUrl,
+            fullUrl: base.fallbackUrl,
+            backgroundUrl: null,
+            source: 'commons',
+          });
+        }
       }
     }
 
-    // 3. On-demand TV gap-fillers (only run when Wikipedia & Tier 2 miss or 404)
+    // 2. Entity-only on-demand gap-fillers (only when unified resolver found nothing valid)
     if (transport) {
       try {
         const hit = await fetchTvmazeArtwork(entity);
@@ -392,27 +356,7 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
       } catch {}
     }
 
-    // 4. Fallback: Wikidata P18 (image) or P154 (logo image) on Wikimedia Commons
-    const p18 = firstStringClaim(entity, 'P18');
-    if (p18) {
-      return {
-        thumbUrl: commonsFileUrl(p18, 600),
-        fullUrl: commonsFileUrl(p18, null),
-        backgroundUrl: null,
-        source: 'commons-P18',
-      };
-    }
-    const p154 = firstStringClaim(entity, 'P154');
-    if (p154) {
-      return {
-        thumbUrl: commonsFileUrl(p154, 600),
-        fullUrl: commonsFileUrl(p154, null),
-        backgroundUrl: null,
-        source: 'commons-P154',
-      };
-    }
-
-    // 4. Fallback: walk up parent claims (P4908 season -> P179 series -> P361 part of), up to 2 hops
+    // 3. Parent walk (P4908 season -> P179 series -> P361 part of), up to 2 hops
     if (depth < 2 && transport) {
       for (const parentQid of getParentQids(entity)) {
         if (visited.has(parentQid)) continue;
@@ -691,6 +635,7 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
         url: picked.url,
         fallbackUrl: picked.fallbackUrl || undefined,
         source: picked.source,
+        verified: picked.verified,
       };
     }
   }
