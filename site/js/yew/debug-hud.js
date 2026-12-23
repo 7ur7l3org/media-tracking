@@ -258,7 +258,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
     if (cacheStats) {
       const rfs = cacheStats.repoFs;
       const rfsStr = rfs ? ` · repoFS=${rfs.count} keys (superblock=${formatBytes(rfs.sbBytes)}, stores=[${(rfs.stores || []).join(',')}])` : '';
-      const estStr = cacheStats.storageEst ? ` · originStorage=${formatBytes(cacheStats.storageEst.usage)}/${formatBytes(cacheStats.storageEst.quota)}` : '';
+      const estStr = cacheStats.storageEst ? ` · originStorage=${formatBytes(cacheStats.storageEst.usage)}/${formatBytes(cacheStats.storageEst.quota)} (persisted=${cacheStats.storageEst.persisted})` : '';
       lines.push(`caches: wikidataCache=${cacheStats.wd.count}(${formatBytes(cacheStats.wd.bytes)}) · yewSwrCache=${cacheStats.swr.count}(${formatBytes(cacheStats.swr.bytes)})${rfsStr}${estStr}`);
     }
     return lines;
@@ -348,7 +348,8 @@ export function initDebugHud({ sparql, onEvent = null }) {
     try {
       if (navigator.storage?.estimate) {
         const est = await navigator.storage.estimate();
-        storageEst = { usage: est.usage || 0, quota: est.quota || 0 };
+        const persisted = await navigator.storage.persisted?.().catch(() => null);
+        storageEst = { usage: est.usage || 0, quota: est.quota || 0, persisted };
       }
     } catch {}
     cacheStats = { wd, swr, repoFs: repoStore, storageEst };
