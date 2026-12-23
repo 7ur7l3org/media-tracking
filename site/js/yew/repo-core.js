@@ -895,6 +895,16 @@ export function createRepoCore({
       pushStatus(`pushed ${repoName} (${localHead.slice(0, 7)})`, false, 'green', `pushed ${repoName} (${currentBranch}@${localHead.slice(0, 7)}${headSubject ? ` "${headSubject}"` : ''})`, repoDesc);
     } catch (err) {
       const msg = err?.message || String(err);
+      // If GitHub says "cannot lock ref ... is at <localHead>", our exact commit already landed on origin!
+      if (localHead && msg.includes(`is at ${localHead}`)) {
+        emitDiag(`WORKER push already landed on origin (${currentBranch}@${localHead.slice(0, 7)})`);
+        await enqueueRepo(repoDesc.slug, () =>
+          git.writeRef({ fs: pfs, dir, ref: `refs/remotes/origin/${currentBranch}`, value: localHead, force: true })
+        ).catch(() => {});
+        setRepoStatus(repoDesc, { state: 'ok', syncFailed: false, branch: currentBranch, primary, prNumber: null, prUrl: '', prError: '', message: 'pushed' });
+        pushStatus(`pushed ${repoName} (${localHead.slice(0, 7)})`, false, 'green', `pushed ${repoName} (${currentBranch}@${localHead.slice(0, 7)}${headSubject ? ` "${headSubject}"` : ''})`, repoDesc);
+        return;
+      }
       emitDiag(`WORKER push ERR ${repoName}: ${msg}`);
       // Only diverge to a -session- branch on genuine non-fast-forward rejection (never on transient cannot-lock-ref / network blips)
       const isNonFF = /non-fast-forward|not a simple fast-forward|Updates were rejected/i.test(msg);

@@ -190,7 +190,17 @@ export async function wispFetch(url, options = {}, wispUrl = getWispUrl(), { _re
       dbg?.recordSlot?.('wisp', { status: 'ok', durationMs: ms, detail: `${res.status} ${shortTarget}` });
       return _readArrayBuffer ? { res, buf } : res;
     } catch (err) {
-      emit(`WISP retry ${method} ${shortTarget}: ${err?.message || err}`);
+      const errMsg = err?.message || String(err);
+      // Never blindly retry a non-idempotent git-receive-pack POST unless it failed before connecting (MuxTaskEnded/Connect)
+      const isReceivePack = method === 'POST' && shortTarget.includes('git-receive-pack');
+      const failedBeforeSend = /MuxTaskEnded|Connect/i.test(errMsg);
+      if (isReceivePack && !failedBeforeSend) {
+        const ms = Date.now() - t0;
+        emit(`WISP ERR ${method} ${shortTarget} (${ms}ms, no-retry): ${errMsg}`);
+        dbg?.recordSlot?.('wisp', { status: 'error', durationMs: ms, detail: `${shortTarget}: ${errMsg}` });
+        throw err;
+      }
+      emit(`WISP retry ${method} ${shortTarget}: ${errMsg}`);
       // Detach ONLY the failed client (without freeing it while sibling requests are still using it!)
       resetClient(client);
       try {
