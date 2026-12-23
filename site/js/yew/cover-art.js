@@ -166,20 +166,27 @@ async function fetchEntityForCover(qid, transport) {
   return data?.entities?.[qid] || null;
 }
 
+function isBrowserImageUrl(url) {
+  if (!url) return false;
+  const path = String(url).split('?')[0].toLowerCase();
+  return !/\.(pdf|djvu|tiff?|og[gv]|webm|mp4|svgz)$/i.test(path);
+}
+
 async function fetchWikiPageImage(lang, title, transport) {
   const url = `https://${lang}.wikipedia.org/w/api.php?action=query&format=json&origin=*` +
-    `&titles=${encodeURIComponent(title)}&prop=pageimages&piprop=thumbnail|original&pithumbsize=600&pilicense=any`;
+    `&titles=${encodeURIComponent(title)}&prop=pageimages&piprop=thumbnail|original&pithumbsize=600&pilicense=any&redirects=1`;
   const res = await transport(url, { timeoutMs: 8000 });
   if (!res.ok) return null;
   const data = await res.json();
   const pages = Object.values(data?.query?.pages || {});
   for (const p of pages) {
-    const thumb = p?.thumbnail?.source;
-    const orig = p?.original?.source;
-    if (thumb || orig) {
+    const thumb = p?.thumbnail?.source || null;
+    const rawOrig = p?.original?.source || null;
+    const safeOrig = isBrowserImageUrl(rawOrig) ? rawOrig : null;
+    if (thumb || safeOrig) {
       return {
-        thumbUrl: thumb || orig,
-        fullUrl: orig || thumb,
+        thumbUrl: thumb || safeOrig,
+        fullUrl: safeOrig || thumb,
         backgroundUrl: null,
         width: p?.thumbnail?.width || p?.original?.width || null,
         height: p?.thumbnail?.height || p?.original?.height || null,
@@ -510,7 +517,7 @@ export async function resolvePublicCover(entity, { transport } = {}) {
   const hit = await svc.resolveCover(entity, { force: true });
   if (!hit) return null;
   return {
-    url: hit.fullUrl || hit.thumbUrl || '',
+    url: hit.thumbUrl || hit.fullUrl || '',
     backgroundUrl: hit.backgroundUrl || undefined,
     source: hit.source || 'public',
     sourceUrl: hit.sourceUrl || (hit.pageTitle ? `https://${(hit.source || 'enwiki').replace(/wiki$/, '')}.wikipedia.org/wiki/${encodeURIComponent(hit.pageTitle.replace(/ /g, '_'))}` : undefined),
