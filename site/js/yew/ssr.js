@@ -386,18 +386,8 @@ export async function startStagedEntityBundle(qid, {
 
   const claimsObj = entity.claims || {};
   const allPids = Object.keys(claimsObj);
-  // Prioritize core visible properties (type, genre, directors, writers, country, network, series links)
-  // before huge cast/award lists so giant TV entities like House (Q23558) never starve visible labels!
-  const PRIORITY_PIDS = [
-    'P31', 'P136', 'P57', 'P58', 'P162', 'P170', 'P50', 'P175', 'P86', 'P123',
-    'P495', 'P364', 'P449', 'P272', 'P750', 'P179', 'P361', 'P4908', 'P155', 'P156', 'P527',
-  ];
-  const orderedPids = [
-    ...PRIORITY_PIDS.filter(p => claimsObj[p]),
-    ...allPids.filter(p => !PRIORITY_PIDS.includes(p)),
-  ];
   const refQids = new Set();
-  for (const pid of orderedPids) {
+  for (const pid of allPids) {
     for (const c of (claimsObj[pid] || [])) {
       const rv = c?.mainsnak?.datavalue?.value;
       if (rv && rv['entity-type'] === 'item' && rv.id) {
@@ -419,7 +409,7 @@ export async function startStagedEntityBundle(qid, {
       hierarchyService?.getPropertyClosure
         ? hierarchyService.getPropertyClosure(allPids).catch(() => ({ data: {} }))
         : Promise.resolve({ data: {} }),
-      fetchBatchedEntities(Array.from(refQids).slice(0, 350), 'labels', fetchJson),
+      fetchBatchedEntities(Array.from(refQids), 'labels', fetchJson),
     ]);
 
     const closureMapping = closureRes?.data || closureRes || {};
