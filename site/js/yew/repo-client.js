@@ -116,7 +116,8 @@ function handleWorkerMessage(msg) {
   if (msg.type === 'log' && msg.line) {
     const logEl = document.getElementById('gitLogContent');
     if (logEl) {
-      logEl.textContent = logEl.textContent ? `${logEl.textContent}\n${msg.line}` : msg.line;
+      const prev = logEl.textContent.replace(/\n$/, '');
+      logEl.textContent = (prev ? `${prev}\n${msg.line}` : msg.line) + '\n';
     }
     window.yew?.debug?.logOp?.(`GIT(worker) ${msg.rawMessage || msg.line}`, msg.ts ? `${msg.ts} +${Math.round(performance.now())}ms` : null);
     return;
@@ -237,7 +238,7 @@ function applyHelloInfo(info) {
   if (Array.isArray(info.gitLog) && info.gitLog.length > 0) {
     const logEl = document.getElementById('gitLogContent');
     if (logEl && !logEl.textContent.trim()) {
-      logEl.textContent = info.gitLog.join('\n');
+      logEl.textContent = info.gitLog.join('\n') + '\n';
     }
   }
   if (info.lastStatus) {

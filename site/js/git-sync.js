@@ -19,7 +19,8 @@ function logGitOperation(message, repoDesc = null) {
   if (gitOperationsLog.length > 250) gitOperationsLog.shift();
   const logElem = document.getElementById('gitLogContent');
   if (logElem) {
-    logElem.textContent = logElem.textContent ? `${logElem.textContent}\n${line}` : line;
+    const prev = logElem.textContent.replace(/\n$/, '');
+    logElem.textContent = (prev ? `${prev}\n${line}` : line) + '\n';
   }
   window.yew?.debug?.logOp?.(`GIT ${prefix}${message}`, `${ts} +${Math.round(performance.now())}ms`);
 }

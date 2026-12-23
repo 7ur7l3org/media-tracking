@@ -30,8 +30,15 @@ export function createRepoCore({
 
   async function loadGit() {
     if (!gitLoadedFlag) {
+      const t0 = Date.now();
+      if (typeof globalThis.Buffer === 'undefined') {
+        const bufMod = await import('../../external/buffer@6.0.3.mjs');
+        globalThis.Buffer = bufMod.Buffer;
+      }
       await ensureGitLoaded();
       gitLoadedFlag = true;
+      const g = getGit();
+      emitDiag(`WORKER loadGit: isomorphic-git@${g?.version?.() || '?'} (Buffer=${typeof globalThis.Buffer}, ${Date.now() - t0}ms)`);
     }
     return getGit();
   }
@@ -572,7 +579,8 @@ export function createRepoCore({
     try {
       await git.add({ fs: pfs, dir, filepath: fileName });
     } catch (addErr) {
-      emitDiag(`WORKER commit ERR git.add(${fileName}): ${addErr?.message || addErr}`);
+      const frame = String(addErr?.stack || '').split('\n').slice(0, 3).map(s => s.trim()).join(' | ');
+      emitDiag(`WORKER commit ERR git.add(${fileName}): ${addErr?.message || addErr}${frame ? ` [${frame}]` : ''}`);
       throw addErr;
     }
     const statusMatrix = await git.statusMatrix({ fs: pfs, dir });
