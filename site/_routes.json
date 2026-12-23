@@ -6,6 +6,7 @@
     "/external/*",
     "/schemas/*",
     "/styles.css",
+    "/cover-sw.js",
     "/build-info.json",
     "/opensearch.xml",
     "/robots.txt",

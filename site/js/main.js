@@ -1,6 +1,11 @@
 /* js/main.js */
 window.__ueueMark?.('main', document.readyState);
 
+// Register lightweight read-only Wikimedia cover-image Service Worker (browser-local CacheStorage)
+if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/cover-sw.js', { scope: '/' }).catch(() => {});
+}
+
 // Event/Promise gate for bridge.js (type="module") — replaces polling setTimeout loops!
 function waitForYew() {
   if (window.yew?.router && window.yew?.wisp) return Promise.resolve(window.yew);
@@ -394,14 +399,18 @@ async function navigateFromUrl() {
         const origSrc = img.getAttribute('src') || '';
         const host = (() => { try { return new URL(origSrc).host; } catch { return '?'; } })();
         const record = (ev) => {
+          const curUrl = img.currentSrc || img.src || origSrc;
+          const perfEntries = performance.getEntriesByName?.(curUrl) || [];
+          const lastPerf = perfEntries.length ? perfEntries[perfEntries.length - 1] : null;
           imgDiag.events.push({
             qid,
             ev,
             t: Math.round(performance.now()),
             host,
-            curHost: (() => { try { return new URL(img.currentSrc || img.src || origSrc).host; } catch { return '?'; } })(),
+            curHost: (() => { try { return new URL(curUrl).host; } catch { return '?'; } })(),
             loading: img.getAttribute('loading') || '',
             natW: img.naturalWidth || 0,
+            xfer: lastPerf ? (typeof lastPerf.transferSize === 'number' ? lastPerf.transferSize : -1) : -1,
           });
         };
         if (img.complete) {
