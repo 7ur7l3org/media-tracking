@@ -94,6 +94,13 @@ async function storeBundleInEdgeCache(store, qid, bundle) {
   if (!store || !bundle || bundle.status !== 'ok') return;
   const stored = { ...bundle, _schemaVersion: ENTITY_SSR_SCHEMA_VERSION, _edgeStoredAt: Date.now() };
   await store.putJson(`ssr-bundle:v${ENTITY_SSR_SCHEMA_VERSION}:${qid}`, stored, { l1TtlSec: EDGE_TTL_SECONDS, kvTtlSec: EDGE_TTL_SECONDS });
+  if (bundle.cover?.url) {
+    await store.putJson(`cover:v1:${qid}`, {
+      url: bundle.cover.url,
+      backgroundUrl: bundle.cover.backgroundUrl || undefined,
+      source: bundle.cover.source || 'public',
+    }, { l1TtlSec: 2592000, kvTtlSec: 2592000 });
+  }
 }
 
 async function matchEdgeBundle(store, qid) {

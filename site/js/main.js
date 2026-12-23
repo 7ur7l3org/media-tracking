@@ -383,6 +383,34 @@ async function navigateFromUrl() {
       syncSlot.appendChild(syncEl);
     }
 
+    // Upgrade Home cards from local yewSwrCache so any entity visited locally shows its exact verified cover immediately
+    waitForYew().then(async () => {
+      const getCached = window.yew?.coverArt?.getCachedCoverUrl;
+      if (!getCached) return;
+      const cards = Array.from(homeEl.querySelectorAll('.home-card[data-qid]'));
+      await Promise.all(cards.map(async (card) => {
+        const qid = card.getAttribute('data-qid');
+        if (!qid) return;
+        const poster = card.querySelector('.home-card-poster');
+        if (!poster) return;
+        const hit = await getCached(qid).catch(() => null);
+        if (!hit?.url) return;
+        const existingImg = poster.querySelector('img');
+        if (existingImg) {
+          if (existingImg.src !== hit.url) existingImg.src = hit.url;
+          return;
+        }
+        const typo = poster.querySelector('.home-typo-cover');
+        const img = document.createElement('img');
+        img.src = hit.url;
+        img.alt = card.querySelector('.home-card-title')?.textContent || qid;
+        img.loading = 'lazy';
+        img.onerror = () => { img.remove(); if (typo) typo.style.display = ''; };
+        img.onload = () => { if (typo) typo.style.display = 'none'; };
+        poster.insertBefore(img, poster.querySelector('.home-card-badge') || null);
+      }));
+    }).catch(() => {});
+
     const applyViewAndSize = (view, size) => {
       const v = view === 'list' ? 'list' : 'cards';
       const s = (size === 's' || size === 'l') ? size : 'm';

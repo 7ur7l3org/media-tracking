@@ -322,19 +322,19 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
       } catch {}
     }
 
-    // 2. Fallback: up to 4 other Wikipedia sitelinks in parallel (preferred over Commons P154 logo!)
+    // 3b. Fallback: ALL other Wikipedia sitelinks (no arbitrary cap — scanned in parallel waves until first hit)
     if (entity.sitelinks && transport) {
       const otherWikis = [];
       for (const [siteKey, sl] of Object.entries(entity.sitelinks)) {
         if (siteKey === 'enwiki' || !siteKey.endsWith('wiki') || siteKey === 'commonswiki') continue;
-        const lang = siteKey.slice(0, -4);
+        const lang = siteKey.slice(0, -4).replace(/_/g, '-');
         if (!/^[a-z-]{2,12}$/.test(lang) || !sl?.title) continue;
         otherWikis.push({ lang, title: sl.title });
-        if (otherWikis.length >= 4) break;
       }
-      if (otherWikis.length) {
+      for (let i = 0; i < otherWikis.length; i += 6) {
+        const wave = otherWikis.slice(i, i + 6);
         const hits = await Promise.all(
-          otherWikis.map(w => fetchWikiPageImage(w.lang, w.title, transport).catch(() => null))
+          wave.map(w => fetchWikiPageImage(w.lang, w.title, transport).catch(() => null))
         );
         const found = hits.find(Boolean);
         if (found) return found;
@@ -482,10 +482,35 @@ export async function resolvePublicCover(entity, { transport } = {}) {
  *   4. Wikimedia Commons P18 / P154 — 0 HTTP calls
  * Returns: { [qid]: { url, fallbackUrl?, source } }
  */
-export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, size = 'small', thumbWidth = 240 } = {}) {
+export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, coverCache = null, size = 'small', thumbWidth = 240 } = {}) {
   const covers = {};
   const entries = Object.entries(entitiesByQid || {}).filter(([, e]) => e && e.missing === undefined);
   if (!entries.length) return covers;
+
+  // 0. Check shared per-QID cover cache (KV / L1) first — 100% identical to entity page covers!
+  const remaining = [];
+  if (coverCache?.get) {
+    const cachedList = await Promise.all(entries.map(async ([qid, ent]) => {
+      try {
+        const hit = await coverCache.get(qid);
+        if (hit && (hit.url || hit.thumbUrl)) return [qid, ent, hit];
+      } catch {}
+      return [qid, ent, null];
+    }));
+    for (const [qid, ent, hit] of cachedList) {
+      if (hit) {
+        covers[qid] = {
+          url: hit.url || hit.thumbUrl,
+          source: hit.source || 'cache',
+        };
+      } else {
+        remaining.push([qid, ent]);
+      }
+    }
+  } else {
+    remaining.push(...entries);
+  }
+  if (!remaining.length) return covers;
 
   const detByQid = new Map();
   const wikiThumbByQid = new Map();
@@ -535,9 +560,9 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
     }
   };
 
-  // Tier 1 + collect enwiki titles & Commons fallbacks
+  // Collect deterministic claims, enwiki titles, & Commons fallbacks
   const enTitleToQids = new Map();
-  for (const [qid, ent] of entries) {
+  for (const [qid, ent] of remaining) {
     const det = getDeterministicCoverFromClaims(ent, { size });
     if (det) detByQid.set(qid, det);
     const enTitle = ent.sitelinks?.enwiki?.title;
@@ -549,14 +574,14 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
     if (p18) commonsByQid.set(qid, commonsFileUrl(p18, thumbWidth));
   }
 
-  // Tier 2: batched enwiki pageimages
+  // Batched enwiki pageimages
   await fetchWikiLangBatch('en', enTitleToQids);
 
-  // Tier 3: for items still missing BOTH a deterministic cover AND an enwiki image, batch other *wiki languages
+  // ALL alternate *wiki languages for items still missing a verified Wikipedia image (ZERO arbitrary caps!)
+  // Sorted by coverage count so the highest-yield languages run first in parallel waves.
   const otherLangMaps = new Map(); // lang -> Map<title, qid[]>
-  for (const [qid, ent] of entries) {
-    if (detByQid.has(qid) || wikiThumbByQid.has(qid)) continue;
-    let addedForQid = 0;
+  for (const [qid, ent] of remaining) {
+    if (wikiThumbByQid.has(qid)) continue;
     for (const [siteKey, sl] of Object.entries(ent.sitelinks || {})) {
       if (siteKey === 'enwiki' || !siteKey.endsWith('wiki') || siteKey === 'commonswiki') continue;
       const lang = siteKey.slice(0, -4).replace(/_/g, '-');
@@ -565,18 +590,27 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
       const m = otherLangMaps.get(lang);
       if (!m.has(sl.title)) m.set(sl.title, []);
       m.get(sl.title).push(qid);
-      if (++addedForQid >= 3) break;
     }
   }
   if (otherLangMaps.size) {
-    const topLangs = Array.from(otherLangMaps.entries()).slice(0, 6);
-    await Promise.all(topLangs.map(([lang, m]) => fetchWikiLangBatch(lang, m)));
+    const sortedLangs = Array.from(otherLangMaps.entries()).sort((a, b) => b[1].size - a[1].size);
+    for (let i = 0; i < sortedLangs.length; i += 6) {
+      const wave = sortedLangs.slice(i, i + 6).map(([lang, m]) => {
+        // Prune QIDs that already resolved in an earlier wave
+        const needed = new Map();
+        for (const [title, qids] of m.entries()) {
+          const left = qids.filter(q => !wikiThumbByQid.has(q));
+          if (left.length) needed.set(title, left);
+        }
+        return needed.size ? [lang, needed] : null;
+      }).filter(Boolean);
+      if (!wave.length) continue;
+      await Promise.all(wave.map(([lang, m]) => fetchWikiLangBatch(lang, m)));
+    }
   }
 
-  // Tier 4: assemble final { url, fallbackUrl, source }
-  // Prefer verified Wikipedia thumbnails over unprobed deterministic URLs in batched lists
-  // so browsers never waste 300-700ms on uncacheable 404s when a verified Wiki poster already exists!
-  for (const [qid] of entries) {
+  // Assemble final { url, fallbackUrl, source }
+  for (const [qid] of remaining) {
     const det = detByQid.get(qid);
     const wiki = wikiThumbByQid.get(qid);
     const commonsUrl = commonsByQid.get(qid) || null;

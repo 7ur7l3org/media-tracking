@@ -983,7 +983,7 @@ export async function fetchRecentlyReleased({
   const cleanGenres = Array.from(new Set((genreQids || []).map(q => String(q).trim()).filter(q => /^Q\d+$/.test(q)))).sort();
   const isCustomFilter = cleanClasses.length > 0 || cleanGenres.length > 0 || off > 0 || cap !== 50 || win.period !== 'feed';
   const keySuffix = `${cleanClasses.length ? `:c=${cleanClasses.join(',')}` : ''}${cleanGenres.length ? `:g=${cleanGenres.join(',')}` : ''}`;
-  const cacheKey = `home:rel:v6:${win.period}:${win.val || 'feed'}:${off}:${cap}${keySuffix}`;
+  const cacheKey = `home:rel:v7:${win.period}:${win.val || 'feed'}:${off}:${cap}${keySuffix}`;
 
   const computeLive = async () => {
     const fromIso = `${win.startIso}T00:00:00Z`;
@@ -1086,10 +1086,22 @@ ORDER BY DESC(?maxDate) DESC(?item)`;
     ]);
     const thumbs = wikiMeta.thumbs || {};
     const views30dMap = wikiMeta.views30d || {};
-    // Fill any items missing enwiki thumbnails (e.g. zhwiki/jawiki, Steam, Metahub, OpenLibrary, Commons) via shared cover-art batch!
+    const coverCache = sliceCache ? {
+      get: async (qid) => (await sliceCache.get(`cover:v1:${qid}`, { l1TtlSec: 2592000 }))?.value || null,
+    } : null;
+    // Check shared per-QID KV cover cache for ALL items + run uncapped resolveCoversBatch for any missing enwiki thumbs!
+    const kvHits = {};
+    if (coverCache) {
+      await Promise.all(list.map(async (x) => {
+        try {
+          const h = await coverCache.get(x.qid);
+          if (h?.url) kvHits[x.qid] = h;
+        } catch {}
+      }));
+    }
     const missingEnts = {};
     for (const x of list) {
-      if (!thumbs[x.enTitle] && ents[x.qid]) missingEnts[x.qid] = ents[x.qid];
+      if (!kvHits[x.qid] && !thumbs[x.enTitle] && ents[x.qid]) missingEnts[x.qid] = ents[x.qid];
     }
     const extraCovers = Object.keys(missingEnts).length
       ? await resolveCoversBatch(missingEnts, { fetchJson, size: 'small', thumbWidth: 320 }).catch(() => ({}))
@@ -1103,10 +1115,11 @@ ORDER BY DESC(?maxDate) DESC(?item)`;
       const slug = buildEntitySlug(label, year);
       const path = formatEntityPath(x.qid, { slug });
       const views30d = views30dMap[x.enTitle] || 0;
+      const kvCov = kvHits[x.qid];
       const wikiThumb = thumbs[x.enTitle] || '';
       const extra = extraCovers[x.qid];
-      const primaryUrl = wikiThumb || extra?.url || '';
-      const fallbackUrl = !wikiThumb && extra?.fallbackUrl ? extra.fallbackUrl : '';
+      const primaryUrl = kvCov?.url || wikiThumb || extra?.url || '';
+      const fallbackUrl = kvCov?.url ? wikiThumb : (!wikiThumb && extra?.fallbackUrl ? extra.fallbackUrl : '');
       return {
         qid: x.qid,
         label,
@@ -1315,7 +1328,7 @@ export async function fetchWikipediaTrending({
 
   // Cache the raw unfiltered upstream slice per (period, val, poolCap) — immutable past periods live forever in KV!
   const poolCap = Math.max(cap, excl.size > 0 ? Math.min(60, cap + 16) : cap);
-  const cacheKey = `home:trend:v4:${initWin.period}:${initWin.val}:${poolCap}`;
+  const cacheKey = `home:trend:v5:${initWin.period}:${initWin.val}:${poolCap}`;
 
   const applyExclude = (rawBlock) => {
     if (!excl.size) {
@@ -1460,7 +1473,25 @@ SELECT DISTINCT ?item ?p31Label ?gLabel ?isExcl WHERE {
     }
 
     const visibleQids = Array.from(new Set([...creative.map(x => x.qid), ...all.map(x => x.qid)]));
-    const ents = await fetchEntitiesBatch(visibleQids, 'descriptions|claims', fetchJson);
+    const ents = await fetchEntitiesBatch(visibleQids, 'descriptions|claims|sitelinks', fetchJson);
+    const kvHits = {};
+    if (sliceCache) {
+      await Promise.all(visibleQids.map(async (qid) => {
+        try {
+          const h = (await sliceCache.get(`cover:v1:${qid}`, { l1TtlSec: 2592000 }))?.value;
+          if (h?.url) kvHits[qid] = h;
+        } catch {}
+      }));
+    }
+    const missingTrendEnts = {};
+    for (const list of [creative, all]) {
+      for (const item of list) {
+        if (!kvHits[item.qid] && !item.thumbUrl && ents[item.qid]) missingTrendEnts[item.qid] = ents[item.qid];
+      }
+    }
+    const extraTrendCovers = Object.keys(missingTrendEnts).length
+      ? await resolveCoversBatch(missingTrendEnts, { fetchJson, size: 'small', thumbWidth: 320 }).catch(() => ({}))
+      : {};
     for (const list of [creative, all]) {
       for (const item of list) {
         const e = ents[item.qid];
@@ -1468,9 +1499,12 @@ SELECT DISTINCT ?item ?p31Label ?gLabel ?isExcl WHERE {
         item.description = pickAnyLabel(e.descriptions, '');
         item.extent = extractExtentText(e);
         item.releaseDate = extractReleaseIso(e);
-        if (!item.thumbUrl) {
-          const det = getDeterministicCoverFromClaims(e, { size: 'small' });
-          if (det?.thumbUrl) item.thumbUrl = det.thumbUrl;
+        if (kvHits[item.qid]?.url) {
+          if (item.thumbUrl) item.fallbackThumbUrl = item.thumbUrl;
+          item.thumbUrl = kvHits[item.qid].url;
+        } else if (!item.thumbUrl && extraTrendCovers[item.qid]?.url) {
+          item.thumbUrl = extraTrendCovers[item.qid].url;
+          if (extraTrendCovers[item.qid].fallbackUrl) item.fallbackThumbUrl = extraTrendCovers[item.qid].fallbackUrl;
         }
       }
     }
@@ -1619,7 +1653,7 @@ export async function fetchWikipediaTrendingTimeline({
 
 export async function fetchNewlyAdded({ sparql, fetchJson, beforeTs = '', limit = 12, sliceCache = null, forceRefresh = false } = {}) {
   const cap = Math.max(6, Math.min(30, Number(limit) || 12));
-  const cacheKey = `home:new:v2:latest:${cap}`;
+  const cacheKey = `home:new:v3:latest:${cap}`;
 
   const computeLive = async () => {
     const startParam = beforeTs ? `&rcstart=${encodeURIComponent(beforeTs)}` : '';
@@ -1662,7 +1696,10 @@ SELECT DISTINCT ?item ?p31 ?p31Label WHERE {
     const allCandidateQids = orderedQids.slice(0, cap + 12);
     const needQids = Array.from(new Set([...cwQids, ...allCandidateQids]));
     const ents = await fetchEntitiesBatch(needQids, 'labels|descriptions|claims|sitelinks', fetchJson);
-    const batchCovers = await resolveCoversBatch(ents, { fetchJson, size: 'small', thumbWidth: 320 }).catch(() => ({}));
+    const coverCache = sliceCache ? {
+      get: async (qid) => (await sliceCache.get(`cover:v1:${qid}`, { l1TtlSec: 2592000 }))?.value || null,
+    } : null;
+    const batchCovers = await resolveCoversBatch(ents, { fetchJson, coverCache, size: 'small', thumbWidth: 320 }).catch(() => ({}));
 
     const buildItem = (qid) => {
       const e = ents[qid];
@@ -1776,24 +1813,25 @@ function typographicHue(seed) {
   return h;
 }
 
-export function renderHomeCardHtml(item, { badgeText = '', badgeSubText = '', scoreText = '', timeZone = 'UTC', hidden = false } = {}) {
+export function renderHomeCardHtml(item, { badgeText = '', badgeSubText = '', scoreText = '', timeZone = 'UTC', hidden = false, eager = false } = {}) {
   const metaBits = [item.type, item.extent].filter(Boolean).join(' · ');
   const genreLine = (item.genres || []).join(', ');
   const hue = typographicHue(item.type || item.qid);
-  const typoCoverHtml = `<div class="home-typo-cover" style="--typo-hue:${hue};">
+  const typoCoverHtml = (isHidden) => `<div class="home-typo-cover" style="--typo-hue:${hue};${isHidden ? 'display:none;' : ''}">
         <span class="home-typo-type">${escHtml(item.type || item.qid)}</span>
         <span class="home-typo-title">${escHtml(item.label)}</span>
         ${item.description ? `<span class="home-typo-desc">${escHtml(item.description)}</span>` : ''}
       </div>`;
   const onErr = item.fallbackThumbUrl
-    ? `if(this.dataset.fb){this.src=this.dataset.fb;delete this.dataset.fb;}else{this.remove();}`
-    : `this.remove();`;
+    ? `if(this.dataset.fb){this.src=this.dataset.fb;delete this.dataset.fb;}else{var p=this.previousElementSibling;this.remove();if(p)p.style.display='';}`
+    : `var p=this.previousElementSibling;this.remove();if(p)p.style.display='';`;
   const fbAttr = item.fallbackThumbUrl
     ? ` data-fb="${escHtml(item.fallbackThumbUrl)}" onerror="${onErr}"`
     : ` onerror="${onErr}"`;
+  const loadingAttr = eager ? 'eager' : 'lazy';
   const posterInner = item.thumbUrl
-    ? `${typoCoverHtml}<img src="${escHtml(item.thumbUrl)}" alt="${escHtml(item.label)}" loading="lazy"${fbAttr}>`
-    : typoCoverHtml;
+    ? `${typoCoverHtml(true)}<img src="${escHtml(item.thumbUrl)}" alt="${escHtml(item.label)}" loading="${loadingAttr}"${fbAttr}>`
+    : typoCoverHtml(false);
 
   const viewAttrs = item.views
     ? ` data-qid="${escHtml(item.qid)}" data-base-views="${escHtml(String(item.views))}" data-base-views-text="${escHtml(item.viewsText || '')}" data-cum-views="${escHtml(String(item.cumViews || item.views))}" data-prev-views="${escHtml(String(item.prevViews || 0))}" data-release-date="${escHtml(item.releaseDate || '')}" data-base-badge="${escHtml(badgeText)}"`
@@ -2196,6 +2234,7 @@ export function renderReleaseCardsWithMonthDividers(items, { timeZone = 'UTC', r
       badgeSubText: viewsBit,
       timeZone,
       hidden: hasFilter && !relTypes.has((item.type || '').toLowerCase()),
+      eager: parts.length < 14,
     }));
   }
   return { html: parts.join(''), lastMonth, bucketMode: mode };
