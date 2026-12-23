@@ -95,6 +95,26 @@ export async function nukeAllCaches() {
     window.SeriesDataAPI.clearHierarchyCache();
     results.push('mem:cleared');
   }
+  if (typeof caches !== 'undefined') {
+    try {
+      const names = await caches.keys();
+      for (const n of names) {
+        if (n.startsWith('ueue-')) {
+          await caches.delete(n);
+          results.push(`cache:${n}:deleted`);
+        }
+      }
+    } catch {}
+  }
+  if (typeof navigator !== 'undefined' && navigator.serviceWorker?.getRegistrations) {
+    try {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      for (const reg of regs) {
+        await reg.unregister();
+        results.push('sw:unregistered');
+      }
+    } catch {}
+  }
   return results;
 }
 
@@ -960,11 +980,19 @@ export function initDebugHud({ sparql, onEvent = null }) {
           location.pathname || '/',
           ...cssHrefs,
           '/build-info.json',
+          '/cover-sw.js',
           ...scriptSrcs.map(u => u.startsWith('/') ? u : '/' + u),
           ...yewFiles.map(u => u.startsWith('/') ? u : '/' + u),
           ...lastCanonicalFiles.map(u => u.startsWith('/') ? u : '/' + u),
         ]));
         await Promise.all(targets.map(u => fetch(u, { cache: 'reload' }).catch(() => {})));
+        if (typeof navigator !== 'undefined' && navigator.serviceWorker?.getRegistrations) {
+          const regs = await navigator.serviceWorker.getRegistrations();
+          await Promise.all(regs.map(async (reg) => {
+            await reg.update().catch(() => {});
+            if (reg.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+          }));
+        }
       } catch {}
       location.reload();
     }));
