@@ -159,19 +159,23 @@ export async function onRequest(context) {
     }
   }
 
-  server.addEventListener('message', (event) => {
+  server.addEventListener('message', async (event) => {
     try {
       if (event.data === 'ping') {
         safeSend('pong');
         return;
       }
       let raw = event.data;
+      if (raw && typeof raw.arrayBuffer === 'function') {
+        raw = await raw.arrayBuffer();
+      }
       let bytes;
       if (ArrayBuffer.isView(raw)) {
         bytes = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
       } else if (raw && typeof raw.byteLength === 'number') {
         bytes = new Uint8Array(raw);
       } else {
+        safeSend(`diag:${typeof raw}:${raw?.constructor?.name || 'none'}`);
         return;
       }
       if (bytes.byteLength < 5) return;
