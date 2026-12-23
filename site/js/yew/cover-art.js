@@ -1,10 +1,11 @@
 // site/js/yew/cover-art.js
 // Single authoritative cover art provider waterfall shared 1:1 across client entity pages,
 // Edge SSR (ssr.js), Search (/api/yew/covers), and Home (home.js):
-//   1. Tier 1 (Deterministic, 0 JSON calls): Metahub (P345 IMDb), Steam (P1733), CoverArtArchive (P436), OpenLibrary (P648/P212)
-//   2. Tier 2 (On-demand gap-fillers, entity pages only): TVmaze (P8600/P4835/P345) -> optional user-key TVDB v4
-//   3. Tier 3 (Batched Wikipedia): enwiki pageimages -> other *wiki pageimages
-//   4. Tier 4 (Fallbacks): Wikimedia Commons P18/P154 -> parent walk (P4908/P179/P361) / typographic card on Home
+//   1. Wikipedia (enwiki -> ALL other *wiki sitelinks) — identical poster everywhere!
+//      (On entity pages, also grabs widescreen hero backdrop from Metahub P345 / Steam P1733 if available.)
+//   2. Deterministic gap-fillers (Metahub P345, Steam P1733, CoverArtArchive P436, OpenLibrary P648/P212)
+//   3. On-demand TV gap-fillers (entity pages only): TVmaze (P8600/P4835/P345) -> optional user-key TVDB v4
+//   4. Fallbacks: Wikimedia Commons P18/P154 -> parent walk (P4908/P179/P361) / typographic card on Home
 
 function commonsFileUrl(fileName, width = 600) {
   const clean = fileName.replace(/^File:/i, '').replace(/ /g, '_');
@@ -273,28 +274,61 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
     if (!entity) return null;
     if (entity.id) visited.add(entity.id);
 
-    // 1. Tier 1: Deterministic 0-JSON-call providers (Metahub P345, Steam P1733, CoverArtArchive P436, OpenLibrary P648/P212)
-    // Verified with a fast HEAD probe so entity pages never render a 404 image.
-    if (transport) {
-      const det = getDeterministicCoverFromClaims(entity, { size: 'large' });
-      if (det) {
-        const [thumbOk, bgOk] = await Promise.all([
-          det.thumbUrl ? probeImageOk(det.thumbUrl) : Promise.resolve(false),
-          det.backgroundUrl ? probeImageOk(det.backgroundUrl) : Promise.resolve(false),
-        ]);
-        if (thumbOk || bgOk) {
-          const bg = bgOk ? det.backgroundUrl : null;
-          return {
-            ...det,
-            thumbUrl: thumbOk ? det.thumbUrl : bg,
-            fullUrl: thumbOk ? (det.fullUrl || det.thumbUrl) : bg,
-            backgroundUrl: bg,
-          };
-        }
+    const det = getDeterministicCoverFromClaims(entity, { size: 'large' });
+    // Helper: optionally enrich a Wikipedia poster with a verified widescreen backdrop from Metahub/Steam
+    const attachBackdrop = async (hit) => {
+      if (!hit || hit.backgroundUrl || !det?.backgroundUrl || !transport) return hit;
+      if (await probeImageOk(det.backgroundUrl)) {
+        return { ...hit, backgroundUrl: det.backgroundUrl };
+      }
+      return hit;
+    };
+
+    // 1. Wikipedia (enwiki -> ALL other *wiki sitelinks) — 100% identical poster order to Home & Search!
+    const enTitle = entity.sitelinks?.enwiki?.title;
+    if (enTitle && transport) {
+      try {
+        const hit = await fetchWikiPageImage('en', enTitle, transport);
+        if (hit) return attachBackdrop(hit);
+      } catch {}
+    }
+
+    if (entity.sitelinks && transport) {
+      const otherWikis = [];
+      for (const [siteKey, sl] of Object.entries(entity.sitelinks)) {
+        if (siteKey === 'enwiki' || !siteKey.endsWith('wiki') || siteKey === 'commonswiki') continue;
+        const lang = siteKey.slice(0, -4).replace(/_/g, '-');
+        if (!/^[a-z-]{2,12}$/.test(lang) || !sl?.title) continue;
+        otherWikis.push({ lang, title: sl.title });
+      }
+      for (let i = 0; i < otherWikis.length; i += 6) {
+        const wave = otherWikis.slice(i, i + 6);
+        const hits = await Promise.all(
+          wave.map(w => fetchWikiPageImage(w.lang, w.title, transport).catch(() => null))
+        );
+        const found = hits.find(Boolean);
+        if (found) return attachBackdrop(found);
       }
     }
 
-    // 2. Tier 2: On-demand gap-fillers (only run when Tier 1 misses or 404s)
+    // 2. Deterministic gap-fillers (Metahub P345, Steam P1733, CoverArtArchive P436, OpenLibrary P648/P212)
+    if (transport && det) {
+      const [thumbOk, bgOk] = await Promise.all([
+        det.thumbUrl ? probeImageOk(det.thumbUrl) : Promise.resolve(false),
+        det.backgroundUrl ? probeImageOk(det.backgroundUrl) : Promise.resolve(false),
+      ]);
+      if (thumbOk || bgOk) {
+        const bg = bgOk ? det.backgroundUrl : null;
+        return {
+          ...det,
+          thumbUrl: thumbOk ? det.thumbUrl : bg,
+          fullUrl: thumbOk ? (det.fullUrl || det.thumbUrl) : bg,
+          backgroundUrl: bg,
+        };
+      }
+    }
+
+    // 3. On-demand TV gap-fillers (only run when Wikipedia & Tier 2 miss or 404)
     if (transport) {
       try {
         const hit = await fetchTvmazeArtwork(entity);
@@ -313,35 +347,7 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
       } catch {}
     }
 
-    // 3. Tier 3: English Wikipedia pageimage (includes fair-use theatrical posters)
-    const enTitle = entity.sitelinks?.enwiki?.title;
-    if (enTitle && transport) {
-      try {
-        const hit = await fetchWikiPageImage('en', enTitle, transport);
-        if (hit) return hit;
-      } catch {}
-    }
-
-    // 3b. Fallback: ALL other Wikipedia sitelinks (no arbitrary cap — scanned in parallel waves until first hit)
-    if (entity.sitelinks && transport) {
-      const otherWikis = [];
-      for (const [siteKey, sl] of Object.entries(entity.sitelinks)) {
-        if (siteKey === 'enwiki' || !siteKey.endsWith('wiki') || siteKey === 'commonswiki') continue;
-        const lang = siteKey.slice(0, -4).replace(/_/g, '-');
-        if (!/^[a-z-]{2,12}$/.test(lang) || !sl?.title) continue;
-        otherWikis.push({ lang, title: sl.title });
-      }
-      for (let i = 0; i < otherWikis.length; i += 6) {
-        const wave = otherWikis.slice(i, i + 6);
-        const hits = await Promise.all(
-          wave.map(w => fetchWikiPageImage(w.lang, w.title, transport).catch(() => null))
-        );
-        const found = hits.find(Boolean);
-        if (found) return found;
-      }
-    }
-
-    // 3. Fallback: Wikidata P18 (image) or P154 (logo image) on Wikimedia Commons
+    // 4. Fallback: Wikidata P18 (image) or P154 (logo image) on Wikimedia Commons
     const p18 = firstStringClaim(entity, 'P18');
     if (p18) {
       return {
