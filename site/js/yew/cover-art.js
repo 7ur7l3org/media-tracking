@@ -178,6 +178,34 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
     };
   }
 
+  async function fetchCinemetaArtwork(entity) {
+    const imdbId = firstStringClaim(entity, 'P345');
+    if (!imdbId || !/^tt\d+$/i.test(imdbId)) return null;
+    const isLikelySeries = Boolean(firstStringClaim(entity, 'P4835') || firstStringClaim(entity, 'P8600'));
+    const kinds = isLikelySeries ? ['series', 'movie'] : ['movie', 'series'];
+    for (const kind of kinds) {
+      try {
+        const res = await transport(`https://v3-cinemeta.strem.io/meta/${kind}/${encodeURIComponent(imdbId)}.json`, { timeoutMs: 4000 });
+        if (!res.ok) continue;
+        const json = await res.json();
+        const meta = json?.meta;
+        if (!meta) continue;
+        const rawPoster = meta.poster || null;
+        const bg = meta.background || null;
+        if (!rawPoster && !bg) continue;
+        const thumbUrl = rawPoster ? rawPoster.replace('/poster/small/', '/poster/medium/') : bg;
+        const fullUrl = rawPoster ? rawPoster.replace(/\/poster\/(small|medium)\//, '/poster/large/') : bg;
+        return {
+          thumbUrl,
+          fullUrl,
+          backgroundUrl: bg,
+          source: 'cinemeta',
+        };
+      } catch {}
+    }
+    return null;
+  }
+
   async function resolveFresh(entity, tvdbKey, depth = 0, visited = new Set()) {
     if (!entity) return null;
     if (entity.id) visited.add(entity.id);
@@ -199,6 +227,14 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
     if (transport) {
       try {
         const hit = await fetchTvmazeArtwork(entity);
+        if (hit) return hit;
+      } catch {}
+    }
+
+    // 0.6. Zero-key Cinemeta / Metahub (posters + widescreen backdrops for films & TV by IMDb P345)
+    if (transport) {
+      try {
+        const hit = await fetchCinemetaArtwork(entity);
         if (hit) return hit;
       } catch {}
     }
