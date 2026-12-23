@@ -11,7 +11,7 @@ import {
   extractEntityYear,
   formatEntityPath,
 } from './router.js';
-import { getDeterministicCoverFromClaims } from './cover-art.js';
+import { resolveCoversBatch } from './cover-art.js';
 import {
   escHtml,
   renderVersionColophonHtml,
@@ -1081,11 +1081,19 @@ ORDER BY DESC(?maxDate) DESC(?item)`;
 
     const enTitles = list.map(x => x.enTitle).filter(Boolean);
     const [ents, wikiMeta] = await Promise.all([
-      fetchEntitiesBatch(list.map(x => x.qid), 'labels|descriptions|claims', fetchJson),
+      fetchEntitiesBatch(list.map(x => x.qid), 'labels|descriptions|claims|sitelinks', fetchJson),
       fetchWikiMetaBatch(enTitles, fetchJson, { includeViews: true }),
     ]);
     const thumbs = wikiMeta.thumbs || {};
     const views30dMap = wikiMeta.views30d || {};
+    // Fill any items missing enwiki thumbnails (e.g. zhwiki/jawiki, Steam, Metahub, OpenLibrary, Commons) via shared cover-art batch!
+    const missingEnts = {};
+    for (const x of list) {
+      if (!thumbs[x.enTitle] && ents[x.qid]) missingEnts[x.qid] = ents[x.qid];
+    }
+    const extraCovers = Object.keys(missingEnts).length
+      ? await resolveCoversBatch(missingEnts, { transport, size: 'small', thumbWidth: 320 }).catch(() => ({}))
+      : {};
 
     const items = list.map(x => {
       const e = ents[x.qid] || {};
@@ -1095,6 +1103,8 @@ ORDER BY DESC(?maxDate) DESC(?item)`;
       const slug = buildEntitySlug(label, year);
       const path = formatEntityPath(x.qid, { slug });
       const views30d = views30dMap[x.enTitle] || 0;
+      const wikiThumb = thumbs[x.enTitle] || '';
+      const extra = extraCovers[x.qid];
       return {
         qid: x.qid,
         label,
@@ -1104,7 +1114,8 @@ ORDER BY DESC(?maxDate) DESC(?item)`;
         type: x.type || '',
         extent: extractExtentText(e),
         genres: x.genres,
-        thumbUrl: thumbs[x.enTitle] || '',
+        thumbUrl: wikiThumb || extra?.url || '',
+        fallbackThumbUrl: !wikiThumb && extra?.fallbackUrl ? extra.fallbackUrl : '',
         views30d,
       };
     });
@@ -1645,8 +1656,7 @@ SELECT DISTINCT ?item ?p31 ?p31Label WHERE {
     const allCandidateQids = orderedQids.slice(0, cap + 12);
     const needQids = Array.from(new Set([...cwQids, ...allCandidateQids]));
     const ents = await fetchEntitiesBatch(needQids, 'labels|descriptions|claims|sitelinks', fetchJson);
-    const enTitles = needQids.map(q => ents[q]?.sitelinks?.enwiki?.title).filter(Boolean);
-    const thumbs = enTitles.length ? await fetchWikiThumbsBatch(enTitles, fetchJson) : {};
+    const batchCovers = await resolveCoversBatch(ents, { transport, size: 'small', thumbWidth: 320 }).catch(() => ({}));
 
     const buildItem = (qid) => {
       const e = ents[qid];
@@ -1655,9 +1665,7 @@ SELECT DISTINCT ?item ?p31 ?p31Label WHERE {
       if (!label) return null;
       const description = pickAnyLabel(e.descriptions, '');
       const year = extractEntityYear(e);
-      const enTitle = e.sitelinks?.enwiki?.title || '';
-      const det = getDeterministicCoverFromClaims(e, { size: 'small' });
-      const wikiThumb = thumbs[enTitle] || '';
+      const cov = batchCovers[qid];
       return {
         qid,
         label,
@@ -1666,8 +1674,8 @@ SELECT DISTINCT ?item ?p31 ?p31Label WHERE {
         extent: extractExtentText(e),
         genres: [],
         timestamp: tsByQid.get(qid) || '',
-        thumbUrl: det?.thumbUrl || wikiThumb || '',
-        fallbackThumbUrl: det?.thumbUrl && wikiThumb ? wikiThumb : '',
+        thumbUrl: cov?.url || '',
+        fallbackThumbUrl: cov?.fallbackUrl || '',
         path: formatEntityPath(qid, { slug: buildEntitySlug(label, year) }),
       };
     };

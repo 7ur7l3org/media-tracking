@@ -507,3 +507,118 @@ export async function resolvePublicCover(entity, { transport } = {}) {
     sourceUrl: hit.sourceUrl || (hit.pageTitle ? `https://${(hit.source || 'enwiki').replace(/wiki$/, '')}.wikipedia.org/wiki/${encodeURIComponent(hit.pageTitle.replace(/ /g, '_'))}` : undefined),
   };
 }
+
+/**
+ * Single batched public cover resolver shared by Search (/api/yew/covers) and Home (home.js).
+ * Waterfall (zero per-item HTTP fan-out!):
+ *   1. Deterministic claim URLs (Metahub P345, Steam P1733, CoverArtArchive P436, OpenLibrary P648/P212) — 0 HTTP calls
+ *   2. Batched enwiki pageimages (up to 50 titles per call) — also serves as fallbackUrl for Tier 1
+ *   3. Batched other *wiki pageimages (grouped by language, parallel) for any items still missing art (e.g. zhwiki/jawiki)
+ *   4. Wikimedia Commons P18 / P154 — 0 HTTP calls
+ * Returns: { [qid]: { url, fallbackUrl?, source } }
+ */
+export async function resolveCoversBatch(entitiesByQid, { transport, size = 'small', thumbWidth = 240 } = {}) {
+  const covers = {};
+  const entries = Object.entries(entitiesByQid || {}).filter(([, e]) => e && e.missing === undefined);
+  if (!entries.length) return covers;
+
+  const detByQid = new Map();
+  const wikiThumbByQid = new Map();
+  const commonsByQid = new Map();
+
+  const fetchWikiLangBatch = async (lang, titleToQids) => {
+    const titles = Array.from(titleToQids.keys());
+    if (!titles.length || !transport) return;
+    for (let i = 0; i < titles.length; i += 50) {
+      const chunk = titles.slice(i, i + 50);
+      try {
+        const wpUrl =
+          `https://${lang}.wikipedia.org/w/api.php?action=query&prop=pageimages&piprop=thumbnail&pithumbsize=${thumbWidth}&pilicense=any&redirects=1&format=json&origin=*&titles=` +
+          encodeURIComponent(chunk.join('|'));
+        const res = await transport(wpUrl, { timeoutMs: 6000 });
+        if (!res.ok) continue;
+        const json = await res.json();
+        const query = json?.query || {};
+        const canonToOrig = new Map();
+        for (const t of chunk) canonToOrig.set(t, t);
+        for (const n of query.normalized || []) {
+          if (n.from && n.to) canonToOrig.set(n.to, canonToOrig.get(n.from) || n.from);
+        }
+        for (const r of query.redirects || []) {
+          if (r.from && r.to) canonToOrig.set(r.to, canonToOrig.get(r.from) || r.from);
+        }
+        for (const page of Object.values(query.pages || {})) {
+          const thumb = page?.thumbnail?.source;
+          if (!thumb) continue;
+          const origTitle = canonToOrig.get(page.title) || page.title;
+          for (const qid of (titleToQids.get(origTitle) || [])) {
+            if (!wikiThumbByQid.has(qid)) {
+              wikiThumbByQid.set(qid, { url: thumb, source: `${lang}wiki` });
+            }
+          }
+        }
+      } catch {}
+    }
+  };
+
+  // Tier 1 + collect enwiki titles & Commons fallbacks
+  const enTitleToQids = new Map();
+  for (const [qid, ent] of entries) {
+    const det = getDeterministicCoverFromClaims(ent, { size });
+    if (det) detByQid.set(qid, det);
+    const enTitle = ent.sitelinks?.enwiki?.title;
+    if (enTitle) {
+      if (!enTitleToQids.has(enTitle)) enTitleToQids.set(enTitle, []);
+      enTitleToQids.get(enTitle).push(qid);
+    }
+    const p18 = firstStringClaim(ent, 'P18') || firstStringClaim(ent, 'P154');
+    if (p18) commonsByQid.set(qid, commonsFileUrl(p18, thumbWidth));
+  }
+
+  // Tier 2: batched enwiki pageimages
+  await fetchWikiLangBatch('en', enTitleToQids);
+
+  // Tier 3: for items still missing BOTH a deterministic cover AND an enwiki image, batch other *wiki languages
+  const otherLangMaps = new Map(); // lang -> Map<title, qid[]>
+  for (const [qid, ent] of entries) {
+    if (detByQid.has(qid) || wikiThumbByQid.has(qid)) continue;
+    for (const [siteKey, sl] of Object.entries(ent.sitelinks || {})) {
+      if (siteKey === 'enwiki' || !siteKey.endsWith('wiki') || siteKey === 'commonswiki') continue;
+      const lang = siteKey.slice(0, -4).replace(/_/g, '-');
+      if (!/^[a-z-]{2,12}$/.test(lang) || !sl?.title) continue;
+      if (!otherLangMaps.has(lang)) otherLangMaps.set(lang, new Map());
+      const m = otherLangMaps.get(lang);
+      if (!m.has(sl.title)) m.set(sl.title, []);
+      m.get(sl.title).push(qid);
+      break; // 1 best alternate wiki per missing item keeps batching tiny & fast
+    }
+  }
+  if (otherLangMaps.size) {
+    const topLangs = Array.from(otherLangMaps.entries()).slice(0, 6);
+    await Promise.all(topLangs.map(([lang, m]) => fetchWikiLangBatch(lang, m)));
+  }
+
+  // Tier 4: assemble final { url, fallbackUrl, source }
+  for (const [qid] of entries) {
+    const det = detByQid.get(qid);
+    const wiki = wikiThumbByQid.get(qid);
+    const commonsUrl = commonsByQid.get(qid) || null;
+    if (det) {
+      covers[qid] = {
+        url: det.thumbUrl,
+        fallbackUrl: wiki?.url || commonsUrl || undefined,
+        source: det.source,
+      };
+    } else if (wiki) {
+      covers[qid] = {
+        url: wiki.url,
+        fallbackUrl: commonsUrl || undefined,
+        source: wiki.source,
+      };
+    } else if (commonsUrl) {
+      covers[qid] = { url: commonsUrl, source: 'commons' };
+    }
+  }
+
+  return covers;
+}
