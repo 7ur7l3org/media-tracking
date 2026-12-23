@@ -7,8 +7,8 @@ async function syncOnPageLoad() {
     const login = typeof getLogin === 'function' ? await getLogin() : null;
     if (!login || !login.token) return;
     window.currentLogin = login;
-    // Wait briefly if isomorphic-git (loaded after main.js so it never blocks first paint) is still parsing
-    for (let i = 0; i < 40 && !window.git; i++) {
+    // Wait briefly for bridge.js (type="module", provides yew.wisp/settingsSync/repoClient) and isomorphic-git
+    for (let i = 0; i < 60 && (!window.git || !window.yew?.wisp); i++) {
       await new Promise(r => setTimeout(r, 50));
     }
     if (login.settingsRepo && window.yew?.settingsSync?.syncSettingsRepo) {
