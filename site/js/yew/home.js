@@ -11,6 +11,7 @@ import {
   extractEntityYear,
   formatEntityPath,
 } from './router.js';
+import { getDeterministicCoverFromClaims } from './cover-art.js';
 import {
   escHtml,
   renderVersionColophonHtml,
@@ -1655,6 +1656,8 @@ SELECT DISTINCT ?item ?p31 ?p31Label WHERE {
       const description = pickAnyLabel(e.descriptions, '');
       const year = extractEntityYear(e);
       const enTitle = e.sitelinks?.enwiki?.title || '';
+      const det = getDeterministicCoverFromClaims(e, { size: 'small' });
+      const wikiThumb = thumbs[enTitle] || '';
       return {
         qid,
         label,
@@ -1663,7 +1666,8 @@ SELECT DISTINCT ?item ?p31 ?p31Label WHERE {
         extent: extractExtentText(e),
         genres: [],
         timestamp: tsByQid.get(qid) || '',
-        thumbUrl: thumbs[enTitle] || '',
+        thumbUrl: det?.thumbUrl || wikiThumb || '',
+        fallbackThumbUrl: det?.thumbUrl && wikiThumb ? wikiThumb : '',
         path: formatEntityPath(qid, { slug: buildEntitySlug(label, year) }),
       };
     };
@@ -1762,8 +1766,11 @@ export function renderHomeCardHtml(item, { badgeText = '', badgeSubText = '', sc
   const metaBits = [item.type, item.extent].filter(Boolean).join(' · ');
   const genreLine = (item.genres || []).join(', ');
   const hue = typographicHue(item.type || item.qid);
+  const fbAttr = item.fallbackThumbUrl
+    ? ` data-fb="${escHtml(item.fallbackThumbUrl)}" onerror="if(this.dataset.fb){this.src=this.dataset.fb;delete this.dataset.fb;}else{this.style.display='none';}"`
+    : ` onerror="this.style.display='none'"`;
   const posterInner = item.thumbUrl
-    ? `<img src="${escHtml(item.thumbUrl)}" alt="${escHtml(item.label)}" loading="lazy">`
+    ? `<img src="${escHtml(item.thumbUrl)}" alt="${escHtml(item.label)}" loading="lazy"${fbAttr}>`
     : `<div class="home-typo-cover" style="--typo-hue:${hue};">
         <span class="home-typo-type">${escHtml(item.type || item.qid)}</span>
         <span class="home-typo-title">${escHtml(item.label)}</span>

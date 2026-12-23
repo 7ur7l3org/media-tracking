@@ -1,7 +1,11 @@
 // site/js/yew/cover-art.js
-// Pluggable cover art provider seam:
-// 1. Optional zero-trust client-side TVDB v4 (when user sets a local TVDB API key) -> poster + crisp widescreen background
-// 2. Zero-token default: enwiki pageimages -> other *wiki pageimages -> Wikimedia Commons P18/P154.
+// Single authoritative cover art provider waterfall shared 1:1 across client entity pages,
+// Edge SSR (ssr.js), Search (/api/yew/covers), and Home (home.js):
+//   0. Optional zero-trust client-side TVDB v4 (when user sets a local TVDB API key)
+//   1. Zero-key TVmaze (TV shows: P8600 / P4835 / P345)
+//   2. Zero-key Cinemeta / Metahub (films & TV: P345 IMDb)
+//   3. Zero-key deterministic multi-medium providers (Steam P1733, CoverArtArchive P436, OpenLibrary P648/P212)
+//   4. enwiki pageimages -> other *wiki pageimages -> Wikimedia Commons P18/P154 -> parent walk (P4908/P179/P361)
 
 function commonsFileUrl(fileName, width = 600) {
   const clean = fileName.replace(/^File:/i, '').replace(/ /g, '_');
@@ -12,10 +16,86 @@ function commonsFileUrl(fileName, width = 600) {
 function firstStringClaim(entity, pid) {
   const claims = entity?.claims?.[pid];
   if (!Array.isArray(claims)) return null;
+  const preferred = claims.find(s => s?.rank === 'preferred') || claims.find(s => s?.rank !== 'deprecated') || claims[0];
+  const val = preferred?.mainsnak?.datavalue?.value;
+  if (typeof val === 'string' && val.trim()) return val.trim();
   for (const c of claims) {
-    const val = c?.mainsnak?.datavalue?.value;
-    if (typeof val === 'string' && val.trim()) return val.trim();
+    const v = c?.mainsnak?.datavalue?.value;
+    if (typeof v === 'string' && v.trim()) return v.trim();
   }
+  return null;
+}
+
+/**
+ * Pure, synchronous, 0-API-call deterministic cover URL lookup from Wikidata claims.
+ * Shared by Search (/api/yew/covers), Home (home.js), and entity cover-art probing.
+ * Priority: Metahub (P345 IMDb) -> Steam (P1733) -> CoverArtArchive (P436) -> OpenLibrary (P648/P212).
+ */
+export function getDeterministicCoverFromClaims(entity, { size = 'small' } = {}) {
+  if (!entity?.claims) return null;
+  const isLarge = size === 'large';
+
+  // Films & TV: Metahub CDN via IMDb title ID (P345)
+  const imdbId = firstStringClaim(entity, 'P345');
+  if (imdbId && /^tt\d+$/i.test(imdbId)) {
+    return {
+      thumbUrl: `https://images.metahub.space/poster/${isLarge ? 'medium' : 'small'}/${encodeURIComponent(imdbId)}/img`,
+      fullUrl: `https://images.metahub.space/poster/large/${encodeURIComponent(imdbId)}/img`,
+      backgroundUrl: `https://images.metahub.space/background/medium/${encodeURIComponent(imdbId)}/img`,
+      source: 'metahub',
+      sourceUrl: `https://www.imdb.com/title/${encodeURIComponent(imdbId)}/`,
+    };
+  }
+
+  // Video games: Steam CDN via Steam App ID (P1733)
+  const steamId = firstStringClaim(entity, 'P1733');
+  if (steamId && /^\d+$/.test(steamId)) {
+    return {
+      thumbUrl: `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${steamId}/library_600x900.jpg`,
+      fullUrl: `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${steamId}/library_600x900_2x.jpg`,
+      backgroundUrl: `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${steamId}/library_hero.jpg`,
+      source: 'steam',
+      sourceUrl: `https://store.steampowered.com/app/${steamId}/`,
+    };
+  }
+
+  // Music albums / releases: MusicBrainz Cover Art Archive via release-group ID (P436)
+  const mbid = firstStringClaim(entity, 'P436');
+  if (mbid && /^[0-9a-f-]{32,40}$/i.test(mbid)) {
+    return {
+      thumbUrl: `https://coverartarchive.org/release-group/${encodeURIComponent(mbid)}/front-${isLarge ? '500' : '250'}`,
+      fullUrl: `https://coverartarchive.org/release-group/${encodeURIComponent(mbid)}/front-500`,
+      backgroundUrl: null,
+      source: 'coverartarchive',
+      sourceUrl: `https://musicbrainz.org/release-group/${encodeURIComponent(mbid)}`,
+    };
+  }
+
+  // Books: Open Library Covers via Open Library ID (P648) or ISBN-13 (P212)
+  const olid = firstStringClaim(entity, 'P648');
+  if (olid && /^OL\d+[WM]$/i.test(olid)) {
+    return {
+      thumbUrl: `https://covers.openlibrary.org/b/olid/${encodeURIComponent(olid)}-${isLarge ? 'L' : 'M'}.jpg?default=false`,
+      fullUrl: `https://covers.openlibrary.org/b/olid/${encodeURIComponent(olid)}-L.jpg?default=false`,
+      backgroundUrl: null,
+      source: 'openlibrary',
+      sourceUrl: `https://openlibrary.org/works/${encodeURIComponent(olid)}`,
+    };
+  }
+  const isbn13 = firstStringClaim(entity, 'P212');
+  if (isbn13) {
+    const cleanIsbn = isbn13.replace(/[^0-9X]/gi, '');
+    if (cleanIsbn.length === 13 || cleanIsbn.length === 10) {
+      return {
+        thumbUrl: `https://covers.openlibrary.org/b/isbn/${encodeURIComponent(cleanIsbn)}-${isLarge ? 'L' : 'M'}.jpg?default=false`,
+        fullUrl: `https://covers.openlibrary.org/b/isbn/${encodeURIComponent(cleanIsbn)}-L.jpg?default=false`,
+        backgroundUrl: null,
+        source: 'openlibrary',
+        sourceUrl: `https://openlibrary.org/isbn/${encodeURIComponent(cleanIsbn)}`,
+      };
+    }
+  }
+
   return null;
 }
 
@@ -239,6 +319,18 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
       } catch {}
     }
 
+    // 0.7. Zero-key multi-medium deterministic providers (Steam P1733, CoverArtArchive P436, OpenLibrary P648/P212)
+    // Verified with a fast HEAD probe so entity pages never render a 404 image.
+    if (transport) {
+      const det = getDeterministicCoverFromClaims(entity, { size: 'large' });
+      if (det && det.source !== 'metahub') {
+        try {
+          const probe = await transport(det.thumbUrl, { method: 'HEAD', timeoutMs: 3500 });
+          if (probe.ok) return det;
+        } catch {}
+      }
+    }
+
     // 1. English Wikipedia pageimage (includes fair-use theatrical posters)
     const enTitle = entity.sitelinks?.enwiki?.title;
     if (enTitle && transport) {
@@ -380,4 +472,21 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
   }
 
   return { resolveCover, getCachedCoverUrl, resolveTvdbThumb };
+}
+
+/**
+ * Stateless public cover resolver for SSR / Edge Workers (no client cache, no private TVDB keys).
+ * Uses the exact same waterfall as client cover-art.js so SSR and client are 1:1.
+ */
+export async function resolvePublicCover(entity, { transport } = {}) {
+  if (!entity || !transport) return null;
+  const svc = createCoverArtService({ transport });
+  const hit = await svc.resolveCover(entity, { force: true });
+  if (!hit) return null;
+  return {
+    url: hit.fullUrl || hit.thumbUrl || '',
+    backgroundUrl: hit.backgroundUrl || undefined,
+    source: hit.source || 'public',
+    sourceUrl: hit.sourceUrl || (hit.pageTitle ? `https://${(hit.source || 'enwiki').replace(/wiki$/, '')}.wikipedia.org/wiki/${encodeURIComponent(hit.pageTitle.replace(/ /g, '_'))}` : undefined),
+  };
 }

@@ -1,6 +1,9 @@
 // functions/api/yew/covers.js
-// Cloudflare Pages Function: batched, edge-cached public cover thumbnails (Wikipedia pageimages + Commons P18/P154).
+// Cloudflare Pages Function: batched, edge-cached public cover thumbnails
+// (Metahub/Steam/CoverArtArchive/OpenLibrary deterministic URLs + Wikipedia pageimages + Commons P18/P154).
 // 100% public & zero-trust (never touches user tokens or private TVDB keys).
+
+import { getDeterministicCoverFromClaims } from '../../../site/js/yew/cover-art.js';
 
 const EDGE_FRESH_S = 86400;        // 24 hours fresh at Cloudflare edge
 const EDGE_STALE_S = 604800;       // 7 days stale-while-revalidate
@@ -45,10 +48,14 @@ async function resolveCoversBatch(qids) {
 
   const titleToQids = new Map();
   const commonsFallbacks = new Map();
+  const detByQid = new Map();
+  const enwikiByQid = new Map();
 
   for (const qid of qids) {
     const ent = entities[qid];
     if (!ent || ent.missing !== undefined) continue;
+    const det = getDeterministicCoverFromClaims(ent, { size: 'small' });
+    if (det) detByQid.set(qid, det);
     const enTitle = ent.sitelinks?.enwiki?.title;
     if (enTitle) {
       if (!titleToQids.has(enTitle)) titleToQids.set(enTitle, []);
@@ -69,7 +76,6 @@ async function resolveCoversBatch(qids) {
       if (wpRes.ok) {
         const wpJson = await wpRes.json();
         const query = wpJson?.query || {};
-        // Map normalized & redirected titles back to original requested titles
         const canonToOrig = new Map();
         for (const t of titles) canonToOrig.set(t, t);
         for (const n of query.normalized || []) {
@@ -84,19 +90,27 @@ async function resolveCoversBatch(qids) {
           const origTitle = canonToOrig.get(page.title) || page.title;
           const matchedQids = titleToQids.get(origTitle) || [];
           for (const qid of matchedQids) {
-            if (!covers[qid]) covers[qid] = { url: thumb, source: 'enwiki' };
+            if (!enwikiByQid.has(qid)) enwikiByQid.set(qid, thumb);
           }
         }
       }
     } catch {
-      // Fall through to Commons P18 fallbacks
+      // Fall through to deterministic + Commons fallbacks
     }
   }
 
-  // 3. Fill any remaining QIDs from Wikimedia Commons P18/P154
-  for (const [qid, filename] of commonsFallbacks.entries()) {
-    if (!covers[qid]) {
-      covers[qid] = { url: commonsThumbUrl(filename, 180), source: 'commons' };
+  // 3. Assemble best primary + seamless client-side fallbackUrl (0 extra API calls!)
+  for (const qid of qids) {
+    const det = detByQid.get(qid);
+    const wikiUrl = enwikiByQid.get(qid) || null;
+    const commonsUrl = commonsFallbacks.has(qid) ? commonsThumbUrl(commonsFallbacks.get(qid), 180) : null;
+    const fallbackUrl = wikiUrl || commonsUrl || undefined;
+    if (det) {
+      covers[qid] = { url: det.thumbUrl, fallbackUrl, source: det.source };
+    } else if (wikiUrl) {
+      covers[qid] = { url: wikiUrl, fallbackUrl: commonsUrl || undefined, source: 'enwiki' };
+    } else if (commonsUrl) {
+      covers[qid] = { url: commonsUrl, source: 'commons' };
     }
   }
 

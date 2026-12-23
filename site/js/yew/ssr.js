@@ -21,6 +21,7 @@ import {
   renderVersionColophonHtml,
 } from './render.js';
 import { classifyMagicQuery } from './magic.js';
+import { resolvePublicCover } from './cover-art.js';
 
 export { escHtml };
 
@@ -96,147 +97,13 @@ async function fetchBatchedEntities(ids, props, fetchJson) {
   return out;
 }
 
-async function fetchPublicCover(entity, fetchJson, depth = 0, visited = new Set()) {
-  if (!entity) return null;
-  if (entity.id) visited.add(entity.id);
-
-  // 0. Zero-key TVmaze (posters + widescreen backdrops for TV shows, works in SSR for everyone!)
-  const p8600 = extractClaimStrings(entity, 'P8600', 1)[0];
-  const p4835 = extractClaimStrings(entity, 'P4835', 1)[0];
-  const p345 = extractClaimStrings(entity, 'P345', 1)[0];
-  const p12196 = extractClaimStrings(entity, 'P12196', 1)[0];
-  if (p8600 || p4835 || (p345 && !p12196)) {
-    let show = null;
-    if (p8600) show = await fetchJson(`https://api.tvmaze.com/shows/${encodeURIComponent(p8600)}`).catch(() => null);
-    if (!show && p4835) show = await fetchJson(`https://api.tvmaze.com/lookup/shows?thetvdb=${encodeURIComponent(p4835)}`).catch(() => null);
-    if (!show && p345 && !p12196) show = await fetchJson(`https://api.tvmaze.com/lookup/shows?imdb=${encodeURIComponent(p345)}`).catch(() => null);
-    if (show?.id) {
-      const poster = show.image?.original || show.image?.medium || '';
-      let bg = '';
-      try {
-        const imgs = await fetchJson(`https://api.tvmaze.com/shows/${encodeURIComponent(show.id)}/images`);
-        if (Array.isArray(imgs)) {
-          const bgRec = imgs.find(im => im?.type === 'background' && im?.main && (im.resolutions?.original?.url || im.resolutions?.medium?.url))
-            || imgs.find(im => im?.type === 'background' && (im.resolutions?.original?.url || im.resolutions?.medium?.url));
-          if (bgRec) bg = bgRec.resolutions?.original?.url || bgRec.resolutions?.medium?.url || '';
-        }
-      } catch {}
-      if (poster || bg) {
-        return {
-          url: poster || bg,
-          backgroundUrl: bg || undefined,
-          source: 'tvmaze',
-          sourceUrl: show.url || `https://www.tvmaze.com/shows/${show.id}`,
-        };
-      }
-    }
-  }
-
-  // 0.5. Zero-key Cinemeta / Metahub (posters + widescreen backdrops for films & TV by IMDb P345)
-  if (p345 && /^tt\d+$/i.test(p345)) {
-    const kinds = (p4835 || p8600) ? ['series', 'movie'] : ['movie', 'series'];
-    for (const kind of kinds) {
-      try {
-        const json = await fetchJson(`https://v3-cinemeta.strem.io/meta/${kind}/${encodeURIComponent(p345)}.json`);
-        const meta = json?.meta;
-        if (!meta) continue;
-        const rawPoster = meta.poster || '';
-        const bg = meta.background || '';
-        if (!rawPoster && !bg) continue;
-        const poster = rawPoster ? rawPoster.replace('/poster/small/', '/poster/medium/') : bg;
-        return {
-          url: poster,
-          backgroundUrl: bg || undefined,
-          source: 'cinemeta',
-          sourceUrl: `https://www.imdb.com/title/${encodeURIComponent(p345)}/`,
-        };
-      } catch {}
-    }
-  }
-
-  // 1. enwiki pageimage, then up to 4 other *wiki sitelinks in parallel (preferred over Commons P154 logo!)
-  const sitelinks = entity?.sitelinks || {};
-  const tryWikiSummary = async (wikiKey) => {
-    const title = sitelinks[wikiKey]?.title;
-    if (!title) return null;
-    const lang = wikiKey.replace(/wiki$/, '').replace(/_/g, '-');
-    try {
-      const sum = await fetchJson(
-        `https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title.replace(/ /g, '_'))}`
-      );
-      const url = sum?.originalimage?.source || sum?.thumbnail?.source || '';
-      if (url) {
-        return {
-          url,
-          source: `${lang}wiki`,
-          sourceUrl: sum?.content_urls?.desktop?.page || `https://${lang}.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, '_'))}`,
-        };
-      }
-    } catch {}
+async function fetchPublicCover(entity, transport) {
+  if (!entity || !transport) return null;
+  try {
+    return await resolvePublicCover(entity, { transport });
+  } catch {
     return null;
-  };
-  if (sitelinks.enwiki) {
-    const enHit = await tryWikiSummary('enwiki');
-    if (enHit) return enHit;
   }
-  const otherWikiKeys = Object.keys(sitelinks)
-    .filter(k => k !== 'enwiki' && k.endsWith('wiki') && !k.includes('commons') && !k.includes('quote') && !k.includes('source'))
-    .slice(0, 4);
-  if (otherWikiKeys.length) {
-    const otherHits = await Promise.all(otherWikiKeys.map(tryWikiSummary));
-    const found = otherHits.find(Boolean);
-    if (found) return found;
-  }
-
-  for (const pid of ['P18', 'P154']) {
-    const fname = extractClaimStrings(entity, pid, 1)[0];
-    if (fname) {
-      const clean = fname.replace(/ /g, '_');
-      let directUrl = '';
-      try {
-        const info = await fetchJson(
-          `https://commons.wikimedia.org/w/api.php?action=query&titles=${encodeURIComponent('File:' + clean)}&prop=imageinfo&iiprop=url&iiurlwidth=800&format=json&origin=*`
-        );
-        const pages = Object.values(info?.query?.pages || {});
-        const ii = pages[0]?.imageinfo?.[0];
-        directUrl = ii?.thumburl || ii?.url || '';
-      } catch {}
-      return {
-        url: directUrl || `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(clean)}?width=800`,
-        source: 'commons',
-        sourceUrl: `https://commons.wikimedia.org/wiki/File:${encodeURIComponent(clean)}`,
-      };
-    }
-  }
-
-  // Fallback: walk up parent claims (P4908 season -> P179 series -> P361 part of), up to 2 hops (1:1 parity with cover-art.js)
-  if (depth < 2) {
-    const parentQids = [];
-    for (const pid of ['P4908', 'P179', 'P361']) {
-      for (const q of extractClaimQids(entity, pid, 1)) {
-        if (!visited.has(q) && !parentQids.includes(q)) parentQids.push(q);
-      }
-    }
-    for (const parentQid of parentQids) {
-      visited.add(parentQid);
-      try {
-        const data = await fetchJson(
-          `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${encodeURIComponent(parentQid)}&props=claims|sitelinks&format=json&origin=*`
-        );
-        const parentEntity = data?.entities?.[parentQid];
-        if (!parentEntity) continue;
-        const parentHit = await fetchPublicCover(parentEntity, fetchJson, depth + 1, visited);
-        if (parentHit) {
-          return {
-            ...parentHit,
-            source: parentHit.source.includes('via ') ? parentHit.source : `${parentHit.source} (via ${parentQid})`,
-          };
-        }
-      } catch {}
-    }
-  }
-
-  return null;
 }
 
 function ogTypeFromSchemaType(schemaType) {
@@ -535,7 +402,7 @@ export async function startStagedEntityBundle(qid, {
 
   // Await ONLY fast Stage 1 (cover + edge-cached schemaType) so <head> + Hero flush immediately!
   const [cover, schemaInfo] = await Promise.all([
-    fetchPublicCover(entity, fetchJson).catch(() => null),
+    fetchPublicCover(entity, transport).catch(() => null),
     resolveSchemaAndOgType(p31Ids, { sparql, fetchJson, schemaTypeCache }).catch(() => ({ schemaType: 'Thing', ogType: 'website' })),
   ]);
   const { schemaType, ogType } = schemaInfo;
