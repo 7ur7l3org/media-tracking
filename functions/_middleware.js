@@ -89,7 +89,7 @@ function makeSchemaTypeCache(store, context, { forceRefresh = false } = {}) {
 }
 
 // Bump whenever entity SSR bundle shape or public art providers change so stale KV entries auto-refresh.
-const ENTITY_SSR_SCHEMA_VERSION = 11;
+const ENTITY_SSR_SCHEMA_VERSION = 12;
 
 async function storeBundleInEdgeCache(store, qid, bundle) {
   if (!store || !bundle || bundle.status !== 'ok') return;
@@ -144,10 +144,11 @@ function redirect301(targetPath, url) {
   const qs = keep.toString();
   const location = `${url.origin}${targetPath}${qs ? '?' + qs : ''}`;
   return new Response(null, {
-    status: 301,
+    status: 302,
     headers: {
       Location: location,
-      'Cache-Control': 'public, max-age=3600',
+      // Never cache dynamic Wikidata slug redirects in CF edge or browser (prevents 1-year stale redirect loops!)
+      'Cache-Control': 'private, no-store',
     },
   });
 }
