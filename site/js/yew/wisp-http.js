@@ -148,7 +148,12 @@ export function getInFlightWisp() {
 async function executeWithClient(client, url, options, readArrayBuffer) {
   retainClient(client);
   try {
-    const res = await client.fetch(url, options);
+    // Close each HTTP/1.1 TCP socket after its response so idle keep-alive sockets
+    // never pile up against Cloudflare Workers' 6-concurrent-socket limit on /api/wisp!
+    const hdrs = new Headers(options?.headers || undefined);
+    if (!hdrs.has('connection')) hdrs.set('connection', 'close');
+    const fetchOpts = { ...options, headers: hdrs };
+    const res = await client.fetch(url, fetchOpts);
     if (!readArrayBuffer) return { res, buf: null };
     const buf = new Uint8Array(await res.arrayBuffer());
     return { res, buf };
@@ -191,9 +196,9 @@ export async function wispFetch(url, options = {}, wispUrl = getWispUrl(), { _re
       return _readArrayBuffer ? { res, buf } : res;
     } catch (err) {
       const errMsg = err?.message || String(err);
-      // Never blindly retry a non-idempotent git-receive-pack POST unless it failed before connecting (MuxTaskEnded/Connect)
+      // Never blindly retry a non-idempotent git-receive-pack POST unless it failed before/during send (MuxTaskEnded/Connect/SendRequest+BrokenPipe)
       const isReceivePack = method === 'POST' && shortTarget.includes('git-receive-pack');
-      const failedBeforeSend = /MuxTaskEnded|Connect/i.test(errMsg);
+      const failedBeforeSend = /MuxTaskEnded|Connect|SendRequest.*BrokenPipe|broken pipe/i.test(errMsg);
       if (isReceivePack && !failedBeforeSend) {
         const ms = Date.now() - t0;
         emit(`WISP ERR ${method} ${shortTarget} (${ms}ms, no-retry): ${errMsg}`);
