@@ -53,6 +53,8 @@ export function setGitTransportMode(mode) {
 let epoxyModPromise = null;
 let cachedClient = null;
 let cachedClientUrl = '';
+let clientInitPromise = null;
+let clientInitUrl = '';
 
 async function loadEpoxy() {
   if (!epoxyModPromise) {
@@ -69,6 +71,8 @@ async function loadEpoxy() {
 }
 
 export function resetClient() {
+  clientInitPromise = null;
+  clientInitUrl = '';
   if (cachedClient) {
     try { cachedClient.free?.(); } catch {}
     cachedClient = null;
@@ -78,14 +82,22 @@ export function resetClient() {
 
 async function getClient(wispUrl = getWispUrl()) {
   if (cachedClient && cachedClientUrl === wispUrl) return cachedClient;
+  if (clientInitPromise && clientInitUrl === wispUrl) return clientInitPromise;
   resetClient();
-  const { EpoxyClient, EpoxyClientOptions } = await loadEpoxy();
-  const opts = new EpoxyClientOptions();
-  opts.wisp_v2 = false; // Wisp v1
-  opts.redirect_limit = 5;
-  cachedClient = new EpoxyClient(wispUrl, opts);
-  cachedClientUrl = wispUrl;
-  return cachedClient;
+  clientInitUrl = wispUrl;
+  clientInitPromise = (async () => {
+    const { EpoxyClient, EpoxyClientOptions } = await loadEpoxy();
+    const opts = new EpoxyClientOptions();
+    opts.wisp_v2 = false; // Wisp v1
+    opts.redirect_limit = 5;
+    cachedClient = new EpoxyClient(wispUrl, opts);
+    cachedClientUrl = wispUrl;
+    return cachedClient;
+  })().finally(() => {
+    clientInitPromise = null;
+    clientInitUrl = '';
+  });
+  return clientInitPromise;
 }
 
 /**

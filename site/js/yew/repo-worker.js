@@ -304,7 +304,10 @@ async function fastCheckRemoteHead(repoUrl, branch, login) {
     if (res.status === 304 && cached?.oid) {
       return { oid: cached.oid, notModified: true };
     }
-    if (res.status !== 200) return null;
+    if (res.status !== 200) {
+      appendLog(`fast-check HTTP ${res.status} for ${cleanUrl.split('/').slice(-1)[0]}`);
+      return null;
+    }
     const text = await res.text();
     const refTarget = `refs/heads/${branch}`;
     let oid = null;
@@ -321,7 +324,8 @@ async function fastCheckRemoteHead(repoUrl, branch, login) {
     const etag = res.headers?.get?.('etag') || res.headers?.get?.('ETag') || '';
     infoRefsCache.set(cacheKey, { etag, oid });
     return { oid, notModified: false };
-  } catch {
+  } catch (err) {
+    appendLog(`fast-check err (${cleanUrl.split('/').slice(-1)[0]}): ${err?.message || err}`);
     return null;
   }
 }
