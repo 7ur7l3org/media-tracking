@@ -90,11 +90,11 @@ export function getDeterministicCoverFromClaims(entity, { size = 'small' } = {})
     };
   }
 
-  // Films & TV: Metahub CDN via IMDb title ID (P345) — use live.metahub.space directly to skip 307 redirect hop
+  // Films & TV: Metahub CDN via IMDb title ID (P345) — use /poster/medium/ uniformly so Home/Search/Entity share the same URL & SW cache (Metahub caches size buckets independently)
   const imdbId = firstStringClaim(entity, 'P345');
   if (imdbId && /^tt\d+$/i.test(imdbId)) {
     return {
-      thumbUrl: `https://live.metahub.space/poster/${isLarge ? 'medium' : 'small'}/${encodeURIComponent(imdbId)}/img`,
+      thumbUrl: `https://live.metahub.space/poster/medium/${encodeURIComponent(imdbId)}/img`,
       fullUrl: `https://live.metahub.space/poster/large/${encodeURIComponent(imdbId)}/img`,
       backgroundUrl: `https://live.metahub.space/background/medium/${encodeURIComponent(imdbId)}/img`,
       source: 'metahub',
