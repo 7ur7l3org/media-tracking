@@ -290,7 +290,7 @@ function renderUnifiedSearchState(state) {
     document.getElementById('searchInput')?.blur();
     window._activeRouteRef = null;
     try {
-      history.replaceState({}, '', targetUrl);
+      history.pushState({}, '', targetUrl);
     } catch {}
     if (sole.magicHit && typeof renderMagicNoticeBanner === 'function') {
       renderMagicNoticeBanner(state.magicNorm || state.term, sole.magicHit, {

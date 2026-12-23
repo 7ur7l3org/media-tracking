@@ -561,25 +561,34 @@ async function mountEarlyEntityShell(qid) {
 async function renderEntity(entity, qid, updateHistory = true) {
   window.__ueueMark?.('render', document.readyState);
   const token = ++activeRenderToken;
-  const backend = await loadBackendData();
-  if (token !== activeRenderToken) return;
 
   const key = "http://www.wikidata.org/entity/" + qid;
   const pick = window.yew?.pickLabel || ((obj, fb) => obj?.en?.value || obj?.mul?.value || fb);
   const label = pick(entity.labels, qid);
   const description = pick(entity.descriptions, "");
 
-  // Record viewed entity metadata ONLY when logged in via atomic cross-tab read-modify-write lock
-  if (window.currentLogin?.token && (!backend.media[key] || !backend.media[key].meta?.title)) {
-    if (typeof recordViewedEntity === "function") {
-      recordViewedEntity(qid, label, description).catch(err => {
-        console.warn("Background view sync failed:", err);
-      });
-    }
-  }
-
   window.currentEntity = entity;
-  const backendSection = renderBackendDetails(qid);
+  window._pendingEntityQid = qid;
+  // Paint whatever local tracking data is already in memory immediately (0ms, non-blocking);
+  // refresh from LightningFS / IndexedDB in the background so a stalled storage/auth layer can NEVER block page rendering!
+  const backendSection = typeof renderBackendDetails === 'function' ? renderBackendDetails(qid) : '';
+  loadBackendData()
+    .then((backend) => {
+      if (token !== activeRenderToken) return;
+      const el = document.getElementById('backendDetailsContainer');
+      if (el && typeof renderBackendDetails === 'function') {
+        el.innerHTML = renderBackendDetails(qid);
+        window.backendModule?.attachAddEntryHandlers?.(qid);
+      }
+      if (window.currentLogin?.token && (!backend?.media?.[key] || !backend.media[key].meta?.title)) {
+        if (typeof recordViewedEntity === "function") {
+          recordViewedEntity(qid, label, description).catch(err => {
+            console.warn("Background view sync failed:", err);
+          });
+        }
+      }
+    })
+    .catch(err => console.warn("Background loadBackendData failed:", err));
 
   const aliasList = [];
   const rawAliases = entity.aliases?.en || entity.aliases?.mul || [];
