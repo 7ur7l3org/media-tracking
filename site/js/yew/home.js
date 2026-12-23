@@ -1171,9 +1171,10 @@ ORDER BY DESC(?maxDate) DESC(?item)`;
       : {};
     const altWikiThumbs = {};
     for (const [qid, cov] of Object.entries(extraCovers)) {
-      if (cov?.url && String(cov.source || '').endsWith('wiki')) {
-        altWikiThumbs[qid] = cov.url;
-      }
+      const wikiUrl = String(cov?.source || '').endsWith('wiki')
+        ? cov.url
+        : (String(cov?.fallbackSource || '').endsWith('wiki') ? cov.fallbackUrl : '');
+      if (wikiUrl) altWikiThumbs[qid] = wikiUrl;
     }
 
     const rawSlice = {
@@ -1561,7 +1562,10 @@ SELECT DISTINCT ?item ?p31Label ?gLabel ?isExcl WHERE {
       : {};
     const altWikiThumbs = {};
     for (const [qid, cov] of Object.entries(extraTrendCovers)) {
-      if (cov?.url && String(cov.source || '').endsWith('wiki')) altWikiThumbs[qid] = cov.url;
+      const wikiUrl = String(cov?.source || '').endsWith('wiki')
+        ? cov.url
+        : (String(cov?.fallbackSource || '').endsWith('wiki') ? cov.fallbackUrl : '');
+      if (wikiUrl) altWikiThumbs[qid] = wikiUrl;
     }
 
     const rawSlice = {
