@@ -57,6 +57,7 @@ const REPOS_ROOT = '/repos';
 
 const fs = new LightningFS('repoFS');
 const pfs = fs.promises;
+const workerBootAt = Date.now();
 
 // Lazy-loaded ES modules (shared once across the entire browser)
 let modsPromise = null;
@@ -200,6 +201,10 @@ function broadcast(msg) {
   }
 }
 
+function emitDiag(line) {
+  broadcast({ type: 'diag', line, ts: tsMs() });
+}
+
 function getRepoDir(repoOrSlug) {
   const slug = typeof repoOrSlug === 'string' ? repoOrSlug : repoOrSlug?.slug;
   if (!slug) throw new Error('Missing repo slug');
@@ -335,6 +340,7 @@ async function fastCheckRemoteHead(repoUrl, branch, login) {
   }
 
   try {
+    const t0 = Date.now();
     const { wispMod } = await loadMods();
     let res;
     if (workerConfig.gitTransport === 'wisp') {
@@ -345,11 +351,14 @@ async function fastCheckRemoteHead(repoUrl, branch, login) {
       const target = proxy ? `${proxy}/${infoUrl.replace(/^https?:\/\//, '')}` : infoUrl;
       res = await fetch(target, { method: 'GET', headers });
     }
+    const netMs = Date.now() - t0;
+    const shortName = cleanUrl.split('/').slice(-1)[0];
     if (res.status === 304 && cached?.oid) {
+      emitDiag(`WORKER fast-check ${shortName}: 304 (${netMs}ms)`);
       return { oid: cached.oid, notModified: true };
     }
     if (res.status !== 200) {
-      appendLog(`fast-check HTTP ${res.status} for ${cleanUrl.split('/').slice(-1)[0]}`);
+      appendLog(`fast-check HTTP ${res.status} for ${shortName} (${netMs}ms)`);
       return null;
     }
     const text = await res.text();
@@ -367,6 +376,7 @@ async function fastCheckRemoteHead(repoUrl, branch, login) {
     if (!oid) return null;
     const etag = res.headers?.get?.('etag') || res.headers?.get?.('ETag') || '';
     infoRefsCache.set(cacheKey, { etag, oid });
+    emitDiag(`WORKER fast-check ${shortName}: 200 (${netMs}ms, ${text.length}B)`);
     return { oid, notModified: false };
   } catch (err) {
     appendLog(`fast-check err (${cleanUrl.split('/').slice(-1)[0]}): ${err?.message || err}`);
@@ -421,7 +431,9 @@ async function getEffectiveMountedRepos(login = null) {
 }
 
 async function rebuildMergedData(reason = 'load', changedSlug = null, changedQid = null) {
+  const tStart = Date.now();
   const login = await getValidLogin({ skipRefresh: true });
+  const tLogin = Date.now();
   if (!login || !login.token) {
     mergedData = { media: {}, meta: { queues: [], queueOwners: {}, repos: [] } };
     lastLoadError = null;
@@ -430,16 +442,24 @@ async function rebuildMergedData(reason = 'load', changedSlug = null, changedQid
   }
   const repos = await getEffectiveMountedRepos(login);
   const { reposMod } = await loadMods();
+  const tMods = Date.now();
   const repoDocs = [];
   const errors = [];
+  let readMsTotal = 0;
+  let parseMsTotal = 0;
+  let totalBytes = 0;
 
   for (const repoDesc of repos) {
     const dir = getRepoDir(repoDesc);
     const filePath = `${dir}/${repoDesc.file || 'ueue-media-tracking.json'}`;
     let raw = null;
+    const tr0 = Date.now();
     try {
       raw = await pfs.readFile(filePath, 'utf8');
+      readMsTotal += Date.now() - tr0;
+      totalBytes += raw.length;
     } catch (err) {
+      readMsTotal += Date.now() - tr0;
       if (err && err.code === 'ENOENT') {
         let hasGit = false;
         try { await pfs.stat(dir + '/.git'); hasGit = true; } catch {}
@@ -451,17 +471,23 @@ async function rebuildMergedData(reason = 'load', changedSlug = null, changedQid
       errors.push(`${repoDesc.label || repoDesc.repo}: ${err?.message || err}`);
       continue;
     }
+    const tp0 = Date.now();
     try {
       repoDocs.push({ repo: repoDesc, doc: JSON.parse(raw) });
+      parseMsTotal += Date.now() - tp0;
     } catch (parseErr) {
+      parseMsTotal += Date.now() - tp0;
       errors.push(`${repoDesc.label || repoDesc.repo} has invalid JSON (not overwritten): ${parseErr?.message || parseErr}`);
     }
   }
 
   lastLoadError = errors.length ? errors.join(' · ') : null;
+  const tm0 = Date.now();
   mergedData = reposMod.mergeContentRepos(repoDocs);
+  const mergeMs = Date.now() - tm0;
 
   // Pre-compute sorted writable queue choices once in the worker (avoids scanning 7,567 items in every tab!)
+  const tq0 = Date.now();
   const myLogin = (login?.user?.login || '').toLowerCase();
   const lastUsedPerRepoQueue = new Map();
   for (const rec of Object.values(mergedData?.media || {})) {
@@ -498,6 +524,9 @@ async function rebuildMergedData(reason = 'load', changedSlug = null, changedQid
   }
   choices.sort((a, b) => (b.lastUsed - a.lastUsed) || a.label.localeCompare(b.label));
   cachedQueueChoices = choices;
+  const queuesMs = Date.now() - tq0;
+  const totalMs = Date.now() - tStart;
+  emitDiag(`WORKER rebuild(${reason}): total=${totalMs}ms (login=${tLogin - tStart}ms, mods=${tMods - tLogin}ms, read=${readMsTotal}ms [${Math.round(totalBytes / 1024)}KB], parse=${parseMsTotal}ms, merge=${mergeMs}ms, queues=${queuesMs}ms)`);
 
   stateRev++;
   if (reason !== 'init') {
@@ -1083,6 +1112,7 @@ self.onconnect = (event) => {
         reply(true, {
           rev: stateRev,
           tabCount: ports.size,
+          workerAgeMs: Date.now() - workerBootAt,
           mountedRepos,
           repoStatuses,
           lastStatus,

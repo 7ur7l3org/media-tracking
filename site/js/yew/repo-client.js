@@ -82,6 +82,11 @@ function handleWorkerMessage(msg) {
     return;
   }
 
+  if (msg.type === 'diag' && msg.line) {
+    window.yew?.debug?.logOp?.(msg.line, msg.ts ? `${msg.ts} +${Math.round(performance.now())}ms` : null);
+    return;
+  }
+
   if (msg.type === 'log' && msg.line) {
     const logEl = document.getElementById('gitLogContent');
     if (logEl) {
@@ -154,6 +159,7 @@ export function initRepoClient() {
   }
   initPromise = (async () => {
     try {
+      const tSpawn = Date.now();
       const url = getWorkerScriptUrl();
       // Name includes ?v= fingerprint so deploys spin up a fresh worker with the new code!
       const verTag = getPageBuildTag() || 'dev';
@@ -169,6 +175,7 @@ export function initRepoClient() {
       port.start();
 
       const info = await rpc('hello', readTabConfigSnapshot(), 5000);
+      const helloMs = Date.now() - tSpawn;
       ready = true;
       lastKnownRev = info.rev || 0;
       lastTabCount = info.tabCount || 1;
@@ -184,7 +191,7 @@ export function initRepoClient() {
       window.addEventListener('pagehide', () => {
         try { port?.postMessage({ method: 'disconnect' }); } catch {}
       });
-      window.yew?.debug?.logOp?.(`WORKER SharedWorker connected (${lastTabCount} tab(s), rev=${lastKnownRev})`);
+      window.yew?.debug?.logOp?.(`WORKER connected (${lastTabCount} tab(s), rev=${lastKnownRev}, hello=${helloMs}ms, workerAge=${info.workerAgeMs ?? '?'}ms)`);
       return true;
     } catch (err) {
       initError = err?.message || String(err);
