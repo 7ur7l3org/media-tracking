@@ -70,7 +70,7 @@
     import { createTransport } from './js/yew/transport.js';
     import { createSparqlClient } from './js/yew/sparql.js';
     import { createHierarchyService } from './js/yew/hierarchy.js';
-    import { nukeAllCaches } from './js/yew/debug-hud.js';
+    import { nukeAllCaches, initDebugHud } from './js/yew/debug-hud.js';
 
     const CASES = [
       { qid: 'Q107107865', note: 'Drive My Car (cover art hero!)' },
@@ -110,6 +110,7 @@
       },
     });
     const svc = createHierarchyService({ sparql, transport });
+    initDebugHud({ sparql });
 
     const tbody = document.getElementById('testBody');
     const frame = document.getElementById('previewFrame');
@@ -582,5 +583,6 @@
       b.addEventListener('click', () => compareArt(b.getAttribute('data-art-qid')));
     });
   </script>
+  <footer class="git-info"></footer>
 </body>
 </html>
