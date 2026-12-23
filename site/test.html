@@ -323,14 +323,10 @@
 
     function getLocalTvdbKey() {
       try {
-        for (const k of ['tvdbApiKey', 'ueue.tvdbApiKey', 'ueue_tvdb_key']) {
-          const v = localStorage.getItem(k);
-          if (v && v.trim()) return v.trim();
-        }
-        const cfg = JSON.parse(localStorage.getItem('ueueSettings') || '{}');
-        if (cfg?.tvdbApiKey) return String(cfg.tvdbApiKey).trim();
-      } catch {}
-      return '';
+        return (localStorage.getItem('ueue.tvdbKey') || '').trim();
+      } catch {
+        return '';
+      }
     }
 
     function renderArtCard({ name, status, ms, detail, images = [] }) {
