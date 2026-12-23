@@ -6,10 +6,51 @@
 /* global LightningFS, git, GitHttp, importScripts */
 
 importScripts(
-  '/external/@isomorphic-git_lightning-fs@4.6.1_dist_lightning-fs.min.js',
-  '/external/isomorphic-git@1.30.1_index.umd.min.js',
-  '/external/isomorphic-git@1.30.1_http_web_index.umd.js'
+  '/external/@isomorphic-git_lightning-fs@4.6.1_dist_lightning-fs.min.js'
 );
+
+let gitLoaded = false;
+function ensureGitLoaded() {
+  if (gitLoaded) return;
+  importScripts(
+    '/external/isomorphic-git@1.30.1_index.umd.min.js',
+    '/external/isomorphic-git@1.30.1_http_web_index.umd.js'
+  );
+  gitLoaded = true;
+}
+
+// Fast 0-dependency git ref reader (avoids parsing 326KB isomorphic-git on read-only / up-to-date loads!)
+async function readGitHeadFast(dir) {
+  try {
+    const raw = (await pfs.readFile(`${dir}/.git/HEAD`, 'utf8')).trim();
+    if (raw.startsWith('ref:')) {
+      const refPath = raw.slice(4).trim();
+      const branch = refPath.startsWith('refs/heads/') ? refPath.slice('refs/heads/'.length) : refPath;
+      const oid = await readGitRefFast(dir, refPath);
+      return { branch, oid };
+    }
+    if (/^[0-9a-f]{40}$/i.test(raw)) return { branch: 'detached', oid: raw };
+  } catch {}
+  return null;
+}
+
+async function readGitRefFast(dir, refPath) {
+  try {
+    const raw = (await pfs.readFile(`${dir}/.git/${refPath}`, 'utf8')).trim();
+    if (/^[0-9a-f]{40}$/i.test(raw)) return raw;
+    if (raw.startsWith('ref:')) return readGitRefFast(dir, raw.slice(4).trim());
+  } catch {}
+  // Check packed-refs if loose ref file doesn't exist
+  try {
+    const packed = await pfs.readFile(`${dir}/.git/packed-refs`, 'utf8');
+    for (const line of packed.split('\n')) {
+      if (!line || line[0] === '#' || line[0] === '^') continue;
+      const [oid, name] = line.trim().split(/\s+/);
+      if (name === refPath && /^[0-9a-f]{40}$/i.test(oid)) return oid;
+    }
+  } catch {}
+  return null;
+}
 
 const CONTENT_SCHEMA_URL = 'https://ueue.7ur.it/schemas/ueue-content.schema.json';
 const REPOS_ROOT = '/repos';
@@ -170,6 +211,9 @@ async function ensureReposRoot() {
 }
 
 async function getBranchAndCommitForDir(dir) {
+  const fast = await readGitHeadFast(dir);
+  if (fast?.oid) return `${fast.branch || 'unknown'} ${fast.oid.slice(0, 7)}`;
+  ensureGitLoaded();
   let branch = await git.currentBranch({ fs: pfs, dir, fullname: false });
   if (!branch) branch = 'unknown';
   let commit = await git.resolveRef({ fs: pfs, dir, ref: 'HEAD' });
@@ -475,26 +519,21 @@ async function detectPrimaryBranch(repoDesc) {
   if (repoDesc.branch) return repoDesc.branch;
   const dir = getRepoDir(repoDesc);
   try {
-    const sym = await git.resolveRef({ fs: pfs, dir, ref: 'refs/remotes/origin/HEAD', depth: 1 });
-    if (typeof sym === 'string' && sym.startsWith('refs/remotes/origin/')) {
-      return sym.replace('refs/remotes/origin/', '');
-    }
+    const rawSym = (await pfs.readFile(`${dir}/.git/refs/remotes/origin/HEAD`, 'utf8')).trim();
+    const m = rawSym.match(/^ref:\s*refs\/remotes\/origin\/(.+)$/);
+    if (m && m[1]) return m[1].trim();
   } catch {}
   for (const cand of ['mistress', 'main', 'master']) {
-    try {
-      await git.resolveRef({ fs: pfs, dir, ref: `origin/${cand}` });
-      return cand;
-    } catch {}
+    if (await readGitRefFast(dir, `refs/remotes/origin/${cand}`)) return cand;
   }
-  try {
-    const cur = await git.currentBranch({ fs: pfs, dir, fullname: false });
-    if (cur && !cur.includes('-session-')) return cur;
-  } catch {}
+  const fastHead = await readGitHeadFast(dir);
+  if (fastHead?.branch && !fastHead.branch.includes('-session-')) return fastHead.branch;
   return 'mistress';
 }
 
 async function commitRepoUnlocked(repoDesc, commitMessage, login) {
   if (repoDesc.mode === 'ro') return false;
+  ensureGitLoaded();
   const dir = getRepoDir(repoDesc);
   const fileName = repoDesc.file || 'ueue-media-tracking.json';
   try {
@@ -532,19 +571,20 @@ async function cloneOrFetchRepoUnlocked(repoDesc, login) {
   try { await pfs.stat(dir + '/.git'); exists = true; } catch {}
 
   if (exists) {
-    const currentOrigin = await git.getConfig({ fs: pfs, dir, path: 'remote.origin.url' }).catch(() => '');
-    if (currentOrigin && currentOrigin.replace(/\.git$/, '') !== repoDesc.url.replace(/\.git$/, '')) {
-      await git.setConfig({ fs: pfs, dir, path: 'remote.origin.url', value: repoDesc.url });
-    }
     const primary = await detectPrimaryBranch(repoDesc);
-    const knownRemoteHead = await git.resolveRef({ fs: pfs, dir, ref: `origin/${primary}` }).catch(() => null);
+    const knownRemoteHead = await readGitRefFast(dir, `refs/remotes/origin/${primary}`);
     if (knownRemoteHead) {
       const fast = await fastCheckRemoteHead(repoDesc.url, primary, login);
       if (fast?.oid && fast.oid === knownRemoteHead) {
-        setRepoStatus(repoDesc, { state: 'ok', message: repoDesc.mode === 'ro' ? 'up to date' : 'up to date', error: null });
+        setRepoStatus(repoDesc, { state: 'ok', message: 'up to date', error: null });
         appendLog(`up to date (${knownRemoteHead.slice(0, 7)}${fast.notModified ? ', 304' : ', fast'})`, repoDesc);
         return false;
       }
+    }
+    ensureGitLoaded();
+    const currentOrigin = await git.getConfig({ fs: pfs, dir, path: 'remote.origin.url' }).catch(() => '');
+    if (currentOrigin && currentOrigin.replace(/\.git$/, '') !== repoDesc.url.replace(/\.git$/, '')) {
+      await git.setConfig({ fs: pfs, dir, path: 'remote.origin.url', value: repoDesc.url });
     }
     pushStatus(`fetching ${repoName} via ${pipe.short}…`, false, null, `fetching ${repoDesc.url} via ${pipe.full}…`, repoDesc);
     await git.fetch({
@@ -581,6 +621,7 @@ async function cloneOrFetchRepoUnlocked(repoDesc, login) {
     return false;
   }
 
+  ensureGitLoaded();
   pushStatus(`cloning ${repoName} via ${pipe.short}…`, false, null, `cloning ${repoDesc.url} via ${pipe.full}…`, repoDesc);
   try { await pfs.mkdir(dir); } catch {}
   await git.clone({
@@ -602,6 +643,10 @@ async function pushOrDivergeRepoUnlocked(repoDesc, login) {
   if (repoDesc.mode === 'ro') return;
   const dir = getRepoDir(repoDesc);
   const primary = await detectPrimaryBranch(repoDesc);
+  const fastHead = await readGitHeadFast(dir);
+  const fastRemote = await readGitRefFast(dir, `refs/remotes/origin/${primary}`);
+  if (fastHead?.oid && fastRemote && fastHead.branch === primary && fastHead.oid === fastRemote) return;
+  ensureGitLoaded();
   const currentBranch = await git.currentBranch({ fs: pfs, dir, fullname: false }) || primary;
   const localHead = await git.resolveRef({ fs: pfs, dir, ref: 'HEAD' }).catch(() => null);
   const remoteHead = await git.resolveRef({ fs: pfs, dir, ref: `origin/${primary}` }).catch(() => null);
@@ -679,7 +724,7 @@ function isMissingGitObjectError(err) {
 async function syncSingleRepoUnlocked(repoDesc, login) {
   const repoName = repoDesc.label || repoDesc.repo || 'repo';
   try {
-    if (repoDesc.mode !== 'ro') {
+    if (repoDesc.mode !== 'ro' && gitLoaded) {
       await commitRepoUnlocked(repoDesc, 'Auto-commit pre-sync', login);
     }
     const updated = await cloneOrFetchRepoUnlocked(repoDesc, login);
@@ -742,6 +787,7 @@ async function syncSettingsRepoInWorker({ force = false } = {}) {
     try { await pfs.stat(`${dir}/.git`); exists = true; } catch {}
     try {
       if (!exists) {
+        ensureGitLoaded();
         pushStatus('cloning settings repo…', false, null, '[settings] Cloning settings repo…');
         try { await pfs.mkdir(dir); } catch {}
         await git.clone({
@@ -754,12 +800,14 @@ async function syncSettingsRepoInWorker({ force = false } = {}) {
           onAuth,
         });
       } else {
-        const branch = await git.currentBranch({ fs: pfs, dir }) || 'main';
-        const localOid = await git.resolveRef({ fs: pfs, dir, ref: 'HEAD' }).catch(() => null);
+        const fastHead = await readGitHeadFast(dir);
+        const branch = fastHead?.branch || 'main';
+        const localOid = fastHead?.oid || null;
         const fast = localOid ? await fastCheckRemoteHead(settingsRepo, branch, login) : null;
         if (fast?.oid && fast.oid === localOid) {
           appendLog(`[settings] up to date (${localOid.slice(0, 7)}${fast.notModified ? ', 304' : ', fast'})`);
         } else {
+          ensureGitLoaded();
           pushStatus('fetching settings…', false, null, '[settings] Fetching settings…');
           await git.fetch({
             fs: pfs,
@@ -903,12 +951,9 @@ async function handleIntent(intentType, payload = {}) {
     const dir = getRepoDir(repoDesc);
     const filePath = `${dir}/${repoDesc.file || 'ueue-media-tracking.json'}`;
 
-    let hasHead = false;
-    try {
-      await pfs.stat(dir + '/.git');
-      hasHead = Boolean(await git.resolveRef({ fs: pfs, dir, ref: 'HEAD' }));
-    } catch {}
+    let hasHead = Boolean((await readGitHeadFast(dir))?.oid);
     if (!hasHead) {
+      ensureGitLoaded();
       const fullLogin = await getValidLogin();
       await cloneOrFetchRepoUnlocked(repoDesc, fullLogin);
       try { hasHead = Boolean(await git.resolveRef({ fs: pfs, dir, ref: 'HEAD' })); } catch {}
