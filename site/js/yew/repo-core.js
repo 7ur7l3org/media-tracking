@@ -709,16 +709,20 @@ export function createRepoCore({
     const primary = await detectPrimaryBranch(repoDesc);
     const repoName = repoDesc.label || repoDesc.repo || 'repo';
     const fastHead = await readGitHeadFast(dir);
-    const fastRemote = await readGitRefFast(dir, `refs/remotes/origin/${primary}`);
-    if (fastHead?.oid && fastRemote && fastHead.branch === primary && fastHead.oid === fastRemote) {
+    const fastRemotePrimary = await readGitRefFast(dir, `refs/remotes/origin/${primary}`);
+    const fastRemoteCur = fastHead?.branch
+      ? await readGitRefFast(dir, `refs/remotes/origin/${fastHead.branch}`)
+      : null;
+    if (fastHead?.oid && fastRemotePrimary && fastHead.branch === primary && fastHead.oid === fastRemotePrimary) {
       emitDiag(`WORKER push-check ${repoName}: clean (${primary}@${fastHead.oid.slice(0, 7)} == origin/${primary})`);
       return;
     }
-    emitDiag(`WORKER push-check ${repoName}: ahead/diverged (head=${fastHead?.branch || '?'}@${fastHead?.oid?.slice(0, 7) || 'null'}, origin/${primary}=${fastRemote?.slice(0, 7) || 'null'})`);
+    emitDiag(`WORKER push-check ${repoName}: ahead/diverged (head=${fastHead?.branch || '?'}@${fastHead?.oid?.slice(0, 7) || 'null'}, origin/${fastHead?.branch || '?'}=${fastRemoteCur?.slice(0, 7) || 'none'}, origin/${primary}=${fastRemotePrimary?.slice(0, 7) || 'none'})`);
     const git = await loadGit();
-    const currentBranch = await git.currentBranch({ fs: pfs, dir, fullname: false }) || primary;
+    let currentBranch = await git.currentBranch({ fs: pfs, dir, fullname: false }) || primary;
     const localHead = await git.resolveRef({ fs: pfs, dir, ref: 'HEAD' }).catch(() => null);
     const remoteHead = await git.resolveRef({ fs: pfs, dir, ref: `origin/${primary}` }).catch(() => null);
+    const remoteCurHead = await git.resolveRef({ fs: pfs, dir, ref: `origin/${currentBranch}` }).catch(() => null);
     if (!localHead) {
       emitDiag(`WORKER push-check ${repoName}: no local HEAD, aborting push`);
       return;
@@ -733,18 +737,42 @@ export function createRepoCore({
           await git.writeRef({ fs: pfs, dir, ref: `refs/heads/${primary}`, value: remoteHead, force: true });
           await git.checkout({ fs: pfs, dir, ref: primary, force: true });
         });
-        pushStatus(`re-aligned ${repoName} to ${primary}`, false, 'green', `merged session branch ${currentBranch} -> ${primary}`, repoDesc);
+        pushStatus(`re-aligned ${repoName} to ${primary}`, false, 'green', `merged session branch ${currentBranch} -> ${primary}@${remoteHead.slice(0, 7)}`, repoDesc);
+        return;
+      }
+      // If our session branch is strictly ahead of origin/<primary> (e.g. after a transient push race),
+      // fast-forward <primary> back to localHead so we heal off the session branch automatically!
+      let aheadOfPrimary = false;
+      try { aheadOfPrimary = await git.isDescendent({ fs: pfs, dir, oid: localHead, ancestor: remoteHead }); } catch {}
+      if (aheadOfPrimary) {
+        const oldSession = currentBranch;
+        await enqueueRepo(repoDesc.slug, async () => {
+          await git.writeRef({ fs: pfs, dir, ref: `refs/heads/${primary}`, value: localHead, force: true });
+          await git.checkout({ fs: pfs, dir, ref: primary, force: true });
+        });
+        currentBranch = primary;
+        pushStatus(`re-aligning ${repoName} to ${primary}…`, false, null, `fast-forwarding ${oldSession} -> ${primary}@${localHead.slice(0, 7)} (ahead of origin/${primary}@${remoteHead.slice(0, 7)})`, repoDesc);
+      } else if (remoteCurHead && localHead === remoteCurHead) {
+        // Truly diverged session branch that is already pushed to origin/<sessionBranch> — do NOT re-push forever!
+        emitDiag(`WORKER push-check ${repoName}: session branch already pushed (${currentBranch}@${localHead.slice(0, 7)} == origin/${currentBranch}, origin/${primary}=${remoteHead.slice(0, 7)})`);
         return;
       }
     }
+
+    let headSubject = '';
+    try {
+      const c = await git.readCommit({ fs: pfs, dir, oid: localHead });
+      headSubject = String(c?.commit?.message || '').split('\n')[0].trim();
+    } catch {}
 
     const authObj = getAuthObj(login);
     const onAuth = authObj ? () => authObj : undefined;
     const httpOpts = getGitHttpOptions(login);
     const pipe = getPipeLabels(login);
+    const why = `origin/${currentBranch}=${(currentBranch === primary ? remoteHead : remoteCurHead)?.slice(0, 7) || 'none'}${currentBranch !== primary ? `, origin/${primary}=${remoteHead?.slice(0, 7) || 'none'}` : ''}`;
 
     // Network push runs OUTSIDE ueue-git-lock so local commits never block on a slow/hung push!
-    pushStatus(`pushing ${repoName} (${localHead.slice(0, 7)})…`, false, null, `pushing ${repoDesc.url} (${currentBranch}@${localHead.slice(0, 7)}) via ${pipe.full}…`, repoDesc);
+    pushStatus(`pushing ${repoName} (${localHead.slice(0, 7)})…`, false, null, `pushing ${repoDesc.url} (${currentBranch}@${localHead.slice(0, 7)}${headSubject ? ` "${headSubject}"` : ''}; ${why}) via ${pipe.full}…`, repoDesc);
     try {
       const tPush0 = Date.now();
       const pushRes = await git.push({
@@ -759,7 +787,11 @@ export function createRepoCore({
       if (pushRes && pushRes.ok === false) {
         throw new Error(pushRes.error || `git.push rejected: ${JSON.stringify(pushRes.refs || pushRes)}`);
       }
-      pushStatus(`pushed ${repoName} (${localHead.slice(0, 7)})`, false, 'green', `pushed ${repoName} (${currentBranch}@${localHead.slice(0, 7)})`, repoDesc);
+      // Record remote-tracking ref so subsequent refreshes know this branch@oid is already on origin!
+      await enqueueRepo(repoDesc.slug, () =>
+        git.writeRef({ fs: pfs, dir, ref: `refs/remotes/origin/${currentBranch}`, value: localHead, force: true })
+      ).catch(() => {});
+      pushStatus(`pushed ${repoName} (${localHead.slice(0, 7)})`, false, 'green', `pushed ${repoName} (${currentBranch}@${localHead.slice(0, 7)}${headSubject ? ` "${headSubject}"` : ''})`, repoDesc);
     } catch (err) {
       const msg = err?.message || String(err);
       emitDiag(`WORKER push ERR ${repoName}: ${msg}`);
@@ -769,7 +801,7 @@ export function createRepoCore({
       }
       const sessionBranch = `${primary}-session-${Date.now()}`;
       await enqueueRepo(repoDesc.slug, () => git.branch({ fs: pfs, dir, ref: sessionBranch, checkout: true }));
-      pushStatus(`diverged: pushing ${sessionBranch}…`, false, 'orange', `non-ff push on ${primary}, diverged to ${sessionBranch}`, repoDesc);
+      pushStatus(`diverged: pushing ${sessionBranch}…`, false, 'orange', `non-ff push on ${primary} (${msg}), diverged to ${sessionBranch}`, repoDesc);
       const pushRes2 = await git.push({
         fs: pfs,
         ...httpOpts,
@@ -782,7 +814,10 @@ export function createRepoCore({
       if (pushRes2 && pushRes2.ok === false) {
         throw new Error(pushRes2.error || `diverged git.push rejected`);
       }
-      pushStatus(`pushed diverged branch ${sessionBranch}`, false, 'orange', `pushed ${sessionBranch} (open PR on GitHub to merge)`, repoDesc);
+      await enqueueRepo(repoDesc.slug, () =>
+        git.writeRef({ fs: pfs, dir, ref: `refs/remotes/origin/${sessionBranch}`, value: localHead, force: true })
+      ).catch(() => {});
+      pushStatus(`pushed diverged branch ${sessionBranch}`, false, 'orange', `pushed ${sessionBranch}@${localHead.slice(0, 7)} (open PR on GitHub to merge)`, repoDesc);
     }
   }
 
