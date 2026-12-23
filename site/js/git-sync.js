@@ -159,12 +159,43 @@ function getAuthObj(login) {
 // ----- Per-Repo Exclusive Cross-Tab Lock (never nested) -----
 function withRepoLock(slug, fn) {
   const key = String(slug || 'default');
+  const lockName = `ueue-git-lock:${key}`;
   const prev = repoLocks.get(key) || Promise.resolve();
   const run = async () => {
-    if (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') {
-      return navigator.locks.request(`ueue-git-lock:${key}`, () => fn());
+    if (typeof navigator === 'undefined' || !navigator.locks || typeof navigator.locks.request !== 'function') {
+      return fn();
     }
-    return fn();
+    // Fast path: acquire immediately if no other tab holds it
+    let ran = false;
+    let result;
+    await navigator.locks.request(lockName, { ifAvailable: true }, async (lock) => {
+      if (!lock) return;
+      ran = true;
+      result = await fn();
+    });
+    if (ran) return result;
+
+    // Another tab holds the lock: log transparently and wait up to 15s before stealing a wedged lock
+    updateGitSyncStatus(`waiting on another tab (${key})…`, false, null, `waiting on cross-tab lock ${lockName}…`);
+    const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = ac ? setTimeout(() => ac.abort(), 15000) : null;
+    try {
+      return await navigator.locks.request(
+        lockName,
+        ac ? { signal: ac.signal } : {},
+        async () => {
+          if (timer) clearTimeout(timer);
+          return await fn();
+        }
+      );
+    } catch (err) {
+      if (timer) clearTimeout(timer);
+      if (err && err.name === 'AbortError') {
+        updateGitSyncStatus(`recovering stale tab lock (${key})…`, false, 'orange', `stole stale cross-tab lock ${lockName} after 15s`);
+        return await navigator.locks.request(lockName, { steal: true }, () => fn());
+      }
+      throw err;
+    }
   };
   const next = prev.then(run, run);
   repoLocks.set(key, next.catch(() => {}));
