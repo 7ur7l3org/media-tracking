@@ -584,7 +584,7 @@ export function createRepoCore({
     return true;
   }
 
-  async function cloneOrFetchRepoUnlocked(repoDesc, login) {
+  async function cloneOrFetchRepo(repoDesc, login) {
     await ensureReposRoot();
     const dir = getRepoDir(repoDesc);
     const authObj = getAuthObj(login);
@@ -610,8 +610,9 @@ export function createRepoCore({
       const git = await loadGit();
       const currentOrigin = await git.getConfig({ fs: pfs, dir, path: 'remote.origin.url' }).catch(() => '');
       if (currentOrigin && currentOrigin.replace(/\.git$/, '') !== repoDesc.url.replace(/\.git$/, '')) {
-        await git.setConfig({ fs: pfs, dir, path: 'remote.origin.url', value: repoDesc.url });
+        await enqueueRepo(repoDesc.slug, () => git.setConfig({ fs: pfs, dir, path: 'remote.origin.url', value: repoDesc.url }));
       }
+      // Network fetch runs OUTSIDE ueue-git-lock so a slow/hung Wisp socket NEVER blocks local commits!
       pushStatus(`fetching ${repoName} via ${pipe.short}…`, false, null, `fetching ${repoDesc.url} via ${pipe.full}…`, repoDesc);
       await git.fetch({
         fs: pfs,
@@ -622,29 +623,35 @@ export function createRepoCore({
         onAuth,
         ...(repoDesc.branch ? { ref: repoDesc.branch } : {}),
       });
-      const localHead = await git.resolveRef({ fs: pfs, dir, ref: 'HEAD' }).catch(() => null);
-      const remoteHead = await git.resolveRef({ fs: pfs, dir, ref: `origin/${primary}` }).catch(() => null);
-      if (remoteHead && localHead !== remoteHead) {
-        let localHasRemote = false;
-        if (localHead) {
-          try { localHasRemote = await git.isDescendent({ fs: pfs, dir, oid: localHead, ancestor: remoteHead }); } catch {}
-        }
-        if (!localHasRemote) {
-          let remoteHasLocal = false;
+      // Short local-only critical section (~5ms) to fast-forward HEAD & working tree safely
+      const updated = await enqueueRepo(repoDesc.slug, async () => {
+        const localHead = await git.resolveRef({ fs: pfs, dir, ref: 'HEAD' }).catch(() => null);
+        const remoteHead = await git.resolveRef({ fs: pfs, dir, ref: `origin/${primary}` }).catch(() => null);
+        if (remoteHead && localHead !== remoteHead) {
+          let localHasRemote = false;
           if (localHead) {
-            try { remoteHasLocal = await git.isDescendent({ fs: pfs, dir, oid: remoteHead, ancestor: localHead }); } catch {}
+            try { localHasRemote = await git.isDescendent({ fs: pfs, dir, oid: localHead, ancestor: remoteHead }); } catch {}
           }
-          if (remoteHasLocal || repoDesc.mode === 'ro') {
-            await git.checkout({ fs: pfs, dir, ref: primary, force: true }).catch(() => {});
-            await git.writeRef({ fs: pfs, dir, ref: `refs/heads/${primary}`, value: remoteHead, force: true });
-            await git.checkout({ fs: pfs, dir, ref: primary, force: true });
-            pushStatus(`updated ${repoName}`, false, 'green', `fast-forwarded ${repoName} to ${remoteHead.slice(0, 7)}`, repoDesc);
-            return true;
+          if (!localHasRemote) {
+            let remoteHasLocal = false;
+            if (localHead) {
+              try { remoteHasLocal = await git.isDescendent({ fs: pfs, dir, oid: remoteHead, ancestor: localHead }); } catch {}
+            }
+            if (remoteHasLocal || repoDesc.mode === 'ro') {
+              await git.checkout({ fs: pfs, dir, ref: primary, force: true }).catch(() => {});
+              await git.writeRef({ fs: pfs, dir, ref: `refs/heads/${primary}`, value: remoteHead, force: true });
+              await git.checkout({ fs: pfs, dir, ref: primary, force: true });
+              pushStatus(`updated ${repoName}`, false, 'green', `fast-forwarded ${repoName} to ${remoteHead.slice(0, 7)}`, repoDesc);
+              return true;
+            }
           }
         }
+        return false;
+      });
+      if (!updated) {
+        setRepoStatus(repoDesc, { state: 'ok', message: repoDesc.mode === 'ro' ? 'fetched' : 'up to date', error: null });
       }
-      setRepoStatus(repoDesc, { state: 'ok', message: repoDesc.mode === 'ro' ? 'fetched' : 'up to date', error: null });
-      return false;
+      return updated;
     }
 
     const git = await loadGit();
@@ -665,7 +672,7 @@ export function createRepoCore({
     return true;
   }
 
-  async function pushOrDivergeRepoUnlocked(repoDesc, login) {
+  async function pushOrDivergeRepo(repoDesc, login) {
     if (repoDesc.mode === 'ro') return;
     const dir = getRepoDir(repoDesc);
     const primary = await detectPrimaryBranch(repoDesc);
@@ -683,8 +690,10 @@ export function createRepoCore({
       let merged = false;
       try { merged = await git.isDescendent({ fs: pfs, dir, oid: remoteHead, ancestor: localHead }); } catch {}
       if (merged) {
-        await git.writeRef({ fs: pfs, dir, ref: `refs/heads/${primary}`, value: remoteHead, force: true });
-        await git.checkout({ fs: pfs, dir, ref: primary, force: true });
+        await enqueueRepo(repoDesc.slug, async () => {
+          await git.writeRef({ fs: pfs, dir, ref: `refs/heads/${primary}`, value: remoteHead, force: true });
+          await git.checkout({ fs: pfs, dir, ref: primary, force: true });
+        });
         pushStatus(`re-aligned ${repoDesc.label || repoDesc.repo} to ${primary}`, false, 'green', `merged session branch ${currentBranch} -> ${primary}`, repoDesc);
         return;
       }
@@ -696,6 +705,7 @@ export function createRepoCore({
     const pipe = getPipeLabels(login);
     const repoName = repoDesc.label || repoDesc.repo || 'repo';
 
+    // Network push runs OUTSIDE ueue-git-lock so local commits never block on a slow/hung push!
     pushStatus(`pushing ${repoName}…`, false, null, `pushing ${repoDesc.url} (${currentBranch}) via ${pipe.full}…`, repoDesc);
     try {
       await git.push({
@@ -714,7 +724,7 @@ export function createRepoCore({
         throw err;
       }
       const sessionBranch = `${primary}-session-${Date.now()}`;
-      await git.branch({ fs: pfs, dir, ref: sessionBranch, checkout: true });
+      await enqueueRepo(repoDesc.slug, () => git.branch({ fs: pfs, dir, ref: sessionBranch, checkout: true }));
       pushStatus(`diverged: pushing ${sessionBranch}…`, false, 'orange', `non-ff push on ${primary}, diverged to ${sessionBranch}`, repoDesc);
       await git.push({
         fs: pfs,
@@ -745,41 +755,47 @@ export function createRepoCore({
     return err?.code === 'NotFoundError' || /Could not find [0-9a-f]{40}/i.test(err?.message || '');
   }
 
-  async function syncSingleRepoUnlocked(repoDesc, login) {
+  async function syncSingleRepo(repoDesc, login) {
+    if (syncInFlight.has(repoDesc.slug)) return syncInFlight.get(repoDesc.slug);
     const repoName = repoDesc.label || repoDesc.repo || 'repo';
-    try {
-      if (repoDesc.mode !== 'ro' && gitLoadedFlag) {
-        await commitRepoUnlocked(repoDesc, 'Auto-commit pre-sync', login);
+    const p = (async () => {
+      try {
+        if (repoDesc.mode !== 'ro' && gitLoadedFlag) {
+          await enqueueRepo(repoDesc.slug, () => commitRepoUnlocked(repoDesc, 'Auto-commit pre-sync', login));
+        }
+        const updated = await cloneOrFetchRepo(repoDesc, login);
+        if (repoDesc.mode !== 'ro') {
+          await pushOrDivergeRepo(repoDesc, login);
+        }
+        return updated;
+      } catch (err) {
+        if (isMissingGitObjectError(err)) {
+          pushStatus(`recovering ${repoName} (missing git object)…`, false, 'orange', `missing git object (${err?.message || err}) — re-cloning ${repoName}…`, repoDesc);
+          const dir = getRepoDir(repoDesc);
+          await enqueueRepo(repoDesc.slug, async () => {
+            await rmRecursive(dir);
+            try { await pfs.rmdir(dir); } catch {}
+          });
+          await cloneOrFetchRepo(repoDesc, login);
+          return true;
+        }
+        pushStatus(`sync error (${repoName}): ${err?.message || err}`, true, null, null, repoDesc);
+        return false;
       }
-      const updated = await cloneOrFetchRepoUnlocked(repoDesc, login);
-      if (repoDesc.mode !== 'ro') {
-        await pushOrDivergeRepoUnlocked(repoDesc, login);
-      }
-      return updated;
-    } catch (err) {
-      if (isMissingGitObjectError(err)) {
-        pushStatus(`recovering ${repoName} (missing git object)…`, false, 'orange', `missing git object (${err?.message || err}) — re-cloning ${repoName}…`, repoDesc);
-        const dir = getRepoDir(repoDesc);
-        await rmRecursive(dir);
-        try { await pfs.rmdir(dir); } catch {}
-        await cloneOrFetchRepoUnlocked(repoDesc, login);
-        return true;
-      }
-      pushStatus(`sync error (${repoName}): ${err?.message || err}`, true, null, null, repoDesc);
-      return false;
-    }
+    })().finally(() => { syncInFlight.delete(repoDesc.slug); });
+    syncInFlight.set(repoDesc.slug, p);
+    return p;
   }
 
   function scheduleBackgroundSync(repoDesc) {
     if (!repoDesc?.slug) return;
     if (syncInFlight.has(repoDesc.slug)) return;
-    const p = enqueueRepo(repoDesc.slug, async () => {
+    (async () => {
       const login = await getValidLogin();
       if (!login?.token) return;
-      const updated = await syncSingleRepoUnlocked(repoDesc, login);
+      const updated = await syncSingleRepo(repoDesc, login);
       if (updated) await rebuildMergedData('sync', repoDesc.slug);
-    }).finally(() => { syncInFlight.delete(repoDesc.slug); });
-    syncInFlight.set(repoDesc.slug, p);
+    })().catch(() => {});
   }
 
   async function readLocalRepoConfig(repoDesc) {
@@ -798,7 +814,7 @@ export function createRepoCore({
       try { tvdbCovers = JSON.parse(await pfs.readFile(`${SETTINGS_REPO_DIR}/${TVDB_COVERS_FILENAME}`, 'utf8')); } catch {}
       return { config, tvdbCovers, skipped: true };
     }
-    settingsSyncPromise = enqueueRepo('__settings__', async () => {
+    settingsSyncPromise = (async () => {
       const login = await getValidLogin();
       const settingsRepo = login?.settingsRepo;
       if (!settingsRepo || !login?.token) return { config: null, tvdbCovers: null };
@@ -841,14 +857,16 @@ export function createRepoCore({
               singleBranch: true,
               onAuth,
             });
-            const remoteOid = await git.resolveRef({ fs: pfs, dir, ref: `origin/${branch}` }).catch(() => null);
-            if (remoteOid && localOid && remoteOid !== localOid) {
-              const isAnc = await git.isDescendent({ fs: pfs, dir, oid: remoteOid, ancestor: localOid }).catch(() => false);
-              if (isAnc) {
-                await git.writeRef({ fs: pfs, dir, ref: `refs/heads/${branch}`, value: remoteOid, force: true });
-                await git.checkout({ fs: pfs, dir, ref: branch, force: true });
+            await enqueueRepo('__settings__', async () => {
+              const remoteOid = await git.resolveRef({ fs: pfs, dir, ref: `origin/${branch}` }).catch(() => null);
+              if (remoteOid && localOid && remoteOid !== localOid) {
+                const isAnc = await git.isDescendent({ fs: pfs, dir, oid: remoteOid, ancestor: localOid }).catch(() => false);
+                if (isAnc) {
+                  await git.writeRef({ fs: pfs, dir, ref: `refs/heads/${branch}`, value: remoteOid, force: true });
+                  await git.checkout({ fs: pfs, dir, ref: branch, force: true });
+                }
               }
-            }
+            });
           }
         }
         lastSettingsSyncAt = Date.now();
@@ -868,7 +886,7 @@ export function createRepoCore({
         try { tvdbCovers = JSON.parse(await pfs.readFile(`${dir}/${TVDB_COVERS_FILENAME}`, 'utf8')); } catch {}
         return { config, tvdbCovers, error: err?.message || String(err) };
       }
-    }).finally(() => { settingsSyncPromise = null; });
+    })().finally(() => { settingsSyncPromise = null; });
     return settingsSyncPromise;
   }
 
@@ -1022,7 +1040,7 @@ export function createRepoCore({
         rootImports,
         rootKey,
         readRepoConfig: async (repoDesc) => {
-          const updated = await enqueueRepo(repoDesc.slug, () => syncSingleRepoUnlocked(repoDesc, login));
+          const updated = await syncSingleRepo(repoDesc, login);
           if (updated) anyUpdated = true;
           return readLocalRepoConfig(repoDesc);
         },
@@ -1185,21 +1203,21 @@ export function createRepoCore({
     if (!repoDesc) throw new Error('No writable content repository mounted');
     if (repoDesc.mode === 'ro') throw new Error(`Repository "${repoDesc.label}" is read-only`);
 
+    const dir = getRepoDir(repoDesc);
+    let hasHead = Boolean((await readGitHeadFast(dir))?.oid);
+    if (!hasHead) {
+      const git = await loadGit();
+      const fullLogin = await getValidLogin();
+      await cloneOrFetchRepo(repoDesc, fullLogin);
+      try { hasHead = Boolean(await git.resolveRef({ fs: pfs, dir, ref: 'HEAD' })); } catch {}
+    }
+    if (!hasHead) {
+      throw new Error(`Local clone of ${repoDesc.label || repoDesc.repo} is incomplete (no HEAD) — refusing to create an orphan commit.`);
+    }
+
     let changed = false;
     await enqueueRepo(repoDesc.slug, async () => {
-      const dir = getRepoDir(repoDesc);
       const filePath = `${dir}/${repoDesc.file || 'ueue-media-tracking.json'}`;
-
-      let hasHead = Boolean((await readGitHeadFast(dir))?.oid);
-      if (!hasHead) {
-        const git = await loadGit();
-        const fullLogin = await getValidLogin();
-        await cloneOrFetchRepoUnlocked(repoDesc, fullLogin);
-        try { hasHead = Boolean(await git.resolveRef({ fs: pfs, dir, ref: 'HEAD' })); } catch {}
-      }
-      if (!hasHead) {
-        throw new Error(`Local clone of ${repoDesc.label || repoDesc.repo} is incomplete (no HEAD) — refusing to create an orphan commit.`);
-      }
 
       let doc;
       try {
