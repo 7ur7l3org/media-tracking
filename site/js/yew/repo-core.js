@@ -874,9 +874,11 @@ export function createRepoCore({
         try { config = JSON.parse(await pfs.readFile(`${dir}/${CONFIG_FILENAME}`, 'utf8')); } catch {}
         try { tvdbCovers = JSON.parse(await pfs.readFile(`${dir}/${TVDB_COVERS_FILENAME}`, 'utf8')); } catch {}
         if (config) {
-          pushStatus('settings synced', false, 'green', '[settings] Settings synced');
+          if (allSyncPromise) appendLog('[settings] Settings synced');
+          else pushStatus('synced', false, 'green', '[settings] Settings synced');
         } else {
-          pushStatus('settings repo connected', false, 'green', '[settings] Settings repo connected (no ueue-config.json yet)');
+          if (allSyncPromise) appendLog('[settings] Settings repo connected (no ueue-config.json yet)');
+          else pushStatus('synced', false, 'green', '[settings] Settings repo connected (no ueue-config.json yet)');
         }
         return { config, tvdbCovers };
       } catch (err) {
@@ -1052,7 +1054,12 @@ export function createRepoCore({
         await rebuildMergedData(anyUpdated ? 'sync' : 'init');
       }
       const count = mountedRepos.length;
-      pushStatus(count > 0 ? 'tracking synced' : 'no tracking repos', false, 'green', `${count} tracking repo(s) synced`);
+      const finalMsg = count > 0 ? 'synced' : 'no tracking repos';
+      if (settingsSyncPromise && count > 0) {
+        appendLog(`${count} tracking repo(s) synced`);
+      } else {
+        pushStatus(finalMsg, false, 'green', `${count} tracking repo(s) synced`);
+      }
       emit({ type: 'repos-status', statuses: repoStatuses, dag: lastDag, mountedRepos });
       return mountedRepos;
     })().finally(() => { allSyncPromise = null; });
