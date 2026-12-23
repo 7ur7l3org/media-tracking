@@ -175,27 +175,9 @@ function withRepoLock(slug, fn) {
     });
     if (ran) return result;
 
-    // Another tab holds the lock: log transparently and wait up to 15s before stealing a wedged lock
+    // Another tab holds the lock: log transparently and wait cleanly until it finishes
     updateGitSyncStatus(`waiting on another tab (${key})…`, false, null, `waiting on cross-tab lock ${lockName}…`);
-    const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timer = ac ? setTimeout(() => ac.abort(), 15000) : null;
-    try {
-      return await navigator.locks.request(
-        lockName,
-        ac ? { signal: ac.signal } : {},
-        async () => {
-          if (timer) clearTimeout(timer);
-          return await fn();
-        }
-      );
-    } catch (err) {
-      if (timer) clearTimeout(timer);
-      if (err && err.name === 'AbortError') {
-        updateGitSyncStatus(`recovering stale tab lock (${key})…`, false, 'orange', `stole stale cross-tab lock ${lockName} after 15s`);
-        return await navigator.locks.request(lockName, { steal: true }, () => fn());
-      }
-      throw err;
-    }
+    return await navigator.locks.request(lockName, () => fn());
   };
   const next = prev.then(run, run);
   repoLocks.set(key, next.catch(() => {}));
