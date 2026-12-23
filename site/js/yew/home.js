@@ -983,7 +983,7 @@ export async function fetchRecentlyReleased({
   const cleanGenres = Array.from(new Set((genreQids || []).map(q => String(q).trim()).filter(q => /^Q\d+$/.test(q)))).sort();
   const isCustomFilter = cleanClasses.length > 0 || cleanGenres.length > 0 || off > 0 || cap !== 50 || win.period !== 'feed';
   const keySuffix = `${cleanClasses.length ? `:c=${cleanClasses.join(',')}` : ''}${cleanGenres.length ? `:g=${cleanGenres.join(',')}` : ''}`;
-  const cacheKey = `home:rel:v3:${win.period}:${win.val || 'feed'}:${off}:${cap}${keySuffix}`;
+  const cacheKey = `home:rel:v4:${win.period}:${win.val || 'feed'}:${off}:${cap}${keySuffix}`;
 
   const computeLive = async () => {
     const fromIso = `${win.startIso}T00:00:00Z`;
@@ -1092,7 +1092,7 @@ ORDER BY DESC(?maxDate) DESC(?item)`;
       if (!thumbs[x.enTitle] && ents[x.qid]) missingEnts[x.qid] = ents[x.qid];
     }
     const extraCovers = Object.keys(missingEnts).length
-      ? await resolveCoversBatch(missingEnts, { transport, size: 'small', thumbWidth: 320 }).catch(() => ({}))
+      ? await resolveCoversBatch(missingEnts, { fetchJson, size: 'small', thumbWidth: 320 }).catch(() => ({}))
       : {};
 
     const items = list.map(x => {
@@ -1613,7 +1613,7 @@ export async function fetchWikipediaTrendingTimeline({
 
 export async function fetchNewlyAdded({ sparql, fetchJson, beforeTs = '', limit = 12, sliceCache = null, forceRefresh = false } = {}) {
   const cap = Math.max(6, Math.min(30, Number(limit) || 12));
-  const cacheKey = `home:new:v1:latest:${cap}`;
+  const cacheKey = `home:new:v2:latest:${cap}`;
 
   const computeLive = async () => {
     const startParam = beforeTs ? `&rcstart=${encodeURIComponent(beforeTs)}` : '';
@@ -1656,7 +1656,7 @@ SELECT DISTINCT ?item ?p31 ?p31Label WHERE {
     const allCandidateQids = orderedQids.slice(0, cap + 12);
     const needQids = Array.from(new Set([...cwQids, ...allCandidateQids]));
     const ents = await fetchEntitiesBatch(needQids, 'labels|descriptions|claims|sitelinks', fetchJson);
-    const batchCovers = await resolveCoversBatch(ents, { transport, size: 'small', thumbWidth: 320 }).catch(() => ({}));
+    const batchCovers = await resolveCoversBatch(ents, { fetchJson, size: 'small', thumbWidth: 320 }).catch(() => ({}));
 
     const buildItem = (qid) => {
       const e = ents[qid];

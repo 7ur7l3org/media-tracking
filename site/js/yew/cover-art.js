@@ -517,7 +517,7 @@ export async function resolvePublicCover(entity, { transport } = {}) {
  *   4. Wikimedia Commons P18 / P154 — 0 HTTP calls
  * Returns: { [qid]: { url, fallbackUrl?, source } }
  */
-export async function resolveCoversBatch(entitiesByQid, { transport, size = 'small', thumbWidth = 240 } = {}) {
+export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, size = 'small', thumbWidth = 240 } = {}) {
   const covers = {};
   const entries = Object.entries(entitiesByQid || {}).filter(([, e]) => e && e.missing === undefined);
   if (!entries.length) return covers;
@@ -526,18 +526,27 @@ export async function resolveCoversBatch(entitiesByQid, { transport, size = 'sma
   const wikiThumbByQid = new Map();
   const commonsByQid = new Map();
 
+  const getJson = async (url) => {
+    if (fetchJson) return fetchJson(url, 6000);
+    if (transport) {
+      const res = await transport(url, { timeoutMs: 6000 });
+      if (!res.ok) return null;
+      return res.json();
+    }
+    return null;
+  };
+
   const fetchWikiLangBatch = async (lang, titleToQids) => {
     const titles = Array.from(titleToQids.keys());
-    if (!titles.length || !transport) return;
+    if (!titles.length || (!transport && !fetchJson)) return;
     for (let i = 0; i < titles.length; i += 50) {
       const chunk = titles.slice(i, i + 50);
       try {
         const wpUrl =
           `https://${lang}.wikipedia.org/w/api.php?action=query&prop=pageimages&piprop=thumbnail&pithumbsize=${thumbWidth}&pilicense=any&redirects=1&format=json&origin=*&titles=` +
           encodeURIComponent(chunk.join('|'));
-        const res = await transport(wpUrl, { timeoutMs: 6000 });
-        if (!res.ok) continue;
-        const json = await res.json();
+        const json = await getJson(wpUrl);
+        if (!json) continue;
         const query = json?.query || {};
         const canonToOrig = new Map();
         for (const t of chunk) canonToOrig.set(t, t);
