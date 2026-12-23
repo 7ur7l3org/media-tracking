@@ -147,11 +147,13 @@ export function getSettingsSyncStatus() {
 function setStatus(msg) {
   lastSyncStatus = msg;
   if (typeof window !== 'undefined') {
-    const isErr = /error|failed/i.test(String(msg || ''));
+    const raw = String(msg || '');
+    const isErr = /error|failed/i.test(raw);
+    const whisper = raw ? (raw[0].toLowerCase() + raw.slice(1)) : '';
     if (typeof window.updateGitSyncStatus === 'function') {
-      window.updateGitSyncStatus(`[settings] ${msg}`, isErr);
+      window.updateGitSyncStatus(whisper, isErr, null, `[settings] ${raw}`);
     } else {
-      window.gitSync?.logOp?.(`[settings] ${msg}`);
+      window.gitSync?.logOp?.(`[settings] ${raw}`);
     }
     window.dispatchEvent(new CustomEvent('ueue:settingsStatus', { detail: { msg } }));
   }
