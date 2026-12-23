@@ -111,17 +111,27 @@ export function renderArtBadgeHtml(cover) {
   if (!rawSrc) return '';
   const bgUrl = cover?.backgroundUrl || cover?.thumbUrl || cover?.url || '';
   if (!bgUrl) return '';
-  const viaMatch = rawSrc.match(/\(via\s+([^)]+)\)/i);
-  const viaLabel = viaMatch
-    ? (/^(?:parent|grandparent|ancestor)\b/i.test(viaMatch[1].trim()) ? viaMatch[1].trim() : `parent ${viaMatch[1].trim()}`)
-    : (/parent/i.test(rawSrc) ? 'parent' : '');
   const prettySrc = rawSrc.startsWith('tvdb') ? 'tvdb'
     : rawSrc.includes('wiki') ? 'wikipedia'
     : rawSrc.includes('commons') ? 'wikimedia'
     : rawSrc.replace(/\s*\(.*\)/, '');
   if (!prettySrc) return '';
-  const text = viaLabel ? `art: ${prettySrc} (from ${viaLabel}) ↗` : `art: ${prettySrc} ↗`;
-  return `<a class="hero-art-source" href="${escHtml(bgUrl)}" target="_blank" rel="noopener" title="Open raw cover art (${escHtml(rawSrc)})">${escHtml(text)}</a>`;
+
+  const viaMatch = rawSrc.match(/\(via\s+(?:(parent|grandparent|ancestor(?:\s*×\d+)?)\s+)?(Q\d+)\)/i);
+  const viaQid = cover?.viaQid || viaMatch?.[2] || '';
+  const viaRel = cover?.viaRel || viaMatch?.[1] || (/parent/i.test(rawSrc) ? 'parent' : '');
+  const viaLabel = cover?.viaLabel || '';
+  const slugPart = viaLabel
+    ? viaLabel.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+    : '';
+  const parentHref = viaQid ? (slugPart ? `/${slugPart}.${viaQid}` : `/${viaQid}`) : '';
+  const viaDisplay = slugPart || viaLabel || viaQid;
+
+  const topLine = `<a href="${escHtml(bgUrl)}" target="_blank" rel="noopener" title="Open raw cover art (${escHtml(rawSrc)})">art: ${escHtml(prettySrc)} ↗</a>`;
+  const parentLine = (viaRel && viaQid)
+    ? `<a href="${escHtml(parentHref)}" title="Inherited cover art from ${escHtml(viaLabel || viaQid)} (${escHtml(viaQid)})">(from ${escHtml(viaRel)} ${escHtml(viaDisplay)})</a>`
+    : '';
+  return `<span class="hero-art-source">${topLine}${parentLine}</span>`;
 }
 
 /**

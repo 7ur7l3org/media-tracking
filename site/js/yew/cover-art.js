@@ -366,11 +366,17 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
             const hopDepth = (parentHit.viaDepth || 0) + 1;
             const relLabel = hopDepth === 1 ? 'parent' : hopDepth === 2 ? 'grandparent' : `ancestor ×${hopDepth}`;
             const viaQid = parentHit.viaQid || parentQid;
+            const parentLabel = parentEntity?.labels?.en?.value
+              || Object.values(parentEntity?.labels || {})[0]?.value
+              || '';
+            const viaLabel = parentHit.viaLabel || parentLabel;
             const baseSource = String(parentHit.source || '').replace(/\s*\(via [^)]+\)/i, '');
             const inherited = {
               ...parentHit,
               viaDepth: hopDepth,
               viaQid,
+              viaLabel,
+              viaRel: relLabel,
               source: `${baseSource} (via ${relLabel} ${viaQid})`,
             };
             if (depth === 0 && entity.id && String(inherited.source || '').startsWith('tvdb') && typeof window !== 'undefined') {
@@ -468,6 +474,7 @@ export async function resolvePublicCover(entity, { transport } = {}) {
     backgroundUrl: hit.backgroundUrl || undefined,
     source: hit.source || 'public',
     sourceUrl: hit.sourceUrl || (hit.pageTitle ? `https://${(hit.source || 'enwiki').replace(/wiki$/, '')}.wikipedia.org/wiki/${encodeURIComponent(hit.pageTitle.replace(/ /g, '_'))}` : undefined),
+    ...(hit.viaQid ? { viaQid: hit.viaQid, viaLabel: hit.viaLabel || '', viaRel: hit.viaRel || 'parent' } : {}),
   };
 }
 
