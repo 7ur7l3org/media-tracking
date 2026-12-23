@@ -67,11 +67,23 @@ export function pickCoverFromSources({ entity, wiki = null, det = undefined, thu
 /**
  * Pure, synchronous, 0-API-call deterministic cover URL lookup from Wikidata claims.
  * Shared by Search (/api/yew/covers), Home (home.js), and entity cover-art probing.
- * Priority: Metahub (P345 IMDb) -> Steam (P1733) -> CoverArtArchive (P436) -> OpenLibrary (P648/P212).
+ * Priority: Steam (P1733) -> Metahub (P345 IMDb) -> CoverArtArchive (P436) -> OpenLibrary (P648/P212).
  */
 export function getDeterministicCoverFromClaims(entity, { size = 'small' } = {}) {
   if (!entity?.claims) return null;
   const isLarge = size === 'large';
+
+  // Video games: Steam CDN via Steam App ID (P1733) — checked before IMDb because many games also have P345 (which 404s on Metahub)
+  const steamId = firstStringClaim(entity, 'P1733');
+  if (steamId && /^\d+$/.test(steamId)) {
+    return {
+      thumbUrl: `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${steamId}/library_600x900.jpg`,
+      fullUrl: `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${steamId}/library_600x900_2x.jpg`,
+      backgroundUrl: `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${steamId}/library_hero.jpg`,
+      source: 'steam',
+      sourceUrl: `https://store.steampowered.com/app/${steamId}/`,
+    };
+  }
 
   // Films & TV: Metahub CDN via IMDb title ID (P345) — use live.metahub.space directly to skip 307 redirect hop
   const imdbId = firstStringClaim(entity, 'P345');
@@ -82,18 +94,6 @@ export function getDeterministicCoverFromClaims(entity, { size = 'small' } = {})
       backgroundUrl: `https://live.metahub.space/background/medium/${encodeURIComponent(imdbId)}/img`,
       source: 'metahub',
       sourceUrl: `https://www.imdb.com/title/${encodeURIComponent(imdbId)}/`,
-    };
-  }
-
-  // Video games: Steam CDN via Steam App ID (P1733)
-  const steamId = firstStringClaim(entity, 'P1733');
-  if (steamId && /^\d+$/.test(steamId)) {
-    return {
-      thumbUrl: `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${steamId}/library_600x900.jpg`,
-      fullUrl: `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${steamId}/library_600x900_2x.jpg`,
-      backgroundUrl: `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${steamId}/library_hero.jpg`,
-      source: 'steam',
-      sourceUrl: `https://store.steampowered.com/app/${steamId}/`,
     };
   }
 

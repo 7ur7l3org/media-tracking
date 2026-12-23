@@ -17,7 +17,6 @@ const TTL_404_MS = 24 * 60 * 60 * 1000; // 24 hours for 404/410 (prevents 340ms 
 const COVER_HOSTS = new Set([
   'upload.wikimedia.org',
   'thumb.wikimedia.org',
-  'commons.wikimedia.org',
   'live.metahub.space',
   'shared.fastly.steamstatic.com',
   'coverartarchive.org',
