@@ -127,8 +127,15 @@ export async function onRequest(context) {
   }
 
   const pair = new WebSocketPair();
-  const [client, server] = Object.values(pair);
+  const client = pair[0];
+  const server = pair[1];
   server.accept();
+
+  let resolveClosed;
+  const closedPromise = new Promise((r) => { resolveClosed = r; });
+  if (typeof context.waitUntil === 'function') {
+    context.waitUntil(closedPromise);
+  }
 
   const streams = new Map(); // streamId -> { socket, writer, bufferRemaining, closed }
   const decoder = new TextDecoder();
@@ -152,85 +159,90 @@ export async function onRequest(context) {
     }
   }
 
-  // Wisp v1 handshake: server sends initial CONTINUE on stream 0
-  safeSend(makeContinuePacket(0, INITIAL_BUFFER));
-
   server.addEventListener('message', (event) => {
-    let raw = event.data;
-    if (ArrayBuffer.isView(raw)) {
-      raw = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
-    }
-    if (!(raw instanceof ArrayBuffer) || raw.byteLength < 5) return;
-
-    const view = new DataView(raw);
-    const type = view.getUint8(0);
-    const streamId = view.getUint32(1, true);
-    const payload = new Uint8Array(raw, 5);
-
-    if (type === PKT_CONNECT) {
-      if (streamId === 0 || payload.byteLength < 4 || streams.has(streamId)) {
-        safeSend(makeClosePacket(streamId, CLOSE_INVALID));
+    try {
+      if (event.data === 'ping') {
+        safeSend('pong');
         return;
       }
-      const streamType = payload[0];
-      const port = view.getUint16(6, true);
-      const hostname = decoder.decode(payload.subarray(3)).trim().toLowerCase();
-
-      if (streamType !== STREAM_TCP || port !== 443 || !ALLOWED_HOSTS.has(hostname)) {
-        safeSend(makeClosePacket(streamId, CLOSE_BLOCKED));
-        return;
+      let raw = event.data;
+      if (ArrayBuffer.isView(raw)) {
+        raw = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
       }
+      if (!(raw instanceof ArrayBuffer) || raw.byteLength < 5) return;
 
-      try {
-        const socket = connect({ hostname, port });
-        const writer = socket.writable.getWriter();
-        const st = { socket, writer, receivedCount: 0, closed: false };
-        streams.set(streamId, st);
+      const view = new DataView(raw);
+      const type = view.getUint8(0);
+      const streamId = view.getUint32(1, true);
+      const payload = new Uint8Array(raw, 5);
 
-        // Pump upstream TCP bytes -> Wisp DATA frames
-        (async () => {
-          const reader = socket.readable.getReader();
-          try {
-            while (true) {
-              const { done, value } = await reader.read();
-              if (done) break;
-              if (st.closed) break;
-              if (value && value.byteLength > 0) {
-                safeSend(makeDataPacket(streamId, value));
-              }
-            }
-            if (!st.closed) await closeStream(streamId, CLOSE_VOLUNTARY, true);
-          } catch {
-            if (!st.closed) await closeStream(streamId, CLOSE_NETWORK, true);
-          } finally {
-            try { reader.releaseLock(); } catch {}
-          }
-        })();
-      } catch {
-        safeSend(makeClosePacket(streamId, CLOSE_NETWORK));
-      }
-      return;
-    }
-
-    if (type === PKT_DATA) {
-      const st = streams.get(streamId);
-      if (!st || st.closed) return;
-      st.receivedCount++;
-      st.writer.write(payload).then(() => {
-        if (st.closed) return;
-        // Replenish flow-control window every 32 packets
-        if (st.receivedCount >= 32) {
-          st.receivedCount = 0;
-          safeSend(makeContinuePacket(streamId, INITIAL_BUFFER));
+      if (type === PKT_CONNECT) {
+        if (streamId === 0 || payload.byteLength < 4 || streams.has(streamId)) {
+          safeSend(makeClosePacket(streamId, CLOSE_INVALID));
+          return;
         }
-      }).catch(() => {
-        closeStream(streamId, CLOSE_NETWORK, true);
-      });
-      return;
-    }
+        const streamType = payload[0];
+        const port = view.getUint16(6, true);
+        const hostname = decoder.decode(payload.subarray(3)).trim().toLowerCase();
 
-    if (type === PKT_CLOSE) {
-      closeStream(streamId, CLOSE_VOLUNTARY, false);
+        if (streamType !== STREAM_TCP || port !== 443 || !ALLOWED_HOSTS.has(hostname)) {
+          safeSend(makeClosePacket(streamId, CLOSE_BLOCKED));
+          return;
+        }
+
+        try {
+          const socket = connect({ hostname, port });
+          const writer = socket.writable.getWriter();
+          const st = { socket, writer, receivedCount: 0, closed: false };
+          streams.set(streamId, st);
+
+          // Pump upstream TCP bytes -> Wisp DATA frames
+          (async () => {
+            const reader = socket.readable.getReader();
+            try {
+              while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                if (st.closed) break;
+                if (value && value.byteLength > 0) {
+                  safeSend(makeDataPacket(streamId, value));
+                }
+              }
+              if (!st.closed) await closeStream(streamId, CLOSE_VOLUNTARY, true);
+            } catch {
+              if (!st.closed) await closeStream(streamId, CLOSE_NETWORK, true);
+            } finally {
+              try { reader.releaseLock(); } catch {}
+            }
+          })();
+        } catch {
+          safeSend(makeClosePacket(streamId, CLOSE_NETWORK));
+        }
+        return;
+      }
+
+      if (type === PKT_DATA) {
+        const st = streams.get(streamId);
+        if (!st || st.closed) return;
+        st.receivedCount++;
+        st.writer.write(payload).then(() => {
+          if (st.closed) return;
+          // Replenish flow-control window every 32 packets
+          if (st.receivedCount >= 32) {
+            st.receivedCount = 0;
+            safeSend(makeContinuePacket(streamId, INITIAL_BUFFER));
+          }
+        }).catch(() => {
+          closeStream(streamId, CLOSE_NETWORK, true);
+        });
+        return;
+      }
+
+      if (type === PKT_CLOSE) {
+        closeStream(streamId, CLOSE_VOLUNTARY, false);
+      }
+    } catch {
+      safeSend(makeClosePacket(0, CLOSE_UNKNOWN));
     }
   });
 
@@ -238,9 +250,13 @@ export async function onRequest(context) {
     for (const id of Array.from(streams.keys())) {
       closeStream(id, CLOSE_UNKNOWN, false);
     }
+    resolveClosed?.();
   };
   server.addEventListener('close', cleanupAll);
   server.addEventListener('error', cleanupAll);
+
+  // Wisp v1 handshake: server sends initial CONTINUE on stream 0
+  safeSend(makeContinuePacket(0, INITIAL_BUFFER));
 
   return new Response(null, { status: 101, webSocket: client });
 }
