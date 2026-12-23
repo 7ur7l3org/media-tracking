@@ -19,6 +19,47 @@ const LAST_WRITE_REPO_KEY = 'ueue.lastWriteRepo';
 
 let backendData = { media: {}, meta: { queues: [], queueOwners: {}, repos: [] } };
 window.backendData = backendData;
+let activeEntitySlice = null; // { qid, record, queueChoices, mediaCount, queueCount, rev }
+window._entitySlice = null;
+
+async function loadEntityTrackingSlice(qid) {
+  if (!qid) return null;
+  window._backendLoadState = 'loading';
+  window._lastBackendLoadError = null;
+  const login = typeof getLogin === 'function' ? await getLogin({ skipRefresh: true }) : window.currentLogin;
+  if (!login || !login.token) {
+    activeEntitySlice = null;
+    window._entitySlice = null;
+    window._backendLoadState = 'done';
+    return null;
+  }
+  window.currentLogin = login;
+  const rc = window.yew?.repoClient;
+  if (rc) {
+    if (!rc.isSharedWorkerReady()) await rc.initRepoClient().catch(() => false);
+    if (rc.isSharedWorkerReady()) {
+      try {
+        const slice = await rc.getEntitySlice(qid);
+        if (slice) {
+          activeEntitySlice = slice;
+          window._entitySlice = slice;
+          window._lastBackendLoadError = slice.loadError || null;
+          window._backendLoadState = 'done';
+          window.yew?.debug?.recordSlot?.('backend', {
+            status: slice.loadError ? 'degraded' : 'ok',
+            detail: `slice(${qid}) rev=${slice.rev} · ${slice.mediaCount} items`,
+          });
+          return slice;
+        }
+      } catch (err) {
+        console.warn('SharedWorker getEntitySlice failed, falling back:', err);
+      }
+    }
+  }
+  await loadBackendData();
+  return null;
+}
+window.loadEntityTrackingSlice = loadEntityTrackingSlice;
 
 function getWritableRepos() {
   const repos = window.gitSync?.getMountedRepos?.() || [];
@@ -301,7 +342,7 @@ async function addNewConsumption(qid, note, repoSlug = null) {
       description: ent.descriptions?.en?.value || '',
     } : null;
     await window.yew.repoClient.dispatchIntent('addConsumption', { repoSlug: target.slug, qid, note: note || '', meta });
-    await loadBackendData();
+    await loadEntityTrackingSlice(qid);
     document.dispatchEvent(new Event('backendUpdated'));
     return;
   }
@@ -329,7 +370,7 @@ async function removeConsumption(qid, rawIndex, repoSlug = null, match = null) {
       note: match?.note || '',
       by: match?.by || '',
     });
-    await loadBackendData();
+    await loadEntityTrackingSlice(qid);
     document.dispatchEvent(new Event('backendUpdated'));
     return;
   }
@@ -359,7 +400,7 @@ async function addNewQueueVote(qid, queueName, note, repoSlug = null) {
       description: ent.descriptions?.en?.value || '',
     } : null;
     await window.yew.repoClient.dispatchIntent('addQueueVote', { repoSlug: target.slug, qid, queueName, note: note || '', meta });
-    await loadBackendData();
+    await loadEntityTrackingSlice(qid);
     document.dispatchEvent(new Event('backendUpdated'));
     return;
   }
@@ -390,7 +431,7 @@ async function removeQueueVote(qid, queueName, rawIndex, repoSlug = null, match 
       note: match?.note || '',
       by: match?.by || '',
     });
-    await loadBackendData();
+    await loadEntityTrackingSlice(qid);
     document.dispatchEvent(new Event('backendUpdated'));
     return;
   }
@@ -471,14 +512,18 @@ function renderBackendDetails(qid) {
       </div>
     </div>`;
   }
+  const sliceMatch = (activeEntitySlice && activeEntitySlice.qid === qid) ? activeEntitySlice : null;
   const hasLoadedAnyData =
     window._backendLoadState === 'done' ||
+    Boolean(sliceMatch) ||
     Object.keys(backendData?.media || {}).length > 0 ||
     (backendData?.meta?.queues || []).length > 0;
   const key = 'http://www.wikidata.org/entity/' + qid;
-  const data = (backendData?.media && backendData.media[key])
-    ? backendData.media[key]
-    : { meta: {}, consumptions: [], 'queue-votes': {} };
+  const data = sliceMatch
+    ? (sliceMatch.record || { meta: {}, consumptions: [], 'queue-votes': {} })
+    : ((backendData?.media && backendData.media[key])
+        ? backendData.media[key]
+        : { meta: {}, consumptions: [], 'queue-votes': {} });
 
   const allRepos = gitSync.getMountedRepos();
   const writableRepos = getWritableRepos();
@@ -497,46 +542,49 @@ function renderBackendDetails(qid) {
   const wasOpen = document.getElementById('trackingDetails')?.open && window._lastTrackingQid === qid;
   window._lastTrackingQid = qid;
 
-  // Compute most recent vote timestamp per (repoSlug, queueName) across the user's repo closure
-  const myLogin = (window.currentLogin?.user?.login || '').toLowerCase();
-  const lastUsedPerRepoQueue = new Map();
-  for (const rec of Object.values(backendData?.media || {})) {
-    const qv = rec?.['queue-votes'];
-    if (!qv || typeof qv !== 'object') continue;
-    for (const [qName, arr] of Object.entries(qv)) {
-      if (!Array.isArray(arr)) continue;
-      for (const v of arr) {
-        if (!v?.when) continue;
-        // If `by` is recorded, prefer votes by the current user; otherwise count legacy unattributed votes
-        if (v.by && myLogin && String(v.by).toLowerCase() !== myLogin) continue;
-        const ts = Date.parse(v.when);
-        if (isNaN(ts)) continue;
-        const k = `${v._repo || ''}::${qName}`;
-        if (ts > (lastUsedPerRepoQueue.get(k) || 0)) {
-          lastUsedPerRepoQueue.set(k, ts);
+  let queueChoices;
+  if (sliceMatch && Array.isArray(sliceMatch.queueChoices)) {
+    queueChoices = sliceMatch.queueChoices;
+  } else {
+    // Fallback when running in-tab without SharedWorker: compute queue recency locally
+    const myLogin = (window.currentLogin?.user?.login || '').toLowerCase();
+    const lastUsedPerRepoQueue = new Map();
+    for (const rec of Object.values(backendData?.media || {})) {
+      const qv = rec?.['queue-votes'];
+      if (!qv || typeof qv !== 'object') continue;
+      for (const [qName, arr] of Object.entries(qv)) {
+        if (!Array.isArray(arr)) continue;
+        for (const v of arr) {
+          if (!v?.when) continue;
+          if (v.by && myLogin && String(v.by).toLowerCase() !== myLogin) continue;
+          const ts = Date.parse(v.when);
+          if (isNaN(ts)) continue;
+          const k = `${v._repo || ''}::${qName}`;
+          if (ts > (lastUsedPerRepoQueue.get(k) || 0)) {
+            lastUsedPerRepoQueue.set(k, ts);
+          }
         }
       }
     }
-  }
-
-  // Build writable queue options: value = "<repoSlug>::<queueName>"
-  const queueOwners = backendData?.meta?.queueOwners || {};
-  const writableSlugSet = new Set(writableRepos.map(r => r.slug));
-  const queueChoices = [];
-  for (const [qName, ownerSlugs] of Object.entries(queueOwners)) {
-    const rwOwners = ownerSlugs.filter(s => writableSlugSet.has(s));
-    for (const slug of rwOwners) {
-      const r = allRepos.find(x => x.slug === slug);
-      const disambig = rwOwners.length > 1 || (writableRepos.length > 1 && r);
-      const val = `${slug}::${qName}`;
-      queueChoices.push({
-        value: val,
-        label: disambig ? `${qName} (${r?.label || slug})` : qName,
-        lastUsed: lastUsedPerRepoQueue.get(val) || 0,
-      });
+    const queueOwners = backendData?.meta?.queueOwners || {};
+    const writableSlugSet = new Set(writableRepos.map(r => r.slug));
+    queueChoices = [];
+    for (const [qName, ownerSlugs] of Object.entries(queueOwners)) {
+      const rwOwners = ownerSlugs.filter(s => writableSlugSet.has(s));
+      for (const slug of rwOwners) {
+        const r = allRepos.find(x => x.slug === slug);
+        const disambig = rwOwners.length > 1 || (writableRepos.length > 1 && r);
+        const val = `${slug}::${qName}`;
+        queueChoices.push({
+          value: val,
+          label: disambig ? `${qName} (${r?.label || slug})` : qName,
+          lastUsed: lastUsedPerRepoQueue.get(val) || 0,
+        });
+      }
     }
+    queueChoices.sort((a, b) => (b.lastUsed - a.lastUsed) || a.label.localeCompare(b.label));
   }
-  queueChoices.sort((a, b) => (b.lastUsed - a.lastUsed) || a.label.localeCompare(b.label));
+  const myLogin = (window.currentLogin?.user?.login || '').toLowerCase();
 
   let queueOptions = '';
   if (!hasLoadedAnyData && queueChoices.length === 0) {

@@ -552,7 +552,11 @@ async function mountEarlyEntityShell(qid) {
       }
     }
 
-    await loadBackendData();
+    if (typeof loadEntityTrackingSlice === 'function') {
+      await loadEntityTrackingSlice(qid);
+    } else {
+      await loadBackendData();
+    }
     // If renderEntity already ran while we awaited loadBackendData, don't overwrite it
     if (window.currentEntity?.id === qid && document.getElementById('backendDetailsContainer')?.querySelector('#backendDetails .quick-log-bar')) return;
 
@@ -605,15 +609,19 @@ async function renderEntity(entity, qid, updateHistory = true) {
     window._backendLoadState = 'loading';
   }
   const backendSection = typeof renderBackendDetails === 'function' ? renderBackendDetails(qid) : '';
-  loadBackendData()
-    .then((backend) => {
+  const loadTracking = typeof loadEntityTrackingSlice === 'function'
+    ? () => loadEntityTrackingSlice(qid)
+    : () => loadBackendData();
+  loadTracking()
+    .then((res) => {
       if (token !== activeRenderToken) return;
       const el = document.getElementById('backendDetailsContainer');
       if (el && typeof renderBackendDetails === 'function') {
         el.innerHTML = renderBackendDetails(qid);
         window.backendModule?.attachAddEntryHandlers?.(qid);
       }
-      if (window.currentLogin?.token && (!backend?.media?.[key] || !backend.media[key].meta?.title)) {
+      const existingTitle = res?.record?.meta?.title || res?.media?.[key]?.meta?.title;
+      if (window.currentLogin?.token && !existingTitle) {
         if (typeof recordViewedEntity === "function") {
           recordViewedEntity(qid, label, description).catch(err => {
             console.warn("Background view sync failed:", err);

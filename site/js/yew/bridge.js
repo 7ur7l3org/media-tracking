@@ -184,6 +184,11 @@ window.yew = {
   nukeAllCaches,
 };
 
+if (typeof window !== 'undefined') {
+  window.__resolveYewReady?.(window.yew);
+  window.dispatchEvent(new Event('ueue:yewReady'));
+}
+
 // Boot SharedWorker repo coordinator automatically when signed in
 try {
   if (typeof window !== 'undefined' && localStorage.getItem('ueue.hasLogin') === '1') {

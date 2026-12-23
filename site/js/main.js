@@ -1,16 +1,25 @@
 /* js/main.js */
 window.__ueueMark?.('main', document.readyState);
 
+// Event/Promise gate for bridge.js (type="module") — replaces polling setTimeout loops!
+function waitForYew() {
+  if (window.yew?.router && window.yew?.wisp) return Promise.resolve(window.yew);
+  if (!window.__yewReadyPromise) {
+    window.__yewReadyPromise = new Promise((resolve) => {
+      window.__resolveYewReady = resolve;
+      window.addEventListener('ueue:yewReady', () => resolve(window.yew), { once: true });
+    });
+  }
+  return window.__yewReadyPromise;
+}
+
 // Trigger a full sync on page load ONLY when logged in (keeps core yew 100% auth-free).
 async function syncOnPageLoad() {
   try {
     const login = typeof getLogin === 'function' ? await getLogin() : null;
     if (!login || !login.token) return;
     window.currentLogin = login;
-    // Wait briefly for bridge.js (type="module", provides yew.wisp/settingsSync/repoClient) and isomorphic-git
-    for (let i = 0; i < 60 && (!window.git || !window.yew?.wisp); i++) {
-      await new Promise(r => setTimeout(r, 50));
-    }
+    await waitForYew();
     if (login.settingsRepo && window.yew?.settingsSync?.syncSettingsRepo) {
       await window.yew.settingsSync.syncSettingsRepo(login).catch(err => {
         console.warn("Settings repo sync failed:", err);
@@ -135,11 +144,9 @@ async function resolveMagicRoute(rawInput) {
   document.body.classList.remove('has-entity');
   document.documentElement.removeAttribute('data-has-entity');
 
-  // Wait briefly if bridge.js hasn't attached window.yew.magic yet
+  // Wait for bridge.js if window.yew.magic isn't attached yet
   if (!window.yew?.magic) {
-    for (let i = 0; i < 15 && !window.yew?.magic; i++) {
-      await new Promise(r => setTimeout(r, 40));
-    }
+    await waitForYew();
   }
   const magic = window.yew?.magic;
   const norm = magic?.normalizeMagicInput ? magic.normalizeMagicInput(rawInput) : String(rawInput || '').trim();
@@ -235,9 +242,8 @@ async function resolveMagicRoute(rawInput) {
 
 async function navigateFromUrl() {
   window.__ueueMark?.('nav', document.readyState);
-  // Wait briefly if bridge.js (type="module") hasn't attached window.yew.router yet
-  for (let i = 0; i < 20 && !window.yew?.router; i++) {
-    await new Promise(r => setTimeout(r, 20));
+  if (!window.yew?.router) {
+    await waitForYew();
   }
   clearRouteNoticeBanner();
   const route = getParsedCurrentRoute();

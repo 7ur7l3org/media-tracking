@@ -129,7 +129,12 @@ function handleWorkerMessage(msg) {
     if (Array.isArray(msg.mountedRepos) && msg.mountedRepos.length > 0) {
       try { localStorage.setItem('ueue.mountedRepos', JSON.stringify(msg.mountedRepos)); } catch {}
     }
-    if (typeof window.loadBackendData === 'function') {
+    const activeQid = window.currentEntity?.id || window._pendingEntityQid || '';
+    if (activeQid && typeof window.loadEntityTrackingSlice === 'function') {
+      window.loadEntityTrackingSlice(activeQid).then(() => {
+        document.dispatchEvent(new Event('backendUpdated'));
+      }).catch(() => {});
+    } else if (typeof window.loadBackendData === 'function') {
       window.loadBackendData().then(() => {
         document.dispatchEvent(new Event('backendUpdated'));
       }).catch(() => {});
@@ -218,6 +223,19 @@ export async function getWorkerState({ forceReload = false } = {}) {
   lastTabCount = res.tabCount || lastTabCount;
   cachedState = res;
   return res;
+}
+
+export async function getEntitySlice(qid, { forceReload = false } = {}) {
+  if (!isSharedWorkerReady() || !qid) return null;
+  const res = await rpc('getEntitySlice', { qid, forceReload }, 15000);
+  lastKnownRev = res.rev || lastKnownRev;
+  lastTabCount = res.tabCount || lastTabCount;
+  return res;
+}
+
+export async function syncSettings({ force = false } = {}) {
+  if (!isSharedWorkerReady()) throw new Error('SharedWorker not active');
+  return await rpc('syncSettings', { force }, 30000);
 }
 
 export async function dispatchIntent(intentType, args = {}) {

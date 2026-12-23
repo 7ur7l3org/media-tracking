@@ -38,9 +38,12 @@ const syncInFlight = new Map();   // slug -> Promise
 const repoStatuses = {};          // slug -> status object
 let allSyncPromise = null;
 let lastAllSyncAt = 0;
+let settingsSyncPromise = null;
+let lastSettingsSyncAt = 0;
 let mountedRepos = [];
 let lastDag = { repos: [], edges: [], cycles: [] };
 let mergedData = { media: {}, meta: { queues: [], queueOwners: {}, repos: [] } };
+let cachedQueueChoices = [];      // pre-sorted [{ value, label, lastUsed }] computed once in worker
 let stateRev = 0;
 let lastStatus = null;
 let lastLoadError = null;
@@ -349,6 +352,45 @@ async function rebuildMergedData(reason = 'load', changedSlug = null, changedQid
 
   lastLoadError = errors.length ? errors.join(' · ') : null;
   mergedData = reposMod.mergeContentRepos(repoDocs);
+
+  // Pre-compute sorted writable queue choices once in the worker (avoids scanning 7,567 items in every tab!)
+  const myLogin = (login?.user?.login || '').toLowerCase();
+  const lastUsedPerRepoQueue = new Map();
+  for (const rec of Object.values(mergedData?.media || {})) {
+    const qv = rec?.['queue-votes'];
+    if (!qv || typeof qv !== 'object') continue;
+    for (const [qName, arr] of Object.entries(qv)) {
+      if (!Array.isArray(arr)) continue;
+      for (const v of arr) {
+        if (!v?.when) continue;
+        if (v.by && myLogin && String(v.by).toLowerCase() !== myLogin) continue;
+        const ts = Date.parse(v.when);
+        if (isNaN(ts)) continue;
+        const k = `${v._repo || ''}::${qName}`;
+        if (ts > (lastUsedPerRepoQueue.get(k) || 0)) lastUsedPerRepoQueue.set(k, ts);
+      }
+    }
+  }
+  const writableRepos = repos.filter(r => r.mode !== 'ro');
+  const writableSlugSet = new Set(writableRepos.map(r => r.slug));
+  const queueOwners = mergedData?.meta?.queueOwners || {};
+  const choices = [];
+  for (const [qName, ownerSlugs] of Object.entries(queueOwners)) {
+    const rwOwners = ownerSlugs.filter(s => writableSlugSet.has(s));
+    for (const slug of rwOwners) {
+      const r = repos.find(x => x.slug === slug);
+      const disambig = rwOwners.length > 1 || (writableRepos.length > 1 && r);
+      const val = `${slug}::${qName}`;
+      choices.push({
+        value: val,
+        label: disambig ? `${qName} (${r?.label || slug})` : qName,
+        lastUsed: lastUsedPerRepoQueue.get(val) || 0,
+      });
+    }
+  }
+  choices.sort((a, b) => (b.lastUsed - a.lastUsed) || a.label.localeCompare(b.label));
+  cachedQueueChoices = choices;
+
   stateRev++;
   if (reason !== 'init') {
     broadcast({
@@ -603,6 +645,80 @@ async function readLocalRepoConfig(repoDesc) {
     const raw = await pfs.readFile(`${getRepoDir(repoDesc)}/ueue-config.json`, 'utf8');
     return JSON.parse(raw);
   } catch { return null; }
+}
+
+async function syncSettingsRepoInWorker({ force = false } = {}) {
+  if (settingsSyncPromise) return settingsSyncPromise;
+  if (!force && lastSettingsSyncAt && (Date.now() - lastSettingsSyncAt < 15_000)) {
+    let config = null, tvdbCovers = null;
+    try { config = JSON.parse(await pfs.readFile('/settings-repo/ueue-config.json', 'utf8')); } catch {}
+    try { tvdbCovers = JSON.parse(await pfs.readFile('/settings-repo/tvdb-covers.json', 'utf8')); } catch {}
+    return { config, tvdbCovers, skipped: true };
+  }
+  settingsSyncPromise = enqueueRepo('__settings__', async () => {
+    const login = await getValidLogin();
+    const settingsRepo = login?.settingsRepo;
+    if (!settingsRepo || !login?.token) return { config: null, tvdbCovers: null };
+
+    const dir = '/settings-repo';
+    const httpOpts = await getGitHttpOptions(login);
+    const authObj = getAuthObj(login);
+    const onAuth = authObj ? () => authObj : undefined;
+
+    let exists = false;
+    try { await pfs.stat(`${dir}/.git`); exists = true; } catch {}
+    try {
+      if (!exists) {
+        pushStatus('cloning settings repo…', false, null, '[settings] Cloning settings repo…');
+        try { await pfs.mkdir(dir); } catch {}
+        await git.clone({
+          fs: pfs,
+          ...httpOpts,
+          dir,
+          url: settingsRepo,
+          singleBranch: true,
+          depth: 1,
+          onAuth,
+        });
+      } else {
+        pushStatus('fetching settings…', false, null, '[settings] Fetching settings…');
+        await git.fetch({
+          fs: pfs,
+          ...httpOpts,
+          dir,
+          singleBranch: true,
+          onAuth,
+        });
+        const branch = await git.currentBranch({ fs: pfs, dir }) || 'main';
+        const localOid = await git.resolveRef({ fs: pfs, dir, ref: 'HEAD' }).catch(() => null);
+        const remoteOid = await git.resolveRef({ fs: pfs, dir, ref: `origin/${branch}` }).catch(() => null);
+        if (remoteOid && localOid && remoteOid !== localOid) {
+          const isAnc = await git.isDescendent({ fs: pfs, dir, oid: remoteOid, ancestor: localOid }).catch(() => false);
+          if (isAnc) {
+            await git.writeRef({ fs: pfs, dir, ref: `refs/heads/${branch}`, value: remoteOid, force: true });
+            await git.checkout({ fs: pfs, dir, ref: branch, force: true });
+          }
+        }
+      }
+      lastSettingsSyncAt = Date.now();
+      let config = null, tvdbCovers = null;
+      try { config = JSON.parse(await pfs.readFile(`${dir}/ueue-config.json`, 'utf8')); } catch {}
+      try { tvdbCovers = JSON.parse(await pfs.readFile(`${dir}/tvdb-covers.json`, 'utf8')); } catch {}
+      if (config) {
+        pushStatus('settings synced', false, 'green', '[settings] Settings synced');
+      } else {
+        pushStatus('settings repo connected', false, 'green', '[settings] Settings repo connected (no ueue-config.json yet)');
+      }
+      return { config, tvdbCovers };
+    } catch (err) {
+      pushStatus(`settings sync error: ${err?.message || err}`, true, null, `[settings] Settings sync error: ${err?.message || err}`);
+      let config = null, tvdbCovers = null;
+      try { config = JSON.parse(await pfs.readFile(`${dir}/ueue-config.json`, 'utf8')); } catch {}
+      try { tvdbCovers = JSON.parse(await pfs.readFile(`${dir}/tvdb-covers.json`, 'utf8')); } catch {}
+      return { config, tvdbCovers, error: err?.message || String(err) };
+    }
+  }).finally(() => { settingsSyncPromise = null; });
+  return settingsSyncPromise;
 }
 
 async function syncAllRepos({ force = false } = {}) {
@@ -864,6 +980,33 @@ self.onconnect = (event) => {
           mountedRepos,
           loadError: lastLoadError,
         });
+        return;
+      }
+
+      if (method === 'getEntitySlice') {
+        if (stateRev === 0 || payload?.forceReload) {
+          await rebuildMergedData('init');
+        }
+        const qid = payload?.qid || '';
+        const key = qid ? ('http://www.wikidata.org/entity/' + qid) : '';
+        const record = (key && mergedData?.media?.[key]) ? mergedData.media[key] : null;
+        reply(true, {
+          rev: stateRev,
+          tabCount: ports.size,
+          qid,
+          record,
+          queueChoices: cachedQueueChoices,
+          mountedRepos,
+          mediaCount: Object.keys(mergedData?.media || {}).length,
+          queueCount: (mergedData?.meta?.queues || []).length,
+          loadError: lastLoadError,
+        });
+        return;
+      }
+
+      if (method === 'syncSettings') {
+        const res = await syncSettingsRepoInWorker({ force: Boolean(payload?.force) });
+        reply(true, res);
         return;
       }
 

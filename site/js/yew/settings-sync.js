@@ -305,7 +305,36 @@ export async function loadLocalSettingsConfig() {
  */
 export async function syncSettingsRepo(login, { force = false } = {}) {
   const settingsRepo = login?.settingsRepo;
-  if (!settingsRepo || !login?.token || !window.git || !window.gitSync?.pfs) return null;
+  if (!settingsRepo || !login?.token) return null;
+
+  // Delegate git clone/fetch to the SharedWorker (single Wisp+TLS pipe across the whole browser!)
+  const rc = window.yew?.repoClient;
+  if (rc) {
+    if (!rc.isSharedWorkerReady()) {
+      await rc.initRepoClient().catch(() => false);
+    }
+    if (rc.isSharedWorkerReady()) {
+      const preserveLocal = isSettingsDirty() && !force;
+      const res = await rc.syncSettings({ force }).catch(() => null);
+      if (res) {
+        if (res.tvdbCovers && typeof res.tvdbCovers === 'object') {
+          cachedTvdbCovers = res.tvdbCovers;
+          try { localStorage.setItem(TVDB_COVERS_LS_KEY, JSON.stringify(res.tvdbCovers)); } catch {}
+        }
+        if (res.config) {
+          cachedConfig = res.config;
+          if (!preserveLocal) {
+            applyConfigToLocal(res.config);
+            setSettingsDirty(false);
+          }
+          await rc.pushConfigUpdate();
+        }
+        return res.config || null;
+      }
+    }
+  }
+
+  if (!window.git || !window.gitSync?.pfs) return null;
 
   return withSettingsLock(async () => {
     const pfs = window.gitSync.pfs;
