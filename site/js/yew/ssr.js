@@ -6,6 +6,7 @@
 import {
   buildEntitySlug,
   extractEntityYear,
+  extractEntityDateBadge,
   formatEntityPath,
   computePartonomyRefs,
 } from './router.js';
@@ -427,6 +428,7 @@ export async function startStagedEntityBundle(qid, {
     .filter(v => v && v.toLowerCase() !== label.toLowerCase())
     .slice(0, 6);
   const year = extractEntityYear(entity);
+  const dateBadge = extractEntityDateBadge(entity);
   const canonicalSlug = buildEntitySlug(label, year);
   const canonicalPath = formatEntityPath(cleanQid, { slug: canonicalSlug });
 
@@ -523,6 +525,7 @@ export async function startStagedEntityBundle(qid, {
     description,
     aliases,
     year,
+    dateBadge,
     canonicalSlug,
     canonicalPath,
     cover,
@@ -757,6 +760,7 @@ export function renderSsrBody(bundle, {
     label: bundle.label,
     description: bundle.description,
     aliases: bundle.aliases,
+    dateBadge: bundle.dateBadge || null,
     canonicalPath: bundle.canonicalPath,
     cover: bundle.cover,
     isSsr: true,

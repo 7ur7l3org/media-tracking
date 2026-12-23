@@ -622,12 +622,14 @@ async function renderEntity(entity, qid, updateHistory = true) {
 
   const isCanonicalActive = !window._activeRouteRef;
 
+  const dateBadge = window.yew?.router?.extractEntityDateBadge?.(entity) || null;
   let headerHtml = window.yew?.render?.renderEntityHeroHtml
     ? window.yew.render.renderEntityHeroHtml({
         qid,
         label,
         description,
         aliases: aliasList,
+        dateBadge,
         canonicalPath,
         cover: null,
         isSsr: false,

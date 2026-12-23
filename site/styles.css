@@ -1578,6 +1578,17 @@ body.has-entity #searchDetails[open] #searchSection {
 .entity-hero-text h1 a:hover {
   color: #c9a96e;
 }
+.hero-year {
+  font-family: var(--font-sans, sans-serif);
+  font-size: 0.48em;
+  font-weight: 400;
+  color: #9e9ea8;
+  margin-left: 0.45rem;
+  white-space: nowrap;
+  vertical-align: baseline;
+  font-variant-numeric: tabular-nums;
+  cursor: help;
+}
 
 .entity-hero-desc {
   color: #9e9ea8;
@@ -1704,6 +1715,9 @@ body.has-entity #searchDetails[open] #searchSection {
 }
 :root[data-theme="light"] .entity-hero-text h1 a:hover {
   color: #9e7834;
+}
+:root[data-theme="light"] .hero-year {
+  color: #6c6a66;
 }
 :root[data-theme="light"] .entity-hero-desc {
   color: #4a4844;

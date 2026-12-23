@@ -52,6 +52,42 @@ export function extractEntityYear(entity) {
   return '';
 }
 
+function parseWdDate(claimArr) {
+  if (!Array.isArray(claimArr) || !claimArr.length) return null;
+  const t = claimArr[0]?.mainsnak?.datavalue?.value?.time;
+  if (typeof t !== 'string') return null;
+  const m = t.match(/^[+-]?(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return null;
+  const [, y, mo, d] = m;
+  const full = (mo !== '00' && d !== '00') ? `${y}-${mo}-${d}` : (mo !== '00' ? `${y}-${mo}` : y);
+  return { year: y, full };
+}
+
+/**
+ * Extracts a concise Hero year/range badge + Wikidata property provenance tooltip:
+ *  - P577 (publication date) -> "2021"
+ *  - P580 (start time) only  -> "2022–"
+ *  - P580 + P582 (end time)  -> "2004–2012" (or "2004" if same year)
+ */
+export function extractEntityDateBadge(entity) {
+  const claims = entity?.claims;
+  if (!claims) return null;
+  const pub = parseWdDate(claims.P577);
+  if (pub) {
+    return { text: pub.year, title: `publication date (P577): ${pub.full}`, prop: 'P577' };
+  }
+  const start = parseWdDate(claims.P580);
+  if (start) {
+    const end = parseWdDate(claims.P582);
+    if (end) {
+      const text = start.year === end.year ? start.year : `${start.year}–${end.year}`;
+      return { text, title: `start time (P580): ${start.full} · end time (P582): ${end.full}`, prop: 'P580' };
+    }
+    return { text: `${start.year}–`, title: `start time (P580): ${start.full}`, prop: 'P580' };
+  }
+  return null;
+}
+
 export function buildEntitySlug(label, year = '') {
   const base = slugify(label);
   if (!base) return '';

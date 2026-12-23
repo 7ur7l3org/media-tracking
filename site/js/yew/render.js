@@ -130,6 +130,7 @@ export function renderEntityHeroHtml({
   label,
   description = '',
   aliases = [],
+  dateBadge = null,
   canonicalPath,
   cover = null,
   isSsr = false,
@@ -152,7 +153,7 @@ export function renderEntityHeroHtml({
           <a class="qid-ext" href="https://www.wikidata.org/wiki/${escHtml(qid)}" target="_blank" rel="noopener">wikidata</a>
           <span class="sqid-link"><span>·</span> <a class="qid-ext" href="https://sqid.toolforge.org/#/view?id=${escHtml(qid)}" target="_blank" rel="noopener">sqid</a></span>
         </span>
-        <h1><a href="${escHtml(canonicalPath)}">${escHtml(label)}</a></h1>
+        <h1><a href="${escHtml(canonicalPath)}">${escHtml(label)}</a>${dateBadge?.text ? `<span class="hero-year" title="${escHtml(dateBadge.title || '')}">${escHtml(dateBadge.text)}</span>` : ''}</h1>
         ${description ? `<p class="entity-hero-desc">${escHtml(description)}</p>` : ''}
         ${aliases?.length ? `<p class="entity-hero-aliases">also known as: ${aliases.map(escHtml).join(', ')}</p>` : ''}
       </div>
