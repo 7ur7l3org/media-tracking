@@ -76,18 +76,14 @@ function loadClassicScript(src) {
   });
 }
 
-function rpc(method, payload = {}, timeoutMs = 30000) {
+function rpc(method, payload = {}) {
   if (localCore) {
     return localCore.handleCommand(method, payload);
   }
   if (!port) return Promise.reject(new Error('Repo coordinator not connected'));
   return new Promise((resolve, reject) => {
     const id = nextReqId++;
-    const timer = setTimeout(() => {
-      pending.delete(id);
-      reject(new Error(`Repo worker RPC ${method} timed out`));
-    }, timeoutMs);
-    pending.set(id, { resolve, reject, timer });
+    pending.set(id, { resolve, reject });
     port.postMessage({ id, method, payload });
   });
 }
@@ -97,7 +93,6 @@ function handleWorkerMessage(msg) {
   if (msg.id != null && pending.has(msg.id)) {
     const p = pending.get(msg.id);
     pending.delete(msg.id);
-    clearTimeout(p.timer);
     if (msg.ok) p.resolve(msg.data);
     else p.reject(new Error(msg.error || 'Worker RPC failed'));
     return;
@@ -259,6 +254,10 @@ export function initRepoClient() {
       worker.onerror = (ev) => {
         initError = ev?.message || 'SharedWorker error';
         ready = false;
+        for (const [id, p] of pending.entries()) {
+          pending.delete(id);
+          p.reject(new Error(initError));
+        }
       };
       port.start();
 

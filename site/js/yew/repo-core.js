@@ -175,10 +175,8 @@ export function createRepoCore({
     ) {
       try {
         if (!refreshInFlight) {
-          refreshInFlight = Promise.race([
-            githubAuthMod.refreshAccessToken(login.refreshToken),
-            new Promise((_, rej) => setTimeout(() => rej(new Error('GitHub token refresh timed out after 12s')), 12000)),
-          ]).finally(() => { refreshInFlight = null; });
+          refreshInFlight = githubAuthMod.refreshAccessToken(login.refreshToken)
+            .finally(() => { refreshInFlight = null; });
         }
         const fresh = await refreshInFlight;
         const updated = {
@@ -326,7 +324,7 @@ export function createRepoCore({
       let res;
       if (workerConfig.gitTransport === 'wisp') {
         const wUrl = workerConfig.wispUrl || wispMod.getDefaultWispUrl();
-        res = await wispMod.wispFetch(infoUrl, { method: 'GET', headers }, wUrl, 12000);
+        res = await wispMod.wispFetch(infoUrl, { method: 'GET', headers }, wUrl);
       } else {
         const proxy = (login?.corsProxy || '').replace(/\/+$/, '');
         const target = proxy ? `${proxy}/${infoUrl.replace(/^https?:\/\//, '')}` : infoUrl;

@@ -48,12 +48,7 @@ async function getRepoClient() {
       await window.waitForYew();
     } else {
       await new Promise((resolve) => {
-        const start = Date.now();
-        const check = () => {
-          if (window.yew?.repoClient || Date.now() - start > 5000) resolve();
-          else setTimeout(check, 25);
-        };
-        check();
+        window.addEventListener('ueue:yewReady', () => resolve(), { once: true });
       });
     }
   }

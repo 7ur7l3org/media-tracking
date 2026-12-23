@@ -106,7 +106,7 @@ async function getClient(wispUrl = getWispUrl()) {
 /**
  * End-to-end encrypted fetch() through Wisp + Epoxy-TLS (rustls in WASM).
  */
-export async function wispFetch(url, options = {}, wispUrl = getWispUrl(), timeoutMs = 20000) {
+export async function wispFetch(url, options = {}, wispUrl = getWispUrl()) {
   const t0 = Date.now();
   const method = (options?.method || 'GET').toUpperCase();
   let shortTarget = url;
@@ -117,16 +117,12 @@ export async function wispFetch(url, options = {}, wispUrl = getWispUrl(), timeo
     else if (typeof self !== 'undefined' && typeof self.__ueueWorkerDiag === 'function') self.__ueueWorkerDiag(line);
   };
   const wasCold = !cachedClient || cachedClientUrl !== wispUrl;
-  const withTimeout = (p) => Promise.race([
-    p,
-    new Promise((_, rej) => setTimeout(() => rej(new Error(`Wisp request timed out after ${Math.round(timeoutMs / 1000)}s`)), timeoutMs)),
-  ]);
   const tc0 = Date.now();
-  const client = await withTimeout(getClient(wispUrl));
+  const client = await getClient(wispUrl);
   const clientMs = Date.now() - tc0;
   try {
     const tf0 = Date.now();
-    const res = await withTimeout(client.fetch(url, options));
+    const res = await client.fetch(url, options);
     const fetchMs = Date.now() - tf0;
     const ms = Date.now() - t0;
     emit(`WISP ${method} ${shortTarget} -> ${res.status} (${ms}ms: client=${clientMs}ms${wasCold ? `[wasm=${lastEpoxyLoadMs}ms]` : ''}, fetch=${fetchMs}ms)`);
@@ -137,8 +133,8 @@ export async function wispFetch(url, options = {}, wispUrl = getWispUrl(), timeo
     // WebSocket may have been closed due to idle timeout; retry once with a fresh client
     resetClient();
     try {
-      const retryClient = await withTimeout(getClient(wispUrl));
-      const res = await withTimeout(retryClient.fetch(url, options));
+      const retryClient = await getClient(wispUrl);
+      const res = await retryClient.fetch(url, options);
       const ms = Date.now() - t0;
       emit(`WISP ${method} ${shortTarget} -> ${res.status} (${ms}ms, retry)`);
       dbg?.recordSlot?.('wisp', { status: 'ok', durationMs: ms, detail: `${res.status} ${shortTarget} (retry)` });
