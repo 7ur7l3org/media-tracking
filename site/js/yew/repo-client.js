@@ -89,6 +89,39 @@ function rpc(method, payload = {}) {
   });
 }
 
+function renderDivergedBanner() {
+  if (typeof document === 'undefined') return;
+  const header = document.querySelector('header.site-header');
+  if (!header) return;
+  let branchIndicator = document.getElementById('branchIndicator');
+  if (!branchIndicator) {
+    branchIndicator = document.createElement('span');
+    branchIndicator.id = 'branchIndicator';
+    header.appendChild(branchIndicator);
+  }
+  const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const warnings = [];
+  for (const [slug, st] of Object.entries(cachedRepoStatuses || {})) {
+    if (!st || st.state !== 'diverged' || !st.branch) continue;
+    const repoDesc = (cachedMountedRepos || []).find(r => r.slug === slug);
+    const label = repoDesc?.label || repoDesc?.repo || slug;
+    const base = st.primary || 'mistress';
+    let linkHtml = '';
+    if (st.prUrl) {
+      linkHtml = ` - <a href="${esc(st.prUrl)}" target="_blank" rel="noopener" class="branch-warning-link">Resolve Conflicts</a>`;
+    } else if (st.prError) {
+      linkHtml = ` - PR error: ${esc(st.prError)}`;
+    }
+    warnings.push(`[WARNING ${esc(label)}: diverged branch ${esc(st.branch)} (base: ${esc(base)})${linkHtml}]`);
+  }
+  if (warnings.length === 0) {
+    branchIndicator.textContent = '';
+    branchIndicator.className = '';
+  } else {
+    branchIndicator.innerHTML = ' ' + warnings.join(' ');
+  }
+}
+
 function handleWorkerMessage(msg) {
   if (!msg || typeof msg !== 'object') return;
   if (msg.id != null && pending.has(msg.id)) {
@@ -146,6 +179,7 @@ function handleWorkerMessage(msg) {
         else localStorage.removeItem('ueue.mountedRepos');
       } catch {}
     }
+    renderDivergedBanner();
     window.dispatchEvent(new CustomEvent('ueue:reposStatus', {
       detail: { statuses: cachedRepoStatuses, dag: cachedDag },
     }));
@@ -235,6 +269,7 @@ function applyHelloInfo(info) {
   if (Array.isArray(info.mountedRepos)) cachedMountedRepos = info.mountedRepos;
   if (info.repoStatuses) cachedRepoStatuses = info.repoStatuses;
   if (info.dag) cachedDag = info.dag;
+  renderDivergedBanner();
   if (Array.isArray(info.gitLog) && info.gitLog.length > 0) {
     const logEl = document.getElementById('gitLogContent');
     if (logEl && !logEl.textContent.trim()) {

@@ -47,6 +47,8 @@ export function createRepoCore({
   const gitLog = [];
   const repoQueues = new Map();     // slug -> Promise chain
   const syncInFlight = new Map();   // slug -> Promise
+  const syncPending = new Set();    // slug -> needs one follow-up sync after current in-flight finishes
+  const divergedPrCache = new Map(); // `${slug}:${branch}` -> { number, url }
   const repoStatuses = {};          // slug -> status object
   const infoRefsCache = new Map();  // `${repoUrl}#${branch}` -> { etag, oid }
   let allSyncPromise = null;
@@ -703,6 +705,87 @@ export function createRepoCore({
     return true;
   }
 
+  async function deleteUndivergedSessionBranch(repoDesc, branchName, login) {
+    if (!login?.token || !branchName || !branchName.includes('-session-')) return;
+    const apiUrl = `https://api.github.com/repos/${repoDesc.owner}/${repoDesc.repo}/git/refs/heads/${encodeURIComponent(branchName)}`;
+    try {
+      const res = await fetch(apiUrl, {
+        method: 'DELETE',
+        headers: { Authorization: `token ${login.token}`, Accept: 'application/vnd.github.v3+json' },
+      });
+      if (res.ok || res.status === 404) {
+        emitDiag(`WORKER deleted remote session branch ${repoDesc.owner}/${repoDesc.repo}:${branchName} (${res.status})`);
+      }
+    } catch {}
+  }
+
+  async function getOrCreatePRForBranch(repoDesc, branch, primaryBranch, login) {
+    const cacheKey = `${repoDesc.slug}:${branch}`;
+    if (divergedPrCache.has(cacheKey)) return divergedPrCache.get(cacheKey);
+    if (!login?.token) return null;
+    const { owner, repo } = repoDesc;
+    const headers = {
+      Authorization: `token ${login.token}`,
+      Accept: 'application/vnd.github.v3+json',
+    };
+    const prListUrl = `https://api.github.com/repos/${owner}/${repo}/pulls?head=${encodeURIComponent(`${owner}:${branch}`)}&base=${encodeURIComponent(primaryBranch)}&state=open&_=${Date.now()}`;
+    const listRes = await fetch(prListUrl, { headers });
+    if (!listRes.ok) throw new Error(`Failed to list PRs (${listRes.status})`);
+    const list = await listRes.json();
+    let pr = Array.isArray(list) && list.length > 0 ? list[0] : null;
+    if (!pr) {
+      const createRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/pulls`, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: `Merge diverged changes from ${branch} into ${primaryBranch}`,
+          head: branch,
+          base: primaryBranch,
+          body: 'Automatically created PR to merge diverged changes.',
+        }),
+      });
+      if (!createRes.ok) {
+        const errTxt = await createRes.text().catch(() => '');
+        if (errTxt.includes('already exists')) {
+          const retry = await fetch(prListUrl, { headers }).then(r => r.ok ? r.json() : []);
+          pr = Array.isArray(retry) && retry.length > 0 ? retry[0] : null;
+        } else {
+          throw new Error(`Failed to create PR (${createRes.status}): ${errTxt.slice(0, 160)}`);
+        }
+      } else {
+        pr = await createRes.json();
+      }
+    }
+    if (pr?.number) {
+      const info = {
+        number: pr.number,
+        url: `https://github.com/${owner}/${repo}/pull/${pr.number}/conflicts`,
+      };
+      divergedPrCache.set(cacheKey, info);
+      return info;
+    }
+    return null;
+  }
+
+  async function reportDivergedBranch(repoDesc, branch, primary, login) {
+    let pr = null;
+    let prError = '';
+    try {
+      pr = await getOrCreatePRForBranch(repoDesc, branch, primary, login);
+    } catch (e) {
+      prError = e?.message || String(e);
+    }
+    setRepoStatus(repoDesc, {
+      state: 'diverged',
+      branch,
+      primary,
+      prNumber: pr?.number || null,
+      prUrl: pr?.url || `https://github.com/${repoDesc.owner}/${repoDesc.repo}/compare/${encodeURIComponent(primary)}...${encodeURIComponent(branch)}`,
+      prError,
+      message: `diverged -> ${branch}`,
+    });
+  }
+
   async function pushOrDivergeRepo(repoDesc, login) {
     if (repoDesc.mode === 'ro') return;
     const dir = getRepoDir(repoDesc);
@@ -715,6 +798,9 @@ export function createRepoCore({
       : null;
     if (fastHead?.oid && fastRemotePrimary && fastHead.branch === primary && fastHead.oid === fastRemotePrimary) {
       emitDiag(`WORKER push-check ${repoName}: clean (${primary}@${fastHead.oid.slice(0, 7)} == origin/${primary})`);
+      if (repoStatuses[repoDesc.slug]?.state === 'diverged') {
+        setRepoStatus(repoDesc, { state: 'ok', branch: primary, primary, prNumber: null, prUrl: '', prError: '', message: 'up to date' });
+      }
       return;
     }
     emitDiag(`WORKER push-check ${repoName}: ahead/diverged (head=${fastHead?.branch || '?'}@${fastHead?.oid?.slice(0, 7) || 'null'}, origin/${fastHead?.branch || '?'}=${fastRemoteCur?.slice(0, 7) || 'none'}, origin/${primary}=${fastRemotePrimary?.slice(0, 7) || 'none'})`);
@@ -733,11 +819,14 @@ export function createRepoCore({
       let merged = false;
       try { merged = await git.isDescendent({ fs: pfs, dir, oid: remoteHead, ancestor: localHead }); } catch {}
       if (merged) {
+        const oldSession = currentBranch;
         await enqueueRepo(repoDesc.slug, async () => {
           await git.writeRef({ fs: pfs, dir, ref: `refs/heads/${primary}`, value: remoteHead, force: true });
           await git.checkout({ fs: pfs, dir, ref: primary, force: true });
         });
-        pushStatus(`re-aligned ${repoName} to ${primary}`, false, 'green', `merged session branch ${currentBranch} -> ${primary}@${remoteHead.slice(0, 7)}`, repoDesc);
+        deleteUndivergedSessionBranch(repoDesc, oldSession, login).catch(() => {});
+        setRepoStatus(repoDesc, { state: 'ok', branch: primary, primary, prNumber: null, prUrl: '', prError: '', message: 'up to date' });
+        pushStatus(`re-aligned ${repoName} to ${primary}`, false, 'green', `merged session branch ${oldSession} -> ${primary}@${remoteHead.slice(0, 7)}`, repoDesc);
         return;
       }
       // If our session branch is strictly ahead of origin/<primary> (e.g. after a transient push race),
@@ -751,10 +840,12 @@ export function createRepoCore({
           await git.checkout({ fs: pfs, dir, ref: primary, force: true });
         });
         currentBranch = primary;
+        deleteUndivergedSessionBranch(repoDesc, oldSession, login).catch(() => {});
         pushStatus(`re-aligning ${repoName} to ${primary}…`, false, null, `fast-forwarding ${oldSession} -> ${primary}@${localHead.slice(0, 7)} (ahead of origin/${primary}@${remoteHead.slice(0, 7)})`, repoDesc);
       } else if (remoteCurHead && localHead === remoteCurHead) {
-        // Truly diverged session branch that is already pushed to origin/<sessionBranch> — do NOT re-push forever!
+        // Truly diverged session branch that is already pushed to origin/<sessionBranch> — ensure PR + banner exist, do NOT re-push forever!
         emitDiag(`WORKER push-check ${repoName}: session branch already pushed (${currentBranch}@${localHead.slice(0, 7)} == origin/${currentBranch}, origin/${primary}=${remoteHead.slice(0, 7)})`);
+        await reportDivergedBranch(repoDesc, currentBranch, primary, login);
         return;
       }
     }
@@ -791,11 +882,17 @@ export function createRepoCore({
       await enqueueRepo(repoDesc.slug, () =>
         git.writeRef({ fs: pfs, dir, ref: `refs/remotes/origin/${currentBranch}`, value: localHead, force: true })
       ).catch(() => {});
+      if (currentBranch.includes('-session-')) {
+        await reportDivergedBranch(repoDesc, currentBranch, primary, login);
+      } else {
+        setRepoStatus(repoDesc, { state: 'ok', branch: currentBranch, primary, prNumber: null, prUrl: '', prError: '', message: 'pushed' });
+      }
       pushStatus(`pushed ${repoName} (${localHead.slice(0, 7)})`, false, 'green', `pushed ${repoName} (${currentBranch}@${localHead.slice(0, 7)}${headSubject ? ` "${headSubject}"` : ''})`, repoDesc);
     } catch (err) {
       const msg = err?.message || String(err);
       emitDiag(`WORKER push ERR ${repoName}: ${msg}`);
-      const isNonFF = /non-fast-forward|rejected|cannot lock ref|Updates were rejected/i.test(msg);
+      // Only diverge to a -session- branch on genuine non-fast-forward rejection (never on transient cannot-lock-ref / network blips)
+      const isNonFF = /non-fast-forward|not a simple fast-forward|Updates were rejected/i.test(msg);
       if (!isNonFF || currentBranch.includes('-session-')) {
         throw err;
       }
@@ -817,7 +914,8 @@ export function createRepoCore({
       await enqueueRepo(repoDesc.slug, () =>
         git.writeRef({ fs: pfs, dir, ref: `refs/remotes/origin/${sessionBranch}`, value: localHead, force: true })
       ).catch(() => {});
-      pushStatus(`pushed diverged branch ${sessionBranch}`, false, 'orange', `pushed ${sessionBranch}@${localHead.slice(0, 7)} (open PR on GitHub to merge)`, repoDesc);
+      await reportDivergedBranch(repoDesc, sessionBranch, primary, login);
+      pushStatus(`pushed diverged branch ${sessionBranch}`, false, 'orange', `pushed ${sessionBranch}@${localHead.slice(0, 7)} (PR opened on GitHub)`, repoDesc);
     }
   }
 
@@ -902,23 +1000,35 @@ export function createRepoCore({
   function scheduleBackgroundSync(repoDesc) {
     if (!repoDesc?.slug) return;
     if (syncInFlight.has(repoDesc.slug)) {
-      emitDiag(`WORKER bg-sync ${repoDesc.slug}: already in-flight, will chain after current sync`);
-      syncInFlight.get(repoDesc.slug).finally(() => scheduleBackgroundSync(repoDesc));
+      if (!syncPending.has(repoDesc.slug)) {
+        syncPending.add(repoDesc.slug);
+        emitDiag(`WORKER bg-sync ${repoDesc.slug}: already in-flight, queued 1 follow-up sync`);
+        syncInFlight.get(repoDesc.slug).finally(() => {
+          if (syncPending.delete(repoDesc.slug)) scheduleBackgroundSync(repoDesc);
+        });
+      }
       return;
     }
     emitDiag(`WORKER bg-sync ${repoDesc.slug}: starting async remote push/sync`);
-    (async () => {
+    const bgPromise = (async () => {
       const login = await getValidLogin();
       if (!login?.token) {
         emitDiag(`WORKER bg-sync ${repoDesc.slug}: aborted (no login token)`);
-        return;
+        return false;
       }
+      // Run sync body directly inside syncInFlight slot so no second bg-sync can race during getValidLogin()!
+      syncInFlight.delete(repoDesc.slug);
       const updated = await syncSingleRepo(repoDesc, login);
       if (updated) await rebuildMergedData('sync', repoDesc.slug);
+      return updated;
     })().catch((err) => {
       emitDiag(`WORKER bg-sync ERR ${repoDesc.slug}: ${err?.message || err}`);
       pushStatus(`push error (${repoDesc.label || repoDesc.repo}): ${err?.message || err}`, true, null, null, repoDesc);
+      return false;
+    }).finally(() => {
+      if (syncInFlight.get(repoDesc.slug) === bgPromise) syncInFlight.delete(repoDesc.slug);
     });
+    syncInFlight.set(repoDesc.slug, bgPromise);
   }
 
   async function readLocalRepoConfig(repoDesc) {
