@@ -572,14 +572,17 @@ export function initDebugHud({ sparql, onEvent = null }) {
       fingerprint: codeFingerprint,
       commit: buildCommit,
     });
+    const staleMsg = isWorkerStale && !(expectedFingerprint && codeFingerprint.length === 8 && codeFingerprint !== expectedFingerprint)
+      ? `worker stale: ${wInfo.ver} → ${expectedFingerprint}`
+      : `stale! expected ${expectedFingerprint}`;
     const staleWarn = isStale
-      ? ` <span style="color:var(--git-sync-status-warning-color);font-weight:500;">(stale! expected ${expectedFingerprint})</span> <button type="button" data-act="reload-assets">↻ Reload</button>`
+      ? ` <span style="color:var(--git-sync-status-warning-color);font-weight:500;">(${staleMsg})</span> <button type="button" data-act="reload-assets">↻ Reload</button>`
       : '';
     const deployLine = isDeploying
       ? `<div style="margin-top:0.35rem;color:var(--accent);">deploying ${upstreamFingerprint}…</div>`
       : '';
     const staleLine = isStale
-      ? `<div style="margin-top:0.35rem;"><span style="color:var(--git-sync-status-warning-color);font-weight:500;">(stale! expected ${expectedFingerprint})</span> <button type="button" data-act="reload-assets">↻ Reload</button></div>`
+      ? `<div style="margin-top:0.35rem;"><span style="color:var(--git-sync-status-warning-color);font-weight:500;">(${staleMsg})</span> <button type="button" data-act="reload-assets">↻ Reload</button></div>`
       : '';
     const copyIcon = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
     const diagIcon = '<span style="font-size:12px;line-height:1;">?</span>';

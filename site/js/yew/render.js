@@ -103,7 +103,7 @@ export function renderCoverArtSlotHtml(cover, label, qid, { isSsr = false } = {}
   if (thumbUrl) {
     return `<div class="entity-hero-poster-wrap"><a href="${escHtml(fullUrl)}" target="_blank" rel="noopener" title="Cover art (${escHtml(cover?.source || 'cover')})"><img class="entity-hero-poster" src="${escHtml(thumbUrl)}" alt="${escHtml(label)}" loading="eager"></a></div>`;
   }
-  return `<div class="poster-placeholder">${isSsr ? `<span>${escHtml(qid)}</span>` : '…'}</div>`;
+  return `<div class="poster-placeholder">${isSsr ? 'no art' : '…'}</div>`;
 }
 
 export function renderArtBadgeHtml(cover) {
