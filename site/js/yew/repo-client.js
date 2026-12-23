@@ -12,7 +12,8 @@ let transportMode = 'uninitialized'; // 'shared-worker' | 'in-tab-core'
 let ready = false;
 let initError = null;
 let nextReqId = 1;
-const pending = new Map(); // id -> { resolve, reject, timer }
+const pending = new Map();       // id -> { resolve, reject, method, startedAt }
+const workerWispFlight = new Map(); // reqId -> { method, target, startedAt }
 
 let lastKnownRev = 0;
 let lastTabCount = 0;
@@ -83,7 +84,7 @@ function rpc(method, payload = {}) {
   if (!port) return Promise.reject(new Error('Repo coordinator not connected'));
   return new Promise((resolve, reject) => {
     const id = nextReqId++;
-    pending.set(id, { resolve, reject });
+    pending.set(id, { resolve, reject, method, startedAt: Date.now() });
     port.postMessage({ id, method, payload });
   });
 }
@@ -95,6 +96,15 @@ function handleWorkerMessage(msg) {
     pending.delete(msg.id);
     if (msg.ok) p.resolve(msg.data);
     else p.reject(new Error(msg.error || 'Worker RPC failed'));
+    return;
+  }
+
+  if (msg.type === 'wisp-flight') {
+    if (msg.phase === 'start') {
+      workerWispFlight.set(msg.reqId, { method: msg.method, target: msg.target, startedAt: msg.startedAt || Date.now() });
+    } else {
+      workerWispFlight.delete(msg.reqId);
+    }
     return;
   }
 
@@ -295,6 +305,13 @@ export function getWorkerInfo() {
     rev: lastKnownRev,
     error: initError,
   };
+}
+
+export function getInFlight() {
+  const now = Date.now();
+  const rpcs = Array.from(pending.values()).map(p => `${p.method}(${((now - p.startedAt) / 1000).toFixed(1)}s)`);
+  const wisp = Array.from(workerWispFlight.values()).map(w => `${w.method} ${w.target}(${((now - w.startedAt) / 1000).toFixed(1)}s)`);
+  return { rpcs, wisp };
 }
 
 export function getMountedRepos() {

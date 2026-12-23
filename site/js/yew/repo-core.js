@@ -72,6 +72,7 @@ export function createRepoCore({
   }
   if (typeof globalThis !== 'undefined') {
     globalThis.__ueueWorkerDiag = emitDiag;
+    globalThis.__ueueWorkerEmit = emit;
   }
 
   // ---------- Fast 0-dependency git ref reader (avoids parsing isomorphic-git on read-only / up-to-date loads) ----------
@@ -175,7 +176,10 @@ export function createRepoCore({
     ) {
       try {
         if (!refreshInFlight) {
+          emitDiag('AUTH refreshing GitHub App token…');
+          const tr0 = Date.now();
           refreshInFlight = githubAuthMod.refreshAccessToken(login.refreshToken)
+            .then((res) => { emitDiag(`AUTH GitHub App token refreshed (${Date.now() - tr0}ms)`); return res; })
             .finally(() => { refreshInFlight = null; });
         }
         const fresh = await refreshInFlight;

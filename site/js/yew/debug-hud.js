@@ -255,6 +255,10 @@ export function initDebugHud({ sparql, onEvent = null }) {
     if (locksSnapshot) {
       lines.push(`locks: held=[${(locksSnapshot.held || []).join(', ')}] · pending=[${(locksSnapshot.pending || []).join(', ')}]${locksSnapshot.error ? ` · ERR=${locksSnapshot.error}` : ''}`);
     }
+    const flight = window.yew?.repoClient?.getInFlight?.();
+    if (flight) {
+      lines.push(`in-flight: rpc=[${flight.rpcs.join(', ')}] · wisp=[${flight.wisp.join(', ')}]`);
+    }
     if (cacheStats) {
       const rfs = cacheStats.repoFs;
       const rfsStr = rfs ? ` · repoFS=${rfs.count} keys (superblock=${formatBytes(rfs.sbBytes)}, stores=[${(rfs.stores || []).join(',')}])` : '';

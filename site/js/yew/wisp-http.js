@@ -106,8 +106,20 @@ async function getClient(wispUrl = getWispUrl()) {
 /**
  * End-to-end encrypted fetch() through Wisp + Epoxy-TLS (rustls in WASM).
  */
+let nextWispReqId = 1;
+const inFlightWisp = new Map(); // id -> { method, target, startedAt }
+
+export function getInFlightWisp() {
+  const now = Date.now();
+  return Array.from(inFlightWisp.values()).map(r => ({
+    ...r,
+    elapsedMs: now - r.startedAt,
+  }));
+}
+
 export async function wispFetch(url, options = {}, wispUrl = getWispUrl()) {
   const t0 = Date.now();
+  const reqId = nextWispReqId++;
   const method = (options?.method || 'GET').toUpperCase();
   let shortTarget = url;
   try { const u = new URL(url); shortTarget = `${u.host}${u.pathname}`; } catch {}
@@ -116,35 +128,48 @@ export async function wispFetch(url, options = {}, wispUrl = getWispUrl()) {
     if (dbg?.logOp) dbg.logOp(line);
     else if (typeof self !== 'undefined' && typeof self.__ueueWorkerDiag === 'function') self.__ueueWorkerDiag(line);
   };
-  const wasCold = !cachedClient || cachedClientUrl !== wispUrl;
-  const tc0 = Date.now();
-  const client = await getClient(wispUrl);
-  const clientMs = Date.now() - tc0;
-  try {
-    const tf0 = Date.now();
-    const res = await client.fetch(url, options);
-    const fetchMs = Date.now() - tf0;
-    const ms = Date.now() - t0;
-    emit(`WISP ${method} ${shortTarget} -> ${res.status} (${ms}ms: client=${clientMs}ms${wasCold ? `[wasm=${lastEpoxyLoadMs}ms]` : ''}, fetch=${fetchMs}ms)`);
-    dbg?.recordSlot?.('wisp', { status: 'ok', durationMs: ms, detail: `${res.status} ${shortTarget}` });
-    return res;
-  } catch (err) {
-    emit(`WISP retry ${method} ${shortTarget}: ${err?.message || err}`);
-    // WebSocket may have been closed due to idle timeout; retry once with a fresh client
-    resetClient();
-    try {
-      const retryClient = await getClient(wispUrl);
-      const res = await retryClient.fetch(url, options);
-      const ms = Date.now() - t0;
-      emit(`WISP ${method} ${shortTarget} -> ${res.status} (${ms}ms, retry)`);
-      dbg?.recordSlot?.('wisp', { status: 'ok', durationMs: ms, detail: `${res.status} ${shortTarget} (retry)` });
-      return res;
-    } catch (err2) {
-      const ms = Date.now() - t0;
-      emit(`WISP ERR ${method} ${shortTarget} (${ms}ms): ${err2?.message || err2}`);
-      dbg?.recordSlot?.('wisp', { status: 'error', durationMs: ms, detail: `${shortTarget}: ${err2?.message || err2}` });
-      throw err2;
+  const emitWispState = (phase) => {
+    if (typeof globalThis !== 'undefined' && typeof globalThis.__ueueWorkerEmit === 'function') {
+      globalThis.__ueueWorkerEmit({ type: 'wisp-flight', phase, reqId, method, target: shortTarget, startedAt: t0 });
     }
+  };
+  inFlightWisp.set(reqId, { method, target: shortTarget, startedAt: t0 });
+  emit(`WISP -> ${method} ${shortTarget}`);
+  emitWispState('start');
+  const wasCold = !cachedClient || cachedClientUrl !== wispUrl;
+  try {
+    const tc0 = Date.now();
+    const client = await getClient(wispUrl);
+    const clientMs = Date.now() - tc0;
+    try {
+      const tf0 = Date.now();
+      const res = await client.fetch(url, options);
+      const fetchMs = Date.now() - tf0;
+      const ms = Date.now() - t0;
+      emit(`WISP ${method} ${shortTarget} -> ${res.status} (${ms}ms: client=${clientMs}ms${wasCold ? `[wasm=${lastEpoxyLoadMs}ms]` : ''}, fetch=${fetchMs}ms)`);
+      dbg?.recordSlot?.('wisp', { status: 'ok', durationMs: ms, detail: `${res.status} ${shortTarget}` });
+      return res;
+    } catch (err) {
+      emit(`WISP retry ${method} ${shortTarget}: ${err?.message || err}`);
+      // WebSocket may have been closed due to idle timeout; retry once with a fresh client
+      resetClient();
+      try {
+        const retryClient = await getClient(wispUrl);
+        const res = await retryClient.fetch(url, options);
+        const ms = Date.now() - t0;
+        emit(`WISP ${method} ${shortTarget} -> ${res.status} (${ms}ms, retry)`);
+        dbg?.recordSlot?.('wisp', { status: 'ok', durationMs: ms, detail: `${res.status} ${shortTarget} (retry)` });
+        return res;
+      } catch (err2) {
+        const ms = Date.now() - t0;
+        emit(`WISP ERR ${method} ${shortTarget} (${ms}ms): ${err2?.message || err2}`);
+        dbg?.recordSlot?.('wisp', { status: 'error', durationMs: ms, detail: `${shortTarget}: ${err2?.message || err2}` });
+        throw err2;
+      }
+    }
+  } finally {
+    inFlightWisp.delete(reqId);
+    emitWispState('end');
   }
 }
 
