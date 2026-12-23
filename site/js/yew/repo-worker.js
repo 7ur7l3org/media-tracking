@@ -258,6 +258,15 @@ function getAuthObj(login) {
 }
 
 // ---------- Mounted Repos & Merged State ----------
+async function readAccountSettingsImports() {
+  try {
+    const raw = await pfs.readFile('/settings-repo/ueue-config.json', 'utf8');
+    const cfg = JSON.parse(raw);
+    if (Array.isArray(cfg?.imports) && cfg.imports.length > 0) return cfg.imports;
+  } catch {}
+  return [];
+}
+
 async function getEffectiveMountedRepos(login = null) {
   if (mountedRepos.length > 0) return mountedRepos;
   if (Array.isArray(workerConfig.mountedReposCache) && workerConfig.mountedReposCache.length > 0) {
@@ -265,8 +274,11 @@ async function getEffectiveMountedRepos(login = null) {
     return mountedRepos;
   }
   const { reposMod } = await loadMods();
-  if (Array.isArray(workerConfig.localImports) && workerConfig.localImports.length > 0) {
-    return workerConfig.localImports
+  const cfgImports = (Array.isArray(workerConfig.localImports) && workerConfig.localImports.length > 0)
+    ? workerConfig.localImports
+    : await readAccountSettingsImports();
+  if (cfgImports.length > 0) {
+    return cfgImports
       .map(e => { try { return reposMod.normalizeImportEntry(e); } catch { return null; } })
       .filter(Boolean);
   }
@@ -601,10 +613,15 @@ async function syncAllRepos({ force = false } = {}) {
     let rootImports = [];
     if (Array.isArray(workerConfig.localImports) && workerConfig.localImports.length > 0) {
       rootImports = workerConfig.localImports;
-    } else if (mountedRepos.length > 0) {
-      rootImports = mountedRepos.map(r => ({ url: r.url, mode: r.mode, branch: r.branch, label: r.label, file: r.file, authorName: r.authorName }));
-    } else if (login.repo) {
-      rootImports = [{ url: login.repo, mode: 'rw' }];
+    } else {
+      const settingsImports = await readAccountSettingsImports();
+      if (settingsImports.length > 0) {
+        rootImports = settingsImports;
+      } else if (mountedRepos.length > 0) {
+        rootImports = mountedRepos.map(r => ({ url: r.url, mode: r.mode, branch: r.branch, label: r.label, file: r.file, authorName: r.authorName }));
+      } else if (login.repo) {
+        rootImports = [{ url: login.repo, mode: 'rw' }];
+      }
     }
 
     const rootKey = login.settingsRepo ? reposMod.canonicalRepoKey(login.settingsRepo) : '';

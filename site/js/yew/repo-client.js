@@ -26,6 +26,12 @@ function readTabConfigSnapshot() {
     if (mr) mountedReposCache = JSON.parse(mr);
     const li = localStorage.getItem('ueue.localImports');
     if (li) localImports = JSON.parse(li);
+    if (!Array.isArray(localImports) || localImports.length === 0) {
+      const cachedCfg = window.yew?.settingsSync?.getCachedAccountConfig?.();
+      if (Array.isArray(cachedCfg?.imports) && cachedCfg.imports.length > 0) {
+        localImports = cachedCfg.imports;
+      }
+    }
     const lsLogin = localStorage.getItem('login_info') || sessionStorage.getItem('login_info');
     if (lsLogin) loginFallback = JSON.parse(lsLogin);
   } catch {}
