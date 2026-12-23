@@ -1045,7 +1045,6 @@ export async function fetchRecentlyReleased({
         genres: x.genres,
         thumbUrl: cov.url,
         fallbackThumbUrl: cov.fallbackUrl,
-        thumbVerified: cov.verified,
         views30d,
       };
     });
@@ -1395,7 +1394,6 @@ export async function fetchWikipediaTrending({
         releaseDate: extractReleaseIso(e),
         thumbUrl: cov.url,
         fallbackThumbUrl: cov.fallbackUrl,
-        thumbVerified: cov.verified,
       };
     });
     return {
@@ -1882,10 +1880,8 @@ export function renderHomeCardHtml(item, { badgeText = '', badgeSubText = '', sc
   const fbAttr = item.fallbackThumbUrl
     ? ` data-fb="${escHtml(item.fallbackThumbUrl)}" onerror="${onErr}"`
     : ` onerror="${onErr}"`;
-  const hideTypoInitially = Boolean(item.thumbUrl && item.thumbVerified !== false);
-  const unverifiedAttrs = hideTypoInitially ? '' : ' style="opacity:0;" onload="this.style.opacity=\'\'"';
   const posterInner = item.thumbUrl
-    ? `${typoCoverHtml(hideTypoInitially)}<img src="${escHtml(item.thumbUrl)}" alt="${hideTypoInitially ? escHtml(item.label) : ''}" loading="eager"${unverifiedAttrs}${fbAttr}>`
+    ? `${typoCoverHtml(false)}<img src="${escHtml(item.thumbUrl)}" alt="" loading="eager" style="opacity:0;" onload="this.style.opacity=''"${fbAttr}>`
     : typoCoverHtml(false);
 
   const viewAttrs = item.views

@@ -28,7 +28,7 @@ function firstStringClaim(entity, pid) {
 
 /**
  * SINGLE authoritative cover-priority selector used by Entity pages, Search (/api/yew/covers), and Home (home.js).
- * Priority: verified Wikipedia (enwiki / *wiki) -> Deterministic (Metahub/Steam/CAA/OL) -> Commons (P18/P154).
+ * Priority: Deterministic (Metahub/Steam/CAA/OL) -> Wikipedia (enwiki / *wiki) -> Commons (P18/P154).
  */
 export function pickCoverFromSources({ entity, wiki = null, det = undefined, thumbWidth = 320, size = 'small' } = {}) {
   const resolvedDet = det !== undefined ? det : getDeterministicCoverFromClaims(entity, { size });
@@ -43,7 +43,6 @@ export function pickCoverFromSources({ entity, wiki = null, det = undefined, thu
       fallbackUrl: wikiUrl || commonsUrl || '',
       fallbackSource: wikiUrl ? wikiSource : (commonsUrl ? 'commons' : ''),
       source: resolvedDet.source,
-      verified: false,
     };
   }
   if (wikiUrl) {
@@ -52,7 +51,6 @@ export function pickCoverFromSources({ entity, wiki = null, det = undefined, thu
       fallbackUrl: commonsUrl || '',
       fallbackSource: commonsUrl ? 'commons' : '',
       source: wikiSource,
-      verified: true,
     };
   }
   if (commonsUrl) {
@@ -61,10 +59,9 @@ export function pickCoverFromSources({ entity, wiki = null, det = undefined, thu
       fallbackUrl: '',
       fallbackSource: '',
       source: 'commons',
-      verified: true,
     };
   }
-  return { url: '', fallbackUrl: '', fallbackSource: '', source: '', verified: false };
+  return { url: '', fallbackUrl: '', fallbackSource: '', source: '' };
 }
 
 /**
@@ -292,50 +289,42 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
     if (entity.id) visited.add(entity.id);
 
     const det = getDeterministicCoverFromClaims(entity, { size: 'large' });
-    const attachBackdrop = async (hit) => {
-      if (!hit || hit.backgroundUrl || !det?.backgroundUrl || !transport) return hit;
-      if (await probeImageOk(det.backgroundUrl)) {
-        return { ...hit, backgroundUrl: det.backgroundUrl };
-      }
-      return hit;
-    };
 
     // 1. SINGLE unified cover resolver (N=1 executes the EXACT same resolveCoversBatch + pickCoverFromSources as N=50!)
     if (transport) {
       const batch = await resolveCoversBatch({ [qid]: entity }, { transport, size: 'large', thumbWidth: 600 }).catch(() => ({}));
       const base = batch[qid];
       if (base?.url) {
-        if (base.verified) {
-          return attachBackdrop({
-            thumbUrl: base.url,
-            fullUrl: base.url,
-            backgroundUrl: null,
-            source: base.source,
-            sourceUrl: base.sourceUrl || undefined,
-          });
-        }
-        // Unverified deterministic URL (Metahub/Steam/CAA/OL): HEAD-probe before rendering on entity page
         const [thumbOk, bgOk] = await Promise.all([
           probeImageOk(base.url),
           det?.backgroundUrl ? probeImageOk(det.backgroundUrl) : Promise.resolve(false),
         ]);
-        if (thumbOk || bgOk) {
-          const bg = bgOk ? det.backgroundUrl : null;
+        const bg = bgOk ? det.backgroundUrl : null;
+        if (thumbOk) {
           return {
-            thumbUrl: thumbOk ? base.url : bg,
-            fullUrl: thumbOk ? (det?.fullUrl || base.url) : bg,
+            thumbUrl: base.url,
+            fullUrl: (base.source === det?.source && det?.fullUrl) ? det.fullUrl : base.url,
+            backgroundUrl: bg,
+            source: base.source,
+            sourceUrl: (base.source === det?.source ? det?.sourceUrl : base.sourceUrl) || undefined,
+          };
+        }
+        if (base.fallbackUrl && await probeImageOk(base.fallbackUrl)) {
+          return {
+            thumbUrl: base.fallbackUrl,
+            fullUrl: base.fallbackUrl,
+            backgroundUrl: bg,
+            source: base.fallbackSource || 'wiki',
+          };
+        }
+        if (bg) {
+          return {
+            thumbUrl: bg,
+            fullUrl: bg,
             backgroundUrl: bg,
             source: base.source,
             sourceUrl: det?.sourceUrl || undefined,
           };
-        }
-        if (base.fallbackUrl) {
-          return attachBackdrop({
-            thumbUrl: base.fallbackUrl,
-            fullUrl: base.fallbackUrl,
-            backgroundUrl: null,
-            source: base.fallbackSource || 'wiki',
-          });
         }
       }
     }
@@ -639,7 +628,6 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
         fallbackUrl: picked.fallbackUrl || undefined,
         fallbackSource: picked.fallbackSource || undefined,
         source: picked.source,
-        verified: picked.verified,
       };
     }
   }
