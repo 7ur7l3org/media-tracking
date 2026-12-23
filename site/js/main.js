@@ -1205,6 +1205,7 @@ async function navigateFromUrl() {
           }
           rebuildFacetBar('released');
           refreshOntShownCounts();
+          setTimeout(flushDeadCoverReports, 600);
           if (!append && pushHistory) {
             try {
               const u = new URL(location.href);

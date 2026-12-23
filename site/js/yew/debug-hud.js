@@ -306,6 +306,91 @@ export function initDebugHud({ sparql, onEvent = null }) {
     return lines;
   }
 
+  async function buildArtDiagnosticReport() {
+    const out = [];
+    out.push('=== UEUE ART DIAGNOSTICS ===');
+    out.push(`url: ${location.href}`);
+    out.push(`build: ${buildVersionText || 'unknown'}`);
+    const swCtrl = typeof navigator !== 'undefined' && navigator.serviceWorker?.controller;
+    let swCacheCount = '-';
+    if (typeof caches !== 'undefined') {
+      try {
+        const c = await caches.open('ueue-cover-cache-v1');
+        swCacheCount = String((await c.keys()).length);
+      } catch {}
+    }
+    out.push(`cover-sw: ${swCtrl ? `active (${swCtrl.state})` : ('serviceWorker' in navigator ? 'uncontrolled/registering' : 'unsupported')} · cacheEntries=${swCacheCount}`);
+
+    // Entity hero poster (if on an entity page)
+    const heroImg = document.querySelector('img.entity-hero-poster');
+    const heroNoArt = document.querySelector('.entity-hero-no-art');
+    if (heroImg || heroNoArt) {
+      if (heroImg) {
+        const src = heroImg.currentSrc || heroImg.src || '';
+        const perf = (performance.getEntriesByName?.(src) || []).at(-1);
+        const xfer = perf && typeof perf.transferSize === 'number' ? `${perf.transferSize}B` : '?';
+        out.push(`entity-hero: ok=${heroImg.complete && heroImg.naturalWidth > 0} · ${heroImg.naturalWidth}x${heroImg.naturalHeight} · xfer=${xfer} · src=${src}`);
+      } else {
+        out.push('entity-hero: (no art)');
+      }
+      const coverSlot = slots.get('coverArt');
+      if (coverSlot) {
+        out.push(`coverArt-slot: ${[coverSlot.status, coverSlot.source, typeof coverSlot.durationMs === 'number' ? `${coverSlot.durationMs}ms` : '', coverSlot.detail].filter(Boolean).join(' · ')}`);
+      }
+    }
+
+    // Live scan of ALL .home-card[data-qid] in DOM (including Load Next 50!)
+    const cards = Array.from(document.querySelectorAll('.home-card[data-qid]'));
+    if (cards.length) {
+      const hosts = {};
+      const noImgCards = [];
+      const brokenCards = [];
+      const pendingCards = [];
+      let okCount = 0;
+      for (const card of cards) {
+        const qid = card.getAttribute('data-qid') || '?';
+        const title = card.querySelector('.home-card-title')?.textContent?.trim() || '';
+        const img = card.querySelector('.home-card-poster img');
+        if (!img) {
+          noImgCards.push(`${qid} (${title})`);
+          continue;
+        }
+        const cur = img.currentSrc || img.src || '';
+        const host = (() => { try { return new URL(cur).host; } catch { return '?'; } })();
+        if (img.complete) {
+          if (img.naturalWidth > 0) {
+            okCount++;
+            hosts[host] = (hosts[host] || 0) + 1;
+          } else {
+            brokenCards.push(`${qid} (${title}) -> ${cur}`);
+          }
+        } else {
+          pendingCards.push(`${qid} (${title}) -> ${host}`);
+        }
+      }
+      const hostStr = Object.entries(hosts).map(([h, n]) => `${h}=${n}`).join(', ');
+      out.push(`home-cards: total=${cards.length} · ok=${okCount} · noImg=${noImgCards.length} · broken=${brokenCards.length} · pending=${pendingCards.length}`);
+      out.push(`hosts: ${hostStr || '(none)'}`);
+      if (noImgCards.length) out.push(`no-img (${noImgCards.length}):\n  ${noImgCards.join('\n  ')}`);
+      if (brokenCards.length) out.push(`broken (${brokenCards.length}):\n  ${brokenCards.join('\n  ')}`);
+      if (pendingCards.length) out.push(`pending (${pendingCards.length}):\n  ${pendingCards.join('\n  ')}`);
+    }
+
+    const deadRep = window.__ueueReportedDeadImgs ? Array.from(window.__ueueReportedDeadImgs) : [];
+    const deadQ = Array.isArray(window.__ueueDeadImgs) ? window.__ueueDeadImgs : [];
+    if (deadRep.length || deadQ.length) {
+      out.push(`dead-reported (${deadRep.length + deadQ.length}):\n  ${[...deadRep, ...deadQ].join('\n  ')}`);
+    }
+    const hid = window._homeImgDiag;
+    if (hid && hid.events?.length) {
+      const late = hid.events.filter(e => e.ev === 'load').sort((a, b) => b.t - a.t);
+      const errs = hid.events.filter(e => e.ev === 'error' || e.ev === 'complete-err');
+      if (errs.length) out.push(`init-errors (${errs.length}): ${errs.map(e => `${e.qid}@${e.host}->${e.curHost}(+${e.t}ms)`).join(', ')}`);
+      if (late.length) out.push(`init-loads (${late.length}): ${late.map(e => `${e.qid}@${e.curHost}(+${e.t}ms,${e.xfer >= 0 ? `${e.xfer}B` : '?'})`).join(', ')}`);
+    }
+    return out.join('\n');
+  }
+
   async function buildFullDiagnosticReport() {
     await refreshLocksSnapshot();
     const infra = collectInfraLines();
@@ -627,7 +712,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
     const diagToggleHtml = !isSettingsPage
       ? `<span style="margin:0 4px;">//</span><button type="button" class="btn-ghost" data-act="toggle-debug" title="${open ? 'Hide diagnostics' : 'Show diagnostics'}" aria-label="Toggle diagnostics" style="padding:1px 4px;${open ? 'color:var(--accent);' : ''}">${diagIcon}</button>`
       : '';
-    summaryEl.innerHTML = `<span class="small-id" style="letter-spacing:0.06em;">debug</span>${staleWarn} <button type="button" data-act="copy-all-diag" style="margin-left:8px;font-weight:500;">Copy ALL Diagnostics</button>`;
+    summaryEl.innerHTML = `<span class="small-id" style="letter-spacing:0.06em;">debug</span>${staleWarn} <button type="button" data-act="copy-all-diag" style="margin-left:8px;font-weight:500;">Copy ALL Diagnostics</button> <button type="button" data-act="copy-art-diag" style="margin-left:4px;">Copy Art</button>`;
     colophonEl.innerHTML = (codeFingerprint && codeFingerprint !== '…')
       ? `<span title="Build timestamp, live JS SHA-256 roll-up, and git commit">${versionPartsHtml}</span> <button type="button" class="btn-ghost" data-act="copy-code" title="Copy version info" aria-label="Copy version info" style="padding:1px 4px;margin-left:2px;">${copyIcon}</button>${diagToggleHtml}${deployLine}${staleLine}`
       : '';
@@ -663,6 +748,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
     const toolsBar = `
       <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;">
         <button type="button" data-act="copy-all-diag" style="font-weight:600;border-color:var(--accent);color:var(--accent);">📋 Copy ALL Diagnostics</button>
+        <button type="button" data-act="copy-art-diag" title="Copy cover art & image loading diagnostics only">🎨 Copy Art</button>
         <button type="button" data-act="refresh-diag" title="Refresh caches & cross-tab locks snapshot">↻ Refresh</button>
         <label style="cursor:pointer;"><input type="checkbox" data-act="inline-debug" ${inlineDebug ? 'checked' : ''}> Show inline debug info</label>
         <label style="cursor:pointer;"><input type="checkbox" data-act="eruda" ${erudaOn ? 'checked' : ''}> Eruda on load</label>
@@ -763,6 +849,12 @@ export function initDebugHud({ sparql, onEvent = null }) {
       e.stopPropagation();
       const report = await buildFullDiagnosticReport();
       await copyText(report, btn, 'ALL diagnostics');
+    }));
+    container.querySelectorAll('[data-act="copy-art-diag"]').forEach(btn => btn.addEventListener('click', async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const report = await buildArtDiagnosticReport();
+      await copyText(report, btn, 'Art diagnostics');
     }));
     container.querySelector('[data-act="refresh-diag"]')?.addEventListener('click', async () => {
       await Promise.all([refreshCacheStats(), refreshLocksSnapshot()]);
