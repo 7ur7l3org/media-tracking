@@ -166,15 +166,20 @@ export async function onRequest(context) {
         return;
       }
       let raw = event.data;
+      let bytes;
       if (ArrayBuffer.isView(raw)) {
-        raw = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
+        bytes = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+      } else if (raw && typeof raw.byteLength === 'number') {
+        bytes = new Uint8Array(raw);
+      } else {
+        return;
       }
-      if (!(raw instanceof ArrayBuffer) || raw.byteLength < 5) return;
+      if (bytes.byteLength < 5) return;
 
-      const view = new DataView(raw);
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
       const type = view.getUint8(0);
       const streamId = view.getUint32(1, true);
-      const payload = new Uint8Array(raw, 5);
+      const payload = bytes.subarray(5);
 
       if (type === PKT_CONNECT) {
         if (streamId === 0 || payload.byteLength < 4 || streams.has(streamId)) {
