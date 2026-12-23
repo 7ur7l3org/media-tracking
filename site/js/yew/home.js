@@ -1774,16 +1774,20 @@ export function renderHomeCardHtml(item, { badgeText = '', badgeSubText = '', sc
   const metaBits = [item.type, item.extent].filter(Boolean).join(' · ');
   const genreLine = (item.genres || []).join(', ');
   const hue = typographicHue(item.type || item.qid);
-  const fbAttr = item.fallbackThumbUrl
-    ? ` data-fb="${escHtml(item.fallbackThumbUrl)}" onerror="if(this.dataset.fb){this.src=this.dataset.fb;delete this.dataset.fb;}else{this.style.display='none';}"`
-    : ` onerror="this.style.display='none'"`;
-  const posterInner = item.thumbUrl
-    ? `<img src="${escHtml(item.thumbUrl)}" alt="${escHtml(item.label)}" loading="lazy"${fbAttr}>`
-    : `<div class="home-typo-cover" style="--typo-hue:${hue};">
+  const typoCoverHtml = (isHidden) => `<div class="home-typo-cover" style="--typo-hue:${hue};${isHidden ? 'display:none;' : ''}">
         <span class="home-typo-type">${escHtml(item.type || item.qid)}</span>
         <span class="home-typo-title">${escHtml(item.label)}</span>
         ${item.description ? `<span class="home-typo-desc">${escHtml(item.description)}</span>` : ''}
       </div>`;
+  const onErr = item.fallbackThumbUrl
+    ? `if(this.dataset.fb){this.src=this.dataset.fb;delete this.dataset.fb;}else{var n=this.nextElementSibling;this.remove();if(n)n.style.display='';}`
+    : `var n=this.nextElementSibling;this.remove();if(n)n.style.display='';`;
+  const fbAttr = item.fallbackThumbUrl
+    ? ` data-fb="${escHtml(item.fallbackThumbUrl)}" onerror="${onErr}"`
+    : ` onerror="${onErr}"`;
+  const posterInner = item.thumbUrl
+    ? `<img src="${escHtml(item.thumbUrl)}" alt="${escHtml(item.label)}" loading="lazy"${fbAttr}>${typoCoverHtml(true)}`
+    : typoCoverHtml(false);
 
   const viewAttrs = item.views
     ? ` data-qid="${escHtml(item.qid)}" data-base-views="${escHtml(String(item.views))}" data-base-views-text="${escHtml(item.viewsText || '')}" data-cum-views="${escHtml(String(item.cumViews || item.views))}" data-prev-views="${escHtml(String(item.prevViews || 0))}" data-release-date="${escHtml(item.releaseDate || '')}" data-base-badge="${escHtml(badgeText)}"`
