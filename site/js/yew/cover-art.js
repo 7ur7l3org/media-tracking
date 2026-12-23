@@ -165,14 +165,6 @@ function getParentQids(entity) {
   return out;
 }
 
-async function fetchEntityForCover(qid, transport) {
-  const url = `https://www.wikidata.org/wiki/Special:EntityData/${encodeURIComponent(qid)}.json`;
-  const res = await transport(url, { timeoutMs: 8000 });
-  if (!res.ok) return null;
-  const data = await res.json();
-  return data?.entities?.[qid] || null;
-}
-
 export function createCoverArtService({ transport, cache = null, getTvdbKey = null } = {}) {
   // In-memory TVDB JWT cache keyed by apiKey (valid ~1 month, refresh every 12h)
   const tvdbTokens = new Map(); // apiKey -> { token, expiresAt }
@@ -290,53 +282,46 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
     }
   }
 
-  async function resolveFresh(entity, tvdbKey, depth = 0, visited = new Set()) {
+  async function resolveFresh(entity, tvdbKey) {
     if (!entity) return null;
     const qid = entity.id || '_single';
-    if (entity.id) visited.add(entity.id);
-
     const det = getDeterministicCoverFromClaims(entity, { size: 'large' });
 
-    // 1. SINGLE unified cover resolver (N=1 executes the EXACT same resolveCoversBatch + pickCoverFromSources as N=50!)
+    // SINGLE unified cover resolver (direct + fallback + 2-hop parent inheritance):
+    // N=1 (Entity) and N=50 (Home/Search) execute the EXACT same resolveCoversBatch() code!
     if (transport) {
-      const batch = await resolveCoversBatch({ [qid]: entity }, { transport, size: 'large', thumbWidth: 600, maxParentDepth: 0 }).catch(() => ({}));
+      const batch = await resolveCoversBatch(
+        { [qid]: entity },
+        { transport, size: 'large', thumbWidth: 600, probeUrl: probeImageOk }
+      ).catch(() => ({}));
       const base = batch[qid];
+      const bg = (det?.backgroundUrl && await probeImageOk(det.backgroundUrl)) ? det.backgroundUrl : null;
       if (base?.url) {
-        const [thumbOk, bgOk] = await Promise.all([
-          probeImageOk(base.url),
-          det?.backgroundUrl ? probeImageOk(det.backgroundUrl) : Promise.resolve(false),
-        ]);
-        const bg = bgOk ? det.backgroundUrl : null;
-        if (thumbOk) {
-          return {
-            thumbUrl: base.url,
-            fullUrl: (base.source === det?.source && det?.fullUrl) ? det.fullUrl : base.url,
-            backgroundUrl: bg,
-            source: base.source,
-            sourceUrl: (base.source === det?.source ? det?.sourceUrl : base.sourceUrl) || undefined,
-          };
-        }
-        if (base.fallbackUrl && await probeImageOk(base.fallbackUrl)) {
-          return {
-            thumbUrl: base.fallbackUrl,
-            fullUrl: base.fallbackUrl,
-            backgroundUrl: bg,
-            source: base.fallbackSource || 'wiki',
-          };
-        }
-        if (bg) {
-          return {
-            thumbUrl: bg,
-            fullUrl: bg,
-            backgroundUrl: bg,
-            source: base.source,
-            sourceUrl: det?.sourceUrl || undefined,
-          };
-        }
+        return {
+          thumbUrl: base.url,
+          fullUrl: (!base.inherited && base.source === det?.source && det?.fullUrl) ? det.fullUrl : base.url,
+          backgroundUrl: bg,
+          source: base.source,
+          sourceUrl: (!base.inherited && base.source === det?.source ? det?.sourceUrl : base.sourceUrl) || undefined,
+          ...(base.viaDepth ? { viaDepth: base.viaDepth } : {}),
+          ...(base.viaQid ? { viaQid: base.viaQid } : {}),
+          ...(base.viaLabel ? { viaLabel: base.viaLabel } : {}),
+          ...(base.viaPath ? { viaPath: base.viaPath } : {}),
+          ...(base.viaRel ? { viaRel: base.viaRel } : {}),
+        };
+      }
+      if (bg) {
+        return {
+          thumbUrl: bg,
+          fullUrl: bg,
+          backgroundUrl: bg,
+          source: det?.source || 'public',
+          sourceUrl: det?.sourceUrl || undefined,
+        };
       }
     }
 
-    // 2. Entity-only on-demand gap-fillers (only when unified resolver found nothing valid)
+    // Entity-only on-demand gap-fillers (TVMaze / user-keyed TVDB) when public resolver found nothing
     if (transport) {
       try {
         const hit = await fetchTvmazeArtwork(entity);
@@ -353,51 +338,6 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
           return hit;
         }
       } catch {}
-    }
-
-    // 3. Parent walk (P4908 season -> P179 series -> P361 part of), up to 2 hops
-    if (depth < 2 && transport) {
-      for (const parentQid of getParentQids(entity)) {
-        if (visited.has(parentQid)) continue;
-        visited.add(parentQid);
-        try {
-          const parentEntity = await fetchEntityForCover(parentQid, transport);
-          if (!parentEntity) continue;
-          const parentHit = await resolveFresh(parentEntity, tvdbKey, depth + 1, visited);
-          if (parentHit) {
-            const hopDepth = (parentHit.viaDepth || 0) + 1;
-            const relLabel = hopDepth === 1 ? 'parent' : hopDepth === 2 ? 'grandparent' : `ancestor ×${hopDepth}`;
-            const viaQid = parentHit.viaQid || parentQid;
-            const parentLabel = parentEntity?.labels?.en?.value
-              || Object.values(parentEntity?.labels || {})[0]?.value
-              || '';
-            const parentYear = (() => {
-              for (const pid of ['P577', 'P580', 'P571']) {
-                const t = parentEntity?.claims?.[pid]?.[0]?.mainsnak?.datavalue?.value?.time;
-                const m = typeof t === 'string' && t.match(/^[+-]?(\d{4})/);
-                if (m) return m[1];
-              }
-              return '';
-            })();
-            const viaLabel = parentHit.viaLabel || parentLabel;
-            const viaPath = parentHit.viaPath || formatEntityPath(viaQid, { slug: buildEntitySlug(viaLabel, parentYear) });
-            const baseSource = String(parentHit.source || '').replace(/\s*\(via [^)]+\)/i, '');
-            const inherited = {
-              ...parentHit,
-              viaDepth: hopDepth,
-              viaQid,
-              viaLabel,
-              viaPath,
-              viaRel: relLabel,
-              source: `${baseSource} (via ${relLabel} ${viaQid})`,
-            };
-            if (depth === 0 && entity.id && String(inherited.source || '').startsWith('tvdb') && typeof window !== 'undefined') {
-              window.yew?.settingsSync?.recordTvdbCover?.(entity.id, inherited);
-            }
-            return inherited;
-          }
-        } catch {}
-      }
     }
 
     return null;
@@ -499,7 +439,7 @@ export async function resolvePublicCover(entity, { transport } = {}) {
  *   4. Wikimedia Commons P18 / P154 — 0 HTTP calls
  * Returns: { [qid]: { url, fallbackUrl?, source } }
  */
-export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, coverCache = null, size = 'small', thumbWidth = 240, deadUrls = null, maxParentDepth = 2, _visited = null } = {}) {
+export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, coverCache = null, size = 'small', thumbWidth = 240, deadUrls = null, maxParentDepth = 2, probeUrl = null, _visited = null } = {}) {
   const covers = {};
   const entries = Object.entries(entitiesByQid || {}).filter(([, e]) => e && e.missing === undefined);
   if (!entries.length) return covers;
@@ -656,17 +596,35 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
       deadUrls,
     });
     if (picked.url) {
-      covers[qid] = {
-        url: picked.url,
-        fallbackUrl: picked.fallbackUrl || undefined,
-        fallbackSource: picked.fallbackSource || undefined,
-        source: picked.source,
-      };
+      if (probeUrl) {
+        if (await probeUrl(picked.url)) {
+          covers[qid] = {
+            url: picked.url,
+            fallbackUrl: picked.fallbackUrl || undefined,
+            fallbackSource: picked.fallbackSource || undefined,
+            source: picked.source,
+            sourceUrl: picked.sourceUrl || undefined,
+          };
+        } else if (picked.fallbackUrl && await probeUrl(picked.fallbackUrl)) {
+          covers[qid] = {
+            url: picked.fallbackUrl,
+            source: picked.fallbackSource || 'wiki',
+          };
+        }
+      } else {
+        covers[qid] = {
+          url: picked.url,
+          fallbackUrl: picked.fallbackUrl || undefined,
+          fallbackSource: picked.fallbackSource || undefined,
+          source: picked.source,
+          sourceUrl: picked.sourceUrl || undefined,
+        };
+      }
     }
   }
 
-  // Parent walk (P4908 season -> P179 series -> P361 part of), up to maxParentDepth hops,
-  // matching Entity page cover inheritance so Home/Search/Entity always show the exact same art!
+  // SINGLE parent walk (P4908 season -> P179 series -> P361 part of), up to maxParentDepth hops,
+  // shared by Home, Search, and Entity pages (ZERO duplicate parent-walk code!).
   if (maxParentDepth > 0 && (fetchJson || transport)) {
     const visited = _visited ? new Set(_visited) : new Set(Object.keys(entitiesByQid || {}));
     const missingWithParents = [];
@@ -685,7 +643,7 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
       for (let i = 0; i < parentList.length; i += 50) {
         const chunk = parentList.slice(i, i + 50);
         try {
-          const url = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${chunk.join('|')}&props=claims|sitelinks&format=json&origin=*`;
+          const url = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${chunk.join('|')}&props=labels|claims|sitelinks&format=json&origin=*`;
           const json = await getJson(url);
           if (json?.entities) {
             for (const [pq, pe] of Object.entries(json.entities)) {
@@ -704,6 +662,7 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
           size,
           thumbWidth,
           deadUrls,
+          probeUrl,
           maxParentDepth: maxParentDepth - 1,
           _visited: nextVisited,
         });
@@ -711,12 +670,33 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
           for (const pq of parents) {
             const pc = parentCovers[pq];
             if (pc?.url) {
+              const hopDepth = (pc.viaDepth || 0) + 1;
+              const relLabel = hopDepth === 1 ? 'parent' : hopDepth === 2 ? 'grandparent' : `ancestor ×${hopDepth}`;
+              const viaQid = pc.viaQid || pq;
+              const pe = parentEnts[pq];
+              const parentLabel = pe?.labels?.en?.value || Object.values(pe?.labels || {})[0]?.value || '';
+              const parentYear = (() => {
+                for (const pid of ['P577', 'P580', 'P571']) {
+                  const t = pe?.claims?.[pid]?.[0]?.mainsnak?.datavalue?.value?.time;
+                  const m = typeof t === 'string' && t.match(/^[+-]?(\d{4})/);
+                  if (m) return m[1];
+                }
+                return '';
+              })();
+              const viaLabel = pc.viaLabel || parentLabel;
+              const viaPath = pc.viaPath || formatEntityPath(viaQid, { slug: buildEntitySlug(viaLabel, parentYear) });
+              const baseSource = String(pc.source || '').replace(/\s*\(via [^)]+\)/i, '');
               covers[qid] = {
                 url: pc.url,
                 fallbackUrl: pc.fallbackUrl || undefined,
                 fallbackSource: pc.fallbackSource || undefined,
-                source: pc.source,
-                viaQid: pc.viaQid || pq,
+                source: `${baseSource} (via ${relLabel} ${viaQid})`,
+                sourceUrl: pc.sourceUrl || undefined,
+                viaDepth: hopDepth,
+                viaQid,
+                viaLabel,
+                viaPath,
+                viaRel: relLabel,
                 inherited: true,
               };
               break;
