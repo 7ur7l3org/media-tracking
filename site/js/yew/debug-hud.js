@@ -259,6 +259,22 @@ export function initDebugHud({ sparql, onEvent = null }) {
     if (flight) {
       lines.push(`in-flight: rpc=[${flight.rpcs.join(', ')}] · wisp=[${flight.wisp.join(', ')}]`);
     }
+    const hid = window._homeImgDiag;
+    if (hid && hid.total > 0) {
+      const errs = hid.events.filter(e => e.ev === 'error' || e.ev === 'complete-err');
+      const late = hid.events.filter(e => e.ev === 'load').sort((a, b) => b.t - a.t);
+      const completeOk = hid.events.filter(e => e.ev === 'complete-ok').length;
+      const hostCounts = {};
+      for (const e of hid.events) {
+        if (e.ev === 'load' || e.ev === 'complete-ok') {
+          hostCounts[e.curHost] = (hostCounts[e.curHost] || 0) + 1;
+        }
+      }
+      const hostStr = Object.entries(hostCounts).map(([h, n]) => `${h}=${n}`).join(',');
+      const errStr = errs.length ? ` · errs=[${errs.map(e => `${e.qid}@${e.host}->${e.curHost}(+${e.t}ms)`).join(', ')}]` : '';
+      const lateStr = late.length ? ` · loads=[${late.map(e => `${e.qid}@${e.curHost}(+${e.t}ms,${e.loading || 'default'})`).join(', ')}]` : '';
+      lines.push(`home-imgs: total=${hid.total} · loaded=${hid.loaded}(pre=${completeOk}) · errored=${hid.errored} · hosts=[${hostStr}]${errStr}${lateStr}`);
+    }
     if (cacheStats) {
       const rfs = cacheStats.repoFs;
       const rfsStr = rfs ? ` · repoFS=${rfs.count} keys (superblock=${formatBytes(rfs.sbBytes)}, stores=[${(rfs.stores || []).join(',')}])` : '';
