@@ -70,9 +70,12 @@
     import { createTransport } from './js/yew/transport.js';
     import { createSparqlClient } from './js/yew/sparql.js';
     import { createHierarchyService } from './js/yew/hierarchy.js';
+    import { createCoverArtService } from './js/yew/cover-art.js';
     import { nukeAllCaches, initDebugHud } from './js/yew/debug-hud.js';
 
     const CASES = [
+      { qid: 'Q113244839', note: 'Avengers: Doomsday (Cinemeta/Metahub film poster + backdrop)' },
+      { qid: 'Q210311',    note: 'American Dad! (TVmaze poster + backdrop + large series tree)' },
       { qid: 'Q107107865', note: 'Drive My Car (cover art hero!)' },
       { qid: 'Q130554585', note: 'Georgie & Mandy S1 (intermediate season + parent cover art)' },
       { qid: 'Q126390739', note: 'Hunger Games: Sunrise on the Reaping (null ordinal sibling in series)' },
@@ -110,6 +113,7 @@
       },
     });
     const svc = createHierarchyService({ sparql, transport });
+    const coverArt = createCoverArtService({ transport });
     initDebugHud({ sparql });
 
     const tbody = document.getElementById('testBody');
@@ -163,13 +167,14 @@
         ]);
         const entKey = Object.keys(entRes.entities || {})[0];
         const ent = entRes.entities?.[entKey];
+        const art = ent ? await coverArt.resolve(ent, '').catch(() => null) : null;
         const label = ent?.labels?.en?.value || ent?.labels?.mul?.value || c.qid;
         const trees = h.structure.trees.map(t =>
           t.type === 'hierarchy' ? `${t.root}:${t.edges.length}e` : `flat:${t.members.length}m`
         ).join(', ') || 'none';
         stEl.className = 'ok';
         stEl.textContent = `OK (${Date.now() - t0}ms)`;
-        resEl.textContent = `"${label}" · ep=${h._meta.endpoints.join(',')} · anc=${h.ancestry.length} · ${trees}`;
+        resEl.textContent = `"${label}" · art=${art?.source || 'none'}${art?.backgroundUrl ? '+bg' : ''} · ep=${h._meta.endpoints.join(',')} · anc=${h.ancestry.length} · ${trees}`;
         return true;
       } catch (err) {
         stEl.className = 'fail';
