@@ -287,5 +287,264 @@
     document.getElementById('ssrInspectBtn')?.addEventListener('click', () => inspectPath(false));
     document.getElementById('ssrRefreshBtn')?.addEventListener('click', () => inspectPath(true));
   </script>
+
+  <section style="max-width:1100px;margin:1.5rem auto;padding:1rem;border:1px solid var(--border,#333);border-radius:8px;">
+    <h2 style="margin-top:0;">Art Provider Comparison</h2>
+    <p style="font-size:0.85rem;color:var(--muted,#999);margin-top:0;">Queries every artwork provider in parallel for any Wikidata QID (TVDB, TVmaze, enwiki, other wikis, Commons P18/P154, Open Library, Cover Art Archive) so you can compare quality, coverage, and speed side-by-side.</p>
+    <div style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;margin-bottom:0.5rem;">
+      <input id="artQidInput" type="text" value="Q105553568" placeholder="Q105553568" style="flex:0 1 180px;padding:0.4rem 0.6rem;font-family:monospace;">
+      <button type="button" id="artCompareBtn">Compare All Art Providers</button>
+      <span id="artStatusText" class="small-id"></span>
+    </div>
+    <div style="display:flex;flex-wrap:wrap;gap:0.4rem;font-size:0.78rem;margin-bottom:0.85rem;">
+      <span class="small-id">Presets:</span>
+      <button type="button" class="art-preset-btn" data-art-qid="Q105553568">Wednesday (Q105553568)</button>
+      <button type="button" class="art-preset-btn" data-art-qid="Q23558">House (Q23558)</button>
+      <button type="button" class="art-preset-btn" data-art-qid="Q210311">American Dad! (Q210311)</button>
+      <button type="button" class="art-preset-btn" data-art-qid="Q107107865">Drive My Car (Q107107865)</button>
+      <button type="button" class="art-preset-btn" data-art-qid="Q113244839">Avengers: Doomsday (Q113244839)</button>
+      <button type="button" class="art-preset-btn" data-art-qid="Q74287">The Hobbit (Q74287)</button>
+    </div>
+    <div id="artEntityMeta" class="small-id" style="margin-bottom:0.75rem;"></div>
+    <div id="artGrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:0.85rem;"></div>
+  </section>
+
+  <script type="module">
+    const artInput = document.getElementById('artQidInput');
+    const artBtn = document.getElementById('artCompareBtn');
+    const artStatus = document.getElementById('artStatusText');
+    const artMeta = document.getElementById('artEntityMeta');
+    const artGrid = document.getElementById('artGrid');
+    const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+    const firstStr = (ent, pid) => ent?.claims?.[pid]?.find(c => typeof c?.mainsnak?.datavalue?.value === 'string')?.mainsnak?.datavalue?.value?.trim() || '';
+    const allStrs = (ent, pid) => (ent?.claims?.[pid] || []).map(c => c?.mainsnak?.datavalue?.value).filter(v => typeof v === 'string' && v.trim());
+    const commonsUrl = (file, w = 480) => `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(file.replace(/^File:/i, '').replace(/ /g, '_'))}${w ? `?width=${w}` : ''}`;
+
+    function getLocalTvdbKey() {
+      try {
+        for (const k of ['tvdbApiKey', 'ueue.tvdbApiKey', 'ueue_tvdb_key']) {
+          const v = localStorage.getItem(k);
+          if (v && v.trim()) return v.trim();
+        }
+        const cfg = JSON.parse(localStorage.getItem('ueueSettings') || '{}');
+        if (cfg?.tvdbApiKey) return String(cfg.tvdbApiKey).trim();
+      } catch {}
+      return '';
+    }
+
+    function renderArtCard({ name, status, ms, detail, images = [] }) {
+      const badgeColor = status === 'FOUND' ? '#2ecc71' : (status === 'ERROR' ? '#e74c3c' : '#888');
+      const imgsHtml = images.map(im => `
+        <div style="margin-top:0.5rem;">
+          <div style="font-size:0.72rem;opacity:0.7;margin-bottom:0.2rem;">${esc(im.kind || 'image')}${im.dims ? ` (${esc(im.dims)})` : ''}</div>
+          <a href="${esc(im.full || im.url)}" target="_blank" rel="noopener">
+            <img src="${esc(im.url)}" alt="${esc(name)}" loading="lazy" style="max-width:100%;max-height:260px;object-fit:contain;border-radius:4px;border:1px solid var(--border,#333);background:#111;">
+          </a>
+        </div>
+      `).join('');
+      return `<div style="padding:0.75rem;border:1px solid var(--border,#333);border-radius:6px;display:flex;flex-direction:column;">
+        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:0.4rem;">
+          <strong style="font-size:0.9rem;">${esc(name)}</strong>
+          <span style="font-size:0.72rem;font-weight:600;color:${badgeColor};">${esc(status)}${ms != null ? ` · ${ms}ms` : ''}</span>
+        </div>
+        ${detail ? `<div class="small-id" style="margin-top:0.25rem;word-break:break-word;">${esc(detail)}</div>` : ''}
+        ${imgsHtml}
+      </div>`;
+    }
+
+    async function fetchWikiImg(lang, title) {
+      const t0 = performance.now();
+      const u = `https://${lang}.wikipedia.org/w/api.php?action=query&format=json&origin=*&titles=${encodeURIComponent(title)}&prop=pageimages&piprop=thumbnail|original&pithumbsize=500&pilicense=any`;
+      const r = await fetch(u);
+      const d = await r.json();
+      const ms = Math.round(performance.now() - t0);
+      const p = Object.values(d?.query?.pages || {})[0];
+      const thumb = p?.thumbnail?.source || '';
+      const orig = p?.original?.source || '';
+      return { ms, thumb, orig, dims: p?.original?.width ? `${p.original.width}×${p.original.height}` : '' };
+    }
+
+    async function compareArt(rawQid) {
+      const qid = (rawQid || '').trim().toUpperCase().replace(/^.*\.(Q\d+)$/i, '$1');
+      if (!/^Q\d+$/.test(qid)) { artStatus.textContent = 'Enter a valid QID (e.g. Q105553568)'; return; }
+      artInput.value = qid;
+      artStatus.textContent = `Fetching ${qid}…`;
+      artGrid.innerHTML = '';
+      artMeta.textContent = '';
+
+      try {
+        const entRes = await fetch(`https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${qid}&props=labels|descriptions|claims|sitelinks&format=json&origin=*`);
+        const ent = (await entRes.json())?.entities?.[qid];
+        if (!ent || ent.missing !== undefined) { artStatus.textContent = `${qid} not found on Wikidata`; return; }
+
+        const label = ent.labels?.en?.value || ent.labels?.mul?.value || qid;
+        const desc = ent.descriptions?.en?.value || '';
+        const p4835 = firstStr(ent, 'P4835'); // TVDB series
+        const p12196 = firstStr(ent, 'P12196'); // TVDB movie
+        const p8600 = firstStr(ent, 'P8600'); // TVmaze show
+        const p345 = firstStr(ent, 'P345'); // IMDb
+        const p648 = firstStr(ent, 'P648'); // Open Library
+        const p212 = firstStr(ent, 'P212'); // ISBN-13
+        const p436 = firstStr(ent, 'P436'); // MusicBrainz release group
+        const enTitle = ent.sitelinks?.enwiki?.title || '';
+        const otherWikis = Object.entries(ent.sitelinks || {})
+          .filter(([k]) => k.endsWith('wiki') && k !== 'enwiki' && k !== 'commonswiki' && !k.includes('quote') && !k.includes('source'))
+          .slice(0, 4);
+
+        artMeta.innerHTML = `<strong>${esc(label)}</strong> (${esc(qid)})${desc ? ` — ${esc(desc)}` : ''}<br>IDs: ` +
+          [p4835 && `P4835(TVDB)=${p4835}`, p12196 && `P12196(TVDB movie)=${p12196}`, p8600 && `P8600(TVmaze)=${p8600}`, p345 && `P345(IMDb)=${p345}`, p648 && `P648(OL)=${p648}`, p436 && `P436(MB)=${p436}`].filter(Boolean).join(' · ') || 'none';
+
+        const tasks = [
+          // 1. TVDB v4
+          (async () => {
+            if (!p4835 && !p12196) return { name: 'TVDB v4', status: 'NO ID', detail: 'No P4835 / P12196 on Wikidata' };
+            const key = getLocalTvdbKey();
+            if (!key) return { name: 'TVDB v4', status: 'NO KEY', detail: `Has ${p12196 ? `P12196=${p12196}` : `P4835=${p4835}`}, but no local TVDB key in settings` };
+            const t0 = performance.now();
+            try {
+              const lr = await fetch('https://api4.thetvdb.com/v4/login', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ apikey: key }),
+              });
+              const token = (await lr.json())?.data?.token;
+              if (!token) throw new Error('login failed');
+              const kind = p12196 ? 'movies' : 'series';
+              const id = p12196 || p4835;
+              const bgType = p12196 ? 15 : 3;
+              const er = await fetch(`https://api4.thetvdb.com/v4/${kind}/${encodeURIComponent(id)}/extended`, {
+                headers: { Authorization: `Bearer ${token}` },
+              });
+              const rec = (await er.json())?.data;
+              const ms = Math.round(performance.now() - t0);
+              const imgs = [];
+              if (rec?.image) imgs.push({ kind: 'poster', url: rec.image, full: rec.image });
+              const bg = (rec?.artworks || []).filter(a => a?.type === bgType && a.image).sort((a, b) => (b.score || 0) - (a.score || 0))[0]?.image;
+              if (bg) imgs.push({ kind: 'backdrop', url: bg, full: bg });
+              return { name: 'TVDB v4', status: imgs.length ? 'FOUND' : 'NONE', ms, detail: `${kind}/${id}`, images: imgs };
+            } catch (err) {
+              return { name: 'TVDB v4', status: 'ERROR', ms: Math.round(performance.now() - t0), detail: err.message };
+            }
+          })(),
+
+          // 2. TVmaze (zero-key!)
+          (async () => {
+            if (!p8600 && !p4835 && !p345) return { name: 'TVmaze (zero-key)', status: 'NO ID', detail: 'No P8600 / P4835 / P345' };
+            const t0 = performance.now();
+            try {
+              let show = null, via = '';
+              if (p8600) {
+                const r = await fetch(`https://api.tvmaze.com/shows/${encodeURIComponent(p8600)}`);
+                if (r.ok) { show = await r.json(); via = `P8600=${p8600}`; }
+              }
+              if (!show && p4835) {
+                const r = await fetch(`https://api.tvmaze.com/lookup/shows?thetvdb=${encodeURIComponent(p4835)}`);
+                if (r.ok) { show = await r.json(); via = `thetvdb=${p4835}`; }
+              }
+              if (!show && p345) {
+                const r = await fetch(`https://api.tvmaze.com/lookup/shows?imdb=${encodeURIComponent(p345)}`);
+                if (r.ok) { show = await r.json(); via = `imdb=${p345}`; }
+              }
+              const ms = Math.round(performance.now() - t0);
+              if (!show) return { name: 'TVmaze (zero-key)', status: 'NONE', ms, detail: 'Not found on TVmaze (movies are not on TVmaze)' };
+              const imgs = [];
+              if (show.image?.medium || show.image?.original) {
+                imgs.push({ kind: 'poster', url: show.image.medium || show.image.original, full: show.image.original || show.image.medium });
+              }
+              return { name: 'TVmaze (zero-key)', status: imgs.length ? 'FOUND' : 'NONE', ms, detail: `id=${show.id} via ${via} · ${show.status || ''}${show.rating?.average ? ` · ★${show.rating.average}` : ''}`, images: imgs };
+            } catch (err) {
+              return { name: 'TVmaze (zero-key)', status: 'ERROR', ms: Math.round(performance.now() - t0), detail: err.message };
+            }
+          })(),
+
+          // 3. enwiki pageimages
+          (async () => {
+            if (!enTitle) return { name: 'enwiki pageimages', status: 'NO ID', detail: 'No enwiki sitelink' };
+            try {
+              const r = await fetchWikiImg('en', enTitle);
+              const imgs = (r.thumb || r.orig) ? [{ kind: 'pageimage', url: r.thumb || r.orig, full: r.orig || r.thumb, dims: r.dims }] : [];
+              return { name: 'enwiki pageimages', status: imgs.length ? 'FOUND' : 'NONE', ms: r.ms, detail: enTitle, images: imgs };
+            } catch (err) {
+              return { name: 'enwiki pageimages', status: 'ERROR', detail: err.message };
+            }
+          })(),
+
+          // 4. Other *wiki pageimages
+          (async () => {
+            if (!otherWikis.length) return { name: 'Other *wiki pageimages', status: 'NO ID', detail: 'No other Wikipedia sitelinks' };
+            const t0 = performance.now();
+            const hits = await Promise.all(otherWikis.map(async ([k, v]) => {
+              const lang = k.replace(/wiki$/, '');
+              try {
+                const r = await fetchWikiImg(lang, v.title);
+                return (r.thumb || r.orig) ? { kind: `${lang}wiki (${v.title})`, url: r.thumb || r.orig, full: r.orig || r.thumb, dims: r.dims } : null;
+              } catch { return null; }
+            }));
+            const imgs = hits.filter(Boolean);
+            return { name: 'Other *wiki pageimages', status: imgs.length ? 'FOUND' : 'NONE', ms: Math.round(performance.now() - t0), detail: `Checked ${otherWikis.map(([k]) => k).join(', ')}`, images: imgs };
+          })(),
+
+          // 5. Wikidata P18 (Commons image)
+          (async () => {
+            const files = allStrs(ent, 'P18');
+            if (!files.length) return { name: 'Commons P18 (image)', status: 'NONE', detail: 'No P18 claim' };
+            return {
+              name: 'Commons P18 (image)',
+              status: 'FOUND',
+              detail: files.join(', '),
+              images: files.slice(0, 3).map(f => ({ kind: f, url: commonsUrl(f, 480), full: commonsUrl(f, 0) })),
+            };
+          })(),
+
+          // 6. Wikidata P154 (Commons logo)
+          (async () => {
+            const files = allStrs(ent, 'P154');
+            if (!files.length) return { name: 'Commons P154 (logo)', status: 'NONE', detail: 'No P154 claim' };
+            return {
+              name: 'Commons P154 (logo)',
+              status: 'FOUND',
+              detail: files.join(', '),
+              images: files.slice(0, 3).map(f => ({ kind: f, url: commonsUrl(f, 480), full: commonsUrl(f, 0) })),
+            };
+          })(),
+
+          // 7. Open Library (zero-key books)
+          (async () => {
+            if (!p648 && !p212) return { name: 'Open Library (zero-key)', status: 'NO ID', detail: 'No P648 / P212 ISBN' };
+            const u = p648
+              ? `https://covers.openlibrary.org/b/olid/${encodeURIComponent(p648)}-L.jpg?default=false`
+              : `https://covers.openlibrary.org/b/isbn/${encodeURIComponent(p212.replace(/-/g, ''))}-L.jpg?default=false`;
+            const t0 = performance.now();
+            try {
+              const r = await fetch(u, { method: 'HEAD' });
+              const ms = Math.round(performance.now() - t0);
+              return { name: 'Open Library (zero-key)', status: r.ok ? 'FOUND' : 'NONE', ms, detail: p648 || p212, images: r.ok ? [{ kind: 'book cover', url: u, full: u }] : [] };
+            } catch {
+              return { name: 'Open Library (zero-key)', status: 'FOUND', ms: Math.round(performance.now() - t0), detail: p648 || p212, images: [{ kind: 'book cover', url: u, full: u }] };
+            }
+          })(),
+
+          // 8. Cover Art Archive (zero-key music)
+          (async () => {
+            if (!p436) return { name: 'Cover Art Archive (zero-key)', status: 'NO ID', detail: 'No P436 MusicBrainz release group ID' };
+            const u = `https://coverartarchive.org/release-group/${encodeURIComponent(p436)}/front-500`;
+            return { name: 'Cover Art Archive (zero-key)', status: 'FOUND', detail: `P436=${p436}`, images: [{ kind: 'album cover', url: u, full: `https://coverartarchive.org/release-group/${encodeURIComponent(p436)}/front` }] };
+          })(),
+        ];
+
+        const results = await Promise.all(tasks);
+        artGrid.innerHTML = results.map(renderArtCard).join('');
+        const foundCnt = results.filter(r => r.status === 'FOUND').length;
+        artStatus.textContent = `Done — ${foundCnt}/${results.length} providers returned art for ${label}`;
+      } catch (err) {
+        artStatus.textContent = `Error: ${err.message}`;
+      }
+    }
+
+    artBtn?.addEventListener('click', () => compareArt(artInput.value));
+    artInput?.addEventListener('keydown', (e) => { if (e.key === 'Enter') compareArt(artInput.value); });
+    document.querySelectorAll('.art-preset-btn').forEach(b => {
+      b.addEventListener('click', () => compareArt(b.getAttribute('data-art-qid')));
+    });
+  </script>
 </body>
 </html>
