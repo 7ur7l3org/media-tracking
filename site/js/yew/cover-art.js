@@ -499,7 +499,7 @@ export async function resolvePublicCover(entity, { transport } = {}) {
  *   4. Wikimedia Commons P18 / P154 — 0 HTTP calls
  * Returns: { [qid]: { url, fallbackUrl?, source } }
  */
-export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, coverCache = null, size = 'small', thumbWidth = 240, deadUrls = null } = {}) {
+export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, coverCache = null, size = 'small', thumbWidth = 240, deadUrls = null, maxParentDepth = 2, _visited = null } = {}) {
   const covers = {};
   const entries = Object.entries(entitiesByQid || {}).filter(([, e]) => e && e.missing === undefined);
   if (!entries.length) return covers;
@@ -660,6 +660,68 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
         fallbackSource: picked.fallbackSource || undefined,
         source: picked.source,
       };
+    }
+  }
+
+  // Parent walk (P4908 season -> P179 series -> P361 part of), up to maxParentDepth hops,
+  // matching Entity page cover inheritance so Home/Search/Entity always show the exact same art!
+  if (maxParentDepth > 0 && (fetchJson || transport)) {
+    const visited = _visited ? new Set(_visited) : new Set(Object.keys(entitiesByQid || {}));
+    const missingWithParents = [];
+    const parentQidsNeeded = new Set();
+    for (const [qid, ent] of remaining) {
+      if (covers[qid]?.url) continue;
+      const parents = getParentQids(ent).filter(pq => !visited.has(pq));
+      if (parents.length > 0) {
+        missingWithParents.push([qid, parents]);
+        for (const pq of parents) parentQidsNeeded.add(pq);
+      }
+    }
+    if (parentQidsNeeded.size > 0) {
+      const parentList = Array.from(parentQidsNeeded);
+      const parentEnts = {};
+      for (let i = 0; i < parentList.length; i += 50) {
+        const chunk = parentList.slice(i, i + 50);
+        try {
+          const url = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${chunk.join('|')}&props=claims|sitelinks&format=json&origin=*`;
+          const json = await getJson(url);
+          if (json?.entities) {
+            for (const [pq, pe] of Object.entries(json.entities)) {
+              if (pe && pe.missing === undefined) parentEnts[pq] = pe;
+            }
+          }
+        } catch {}
+      }
+      if (Object.keys(parentEnts).length > 0) {
+        const nextVisited = new Set(visited);
+        for (const pq of Object.keys(parentEnts)) nextVisited.add(pq);
+        const parentCovers = await resolveCoversBatch(parentEnts, {
+          transport,
+          fetchJson,
+          coverCache,
+          size,
+          thumbWidth,
+          deadUrls,
+          maxParentDepth: maxParentDepth - 1,
+          _visited: nextVisited,
+        });
+        for (const [qid, parents] of missingWithParents) {
+          for (const pq of parents) {
+            const pc = parentCovers[pq];
+            if (pc?.url) {
+              covers[qid] = {
+                url: pc.url,
+                fallbackUrl: pc.fallbackUrl || undefined,
+                fallbackSource: pc.fallbackSource || undefined,
+                source: pc.source,
+                viaQid: pc.viaQid || pq,
+                inherited: true,
+              };
+              break;
+            }
+          }
+        }
+      }
     }
   }
 
