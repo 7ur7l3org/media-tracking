@@ -582,6 +582,7 @@ export async function resolveCoversBatch(entitiesByQid, { transport, size = 'sma
   const otherLangMaps = new Map(); // lang -> Map<title, qid[]>
   for (const [qid, ent] of entries) {
     if (detByQid.has(qid) || wikiThumbByQid.has(qid)) continue;
+    let addedForQid = 0;
     for (const [siteKey, sl] of Object.entries(ent.sitelinks || {})) {
       if (siteKey === 'enwiki' || !siteKey.endsWith('wiki') || siteKey === 'commonswiki') continue;
       const lang = siteKey.slice(0, -4).replace(/_/g, '-');
@@ -590,7 +591,7 @@ export async function resolveCoversBatch(entitiesByQid, { transport, size = 'sma
       const m = otherLangMaps.get(lang);
       if (!m.has(sl.title)) m.set(sl.title, []);
       m.get(sl.title).push(qid);
-      break; // 1 best alternate wiki per missing item keeps batching tiny & fast
+      if (++addedForQid >= 3) break;
     }
   }
   if (otherLangMaps.size) {
