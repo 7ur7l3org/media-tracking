@@ -962,6 +962,60 @@ export async function searchOntologyClasses({
     .slice(0, cap);
 }
 
+const CACHED_CLAIM_PIDS = ['P18', 'P154', 'P345', 'P436', 'P577', 'P580', 'P648', 'P212', 'P1733', 'P2047', 'P1104', 'P1113', 'P2437', 'P4835', 'P8600'];
+
+// Trim raw wbgetentities objects to only the upstream fields we read so KV stores pure raw inputs (~40KB vs 3MB)
+// without baking derived URLs/paths/formatting into KV.
+function compactEntitiesForCache(ents) {
+  const out = {};
+  for (const [qid, e] of Object.entries(ents || {})) {
+    if (!e || e.missing !== undefined) continue;
+    const labels = {};
+    if (e.labels?.en) labels.en = e.labels.en;
+    if (e.labels?.mul) labels.mul = e.labels.mul;
+    if (!labels.en && !labels.mul && e.labels) {
+      const firstKey = Object.keys(e.labels)[0];
+      if (firstKey) labels[firstKey] = e.labels[firstKey];
+    }
+    const descriptions = {};
+    if (e.descriptions?.en) descriptions.en = e.descriptions.en;
+    if (e.descriptions?.mul) descriptions.mul = e.descriptions.mul;
+    const claims = {};
+    if (e.claims) {
+      for (const pid of CACHED_CLAIM_PIDS) {
+        if (e.claims[pid]) claims[pid] = e.claims[pid];
+      }
+    }
+    const sitelinks = {};
+    if (e.sitelinks) {
+      for (const [k, sl] of Object.entries(e.sitelinks)) {
+        if (k.endsWith('wiki') && sl?.title) sitelinks[k] = { title: sl.title };
+      }
+    }
+    out[qid] = { id: qid, labels, descriptions, claims, sitelinks };
+  }
+  return out;
+}
+
+function deriveCardCover(entity, wikiThumb, altWikiThumb) {
+  const det = getDeterministicCoverFromClaims(entity, { size: 'small' });
+  const p18 = entity?.claims?.P18?.[0]?.mainsnak?.datavalue?.value || entity?.claims?.P154?.[0]?.mainsnak?.datavalue?.value || '';
+  const commonsUrl = typeof p18 === 'string' && p18.trim()
+    ? `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(p18.trim().replace(/^File:/i, '').replace(/ /g, '_'))}?width=320`
+    : '';
+  const verifiedWiki = wikiThumb || altWikiThumb || '';
+  if (verifiedWiki) {
+    return { thumbUrl: verifiedWiki, fallbackThumbUrl: det?.thumbUrl || commonsUrl || '' };
+  }
+  if (det?.thumbUrl) {
+    return { thumbUrl: det.thumbUrl, fallbackThumbUrl: commonsUrl || '' };
+  }
+  if (commonsUrl) {
+    return { thumbUrl: commonsUrl, fallbackThumbUrl: '' };
+  }
+  return { thumbUrl: '', fallbackThumbUrl: '' };
+}
+
 export async function fetchRecentlyReleased({
   sparql,
   fetchJson,
@@ -983,7 +1037,46 @@ export async function fetchRecentlyReleased({
   const cleanGenres = Array.from(new Set((genreQids || []).map(q => String(q).trim()).filter(q => /^Q\d+$/.test(q)))).sort();
   const isCustomFilter = cleanClasses.length > 0 || cleanGenres.length > 0 || off > 0 || cap !== 50 || win.period !== 'feed';
   const keySuffix = `${cleanClasses.length ? `:c=${cleanClasses.join(',')}` : ''}${cleanGenres.length ? `:g=${cleanGenres.join(',')}` : ''}`;
-  const cacheKey = `home:rel:v8:${win.period}:${win.val || 'feed'}:${off}:${cap}${keySuffix}`;
+  const cacheKey = `home:rel:raw:v1:${win.period}:${win.val || 'feed'}:${off}:${cap}${keySuffix}`;
+
+  const deriveReleased = (raw) => {
+    const ents = raw.ents || {};
+    const wikiThumbs = raw.wikiThumbs || {};
+    const views30dMap = raw.views30d || {};
+    const altWikiThumbs = raw.altWikiThumbs || {};
+    const items = (raw.list || []).map(x => {
+      const e = ents[x.qid] || {};
+      const label = pickAnyLabel(e.labels, x.enTitle || x.qid);
+      const description = pickAnyLabel(e.descriptions, '');
+      const year = extractEntityYear(e) || (x.date ? x.date.slice(0, 4) : '');
+      const slug = buildEntitySlug(label, year);
+      const path = formatEntityPath(x.qid, { slug });
+      const views30d = views30dMap[x.enTitle] || 0;
+      const cov = deriveCardCover(e, wikiThumbs[x.enTitle] || '', altWikiThumbs[x.qid] || '');
+      return {
+        qid: x.qid,
+        label,
+        description,
+        path,
+        date: x.date,
+        type: x.type || '',
+        extent: extractExtentText(e),
+        genres: x.genres,
+        thumbUrl: cov.thumbUrl,
+        fallbackThumbUrl: cov.fallbackThumbUrl,
+        views30d,
+      };
+    });
+    return {
+      items,
+      window: raw.window || win,
+      nextOffset: off + items.length,
+      hasMore: Boolean(raw.hasMore),
+      classQids: raw.classQids || cleanClasses,
+      genreQids: raw.genreQids || cleanGenres,
+      _cachedAt: raw._cachedAt || Date.now(),
+    };
+  };
 
   const computeLive = async () => {
     const fromIso = `${win.startIso}T00:00:00Z`;
@@ -1086,8 +1179,7 @@ ORDER BY DESC(?maxDate) DESC(?item)`;
     ]);
     const thumbs = wikiMeta.thumbs || {};
     const views30dMap = wikiMeta.views30d || {};
-    // Fill any items missing enwiki thumbnails (e.g. dewiki/zhwiki/jawiki, Steam, Metahub, OpenLibrary, Commons)
-    // in a single batched pass (zero per-QID KV subrequest fan-out!).
+    // Fetch alternate *wiki thumbnails ONLY for items lacking an enwiki thumbnail (stored as raw upstream input).
     const missingEnts = {};
     for (const x of list) {
       if (!thumbs[x.enTitle] && ents[x.qid]) missingEnts[x.qid] = ents[x.qid];
@@ -1095,56 +1187,46 @@ ORDER BY DESC(?maxDate) DESC(?item)`;
     const extraCovers = Object.keys(missingEnts).length
       ? await resolveCoversBatch(missingEnts, { fetchJson, size: 'small', thumbWidth: 320 }).catch(() => ({}))
       : {};
+    const altWikiThumbs = {};
+    for (const [qid, cov] of Object.entries(extraCovers)) {
+      if (cov?.url && String(cov.source || '').endsWith('wiki')) {
+        altWikiThumbs[qid] = cov.url;
+      }
+    }
 
-    const items = list.map(x => {
-      const e = ents[x.qid] || {};
-      const label = pickAnyLabel(e.labels, x.enTitle || x.qid);
-      const description = pickAnyLabel(e.descriptions, '');
-      const year = extractEntityYear(e) || (x.date ? x.date.slice(0, 4) : '');
-      const slug = buildEntitySlug(label, year);
-      const path = formatEntityPath(x.qid, { slug });
-      const views30d = views30dMap[x.enTitle] || 0;
-      const wikiThumb = thumbs[x.enTitle] || '';
-      const extra = extraCovers[x.qid];
-      const primaryUrl = wikiThumb || extra?.url || '';
-      const fallbackUrl = !wikiThumb && extra?.fallbackUrl ? extra.fallbackUrl : '';
-      return {
-        qid: x.qid,
-        label,
-        description,
-        path,
-        date: x.date,
-        type: x.type || '',
-        extent: extractExtentText(e),
-        genres: x.genres,
-        thumbUrl: primaryUrl,
-        fallbackThumbUrl: fallbackUrl,
-        views30d,
-      };
-    });
-
-    const result = { items, window: win, nextOffset: off + items.length, hasMore, classQids: cleanClasses, genreQids: cleanGenres, _cachedAt: Date.now() };
-    if (sliceCache && items.length > 0) {
+    const rawSlice = {
+      list,
+      hasMore,
+      ents: compactEntitiesForCache(ents),
+      wikiThumbs: thumbs,
+      views30d: views30dMap,
+      altWikiThumbs,
+      window: win,
+      classQids: cleanClasses,
+      genreQids: cleanGenres,
+      _cachedAt: Date.now(),
+    };
+    if (sliceCache && list.length > 0) {
       // Strict KV discipline: only default unfiltered Home slice writes to durable KV;
-      // custom class filters / deep offsets use L1 caches.default ONLY (0 KV writes!).
-      await sliceCache.put(cacheKey, result, {
+      // stores ONLY raw upstream inputs so code/UI/cover-priority changes never invalidate KV!
+      await sliceCache.put(cacheKey, rawSlice, {
         l1TtlSec: win.isCurrent ? 1800 : 86400,
         kvTtlSec: isCustomFilter ? 0 : 7 * 86400,
         l1Only: isCustomFilter,
       });
     }
-    return result;
+    return deriveReleased(rawSlice);
   };
 
   if (sliceCache && !forceRefresh) {
     const { value, tier } = await sliceCache.get(cacheKey, { l1TtlSec: win.isCurrent ? 1800 : 86400 });
-    if (value && Array.isArray(value.items)) {
+    if (value && Array.isArray(value.list)) {
       const ageMs = value._cachedAt ? Date.now() - value._cachedAt : Infinity;
       const staleAfter = win.isCurrent ? 15 * 60_000 : 6 * 3600_000;
       if (ageMs > staleAfter && sliceCache.waitUntil) {
         sliceCache.waitUntil(computeLive().catch(() => {}));
       }
-      return { ...value, _cacheTier: tier };
+      return { ...deriveReleased(value), _cacheTier: tier };
     }
   }
 
@@ -1316,7 +1398,29 @@ export async function fetchWikipediaTrending({
 
   // Cache the raw unfiltered upstream slice per (period, val, poolCap) — immutable past periods live forever in KV!
   const poolCap = Math.max(cap, excl.size > 0 ? Math.min(60, cap + 16) : cap);
-  const cacheKey = `home:trend:v6:${initWin.period}:${initWin.val}:${poolCap}`;
+  const cacheKey = `home:trend:raw:v1:${initWin.period}:${initWin.val}:${poolCap}`;
+
+  const deriveTrending = (raw) => {
+    const ents = raw.ents || {};
+    const altWikiThumbs = raw.altWikiThumbs || {};
+    const hydrateList = (arr) => (arr || []).map((item) => {
+      const e = ents[item.qid] || {};
+      const cov = deriveCardCover(e, item.enWikiThumb || item.thumbUrl || '', altWikiThumbs[item.qid] || '');
+      return {
+        ...item,
+        description: pickAnyLabel(e.descriptions, item.description || ''),
+        extent: extractExtentText(e),
+        releaseDate: extractReleaseIso(e),
+        thumbUrl: cov.thumbUrl,
+        fallbackThumbUrl: cov.fallbackThumbUrl,
+      };
+    });
+    return {
+      ...raw,
+      creative: hydrateList(raw.creative),
+      all: hydrateList(raw.all),
+    };
+  };
 
   const applyExclude = (rawBlock) => {
     if (!excl.size) {
@@ -1465,31 +1569,25 @@ SELECT DISTINCT ?item ?p31Label ?gLabel ?isExcl WHERE {
     const missingTrendEnts = {};
     for (const list of [creative, all]) {
       for (const item of list) {
-        if (!item.thumbUrl && ents[item.qid]) missingTrendEnts[item.qid] = ents[item.qid];
+        item.enWikiThumb = item.thumbUrl || '';
+        if (!item.enWikiThumb && ents[item.qid]) missingTrendEnts[item.qid] = ents[item.qid];
       }
     }
     const extraTrendCovers = Object.keys(missingTrendEnts).length
       ? await resolveCoversBatch(missingTrendEnts, { fetchJson, size: 'small', thumbWidth: 320 }).catch(() => ({}))
       : {};
-    for (const list of [creative, all]) {
-      for (const item of list) {
-        const e = ents[item.qid];
-        if (!e) continue;
-        item.description = pickAnyLabel(e.descriptions, '');
-        item.extent = extractExtentText(e);
-        item.releaseDate = extractReleaseIso(e);
-        if (!item.thumbUrl && extraTrendCovers[item.qid]?.url) {
-          item.thumbUrl = extraTrendCovers[item.qid].url;
-          if (extraTrendCovers[item.qid].fallbackUrl) item.fallbackThumbUrl = extraTrendCovers[item.qid].fallbackUrl;
-        }
-      }
+    const altWikiThumbs = {};
+    for (const [qid, cov] of Object.entries(extraTrendCovers)) {
+      if (cov?.url && String(cov.source || '').endsWith('wiki')) altWikiThumbs[qid] = cov.url;
     }
 
-    const rawResult = {
+    const rawSlice = {
       window: win,
       date: win.val,
       creative,
       all,
+      ents: compactEntitiesForCache(ents),
+      altWikiThumbs,
       sinceLabel: shortPeriodLabel(win),
       limit: poolCap,
       scanSpan,
@@ -1500,12 +1598,12 @@ SELECT DISTINCT ?item ?p31Label ?gLabel ?isExcl WHERE {
       _cachedAt: Date.now(),
     };
     if (sliceCache && off === 0 && (creative.length > 0 || all.length > 0)) {
-      // Past completed periods are 100% immutable -> cache forever in KV (no expirationTtl)!
+      // Past completed periods are 100% immutable -> cache forever in KV (raw inputs only)!
       const kvTtlSec = win.isCurrent ? 7 * 86400 : null;
       const l1TtlSec = win.isCurrent ? 1800 : 2592000;
-      await sliceCache.put(cacheKey, rawResult, { l1TtlSec, kvTtlSec });
+      await sliceCache.put(cacheKey, rawSlice, { l1TtlSec, kvTtlSec });
     }
-    return rawResult;
+    return deriveTrending(rawSlice);
   };
 
   if (sliceCache && off === 0 && !(forceRefresh && initWin.isCurrent)) {
@@ -1516,7 +1614,7 @@ SELECT DISTINCT ?item ?p31Label ?gLabel ?isExcl WHERE {
         const ageMs = value._cachedAt ? Date.now() - value._cachedAt : Infinity;
         if (ageMs > 15 * 60_000) sliceCache.waitUntil(computeLive().catch(() => {}));
       }
-      return { ...applyExclude(value), _cacheTier: tier };
+      return { ...applyExclude(deriveTrending(value)), _cacheTier: tier };
     }
   }
 

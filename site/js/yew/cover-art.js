@@ -580,20 +580,37 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
   // ALL alternate *wiki languages for items still missing a verified Wikipedia image (ZERO arbitrary caps!)
   // Sorted by coverage count so the highest-yield languages run first in parallel waves.
   const otherLangMaps = new Map(); // lang -> Map<title, qid[]>
+  const sitelinkCountByQid = new Map();
   for (const [qid, ent] of remaining) {
     if (wikiThumbByQid.has(qid)) continue;
+    const altLinks = [];
     for (const [siteKey, sl] of Object.entries(ent.sitelinks || {})) {
       if (siteKey === 'enwiki' || !siteKey.endsWith('wiki') || siteKey === 'commonswiki') continue;
       const lang = siteKey.slice(0, -4).replace(/_/g, '-');
       if (!/^[a-z-]{2,12}$/.test(lang) || !sl?.title) continue;
+      altLinks.push([lang, sl.title]);
+    }
+    sitelinkCountByQid.set(qid, altLinks.length || 999);
+    for (const [lang, title] of altLinks) {
       if (!otherLangMaps.has(lang)) otherLangMaps.set(lang, new Map());
       const m = otherLangMaps.get(lang);
-      if (!m.has(sl.title)) m.set(sl.title, []);
-      m.get(sl.title).push(qid);
+      if (!m.has(title)) m.set(title, []);
+      m.get(title).push(qid);
     }
   }
   if (otherLangMaps.size) {
-    const sortedLangs = Array.from(otherLangMaps.entries()).sort((a, b) => b[1].size - a[1].size);
+    const minRarity = (m) => {
+      let best = 999;
+      for (const qids of m.values()) {
+        for (const q of qids) {
+          const c = sitelinkCountByQid.get(q) || 999;
+          if (c < best) best = c;
+        }
+      }
+      return best;
+    };
+    const sortedLangs = Array.from(otherLangMaps.entries())
+      .sort((a, b) => (b[1].size - a[1].size) || (minRarity(a[1]) - minRarity(b[1])));
     for (let i = 0; i < sortedLangs.length; i += 6) {
       const wave = sortedLangs.slice(i, i + 6).map(([lang, m]) => {
         // Prune QIDs that already resolved in an earlier wave
