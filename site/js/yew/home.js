@@ -1884,8 +1884,9 @@ export function renderHomeCardHtml(item, { badgeText = '', badgeSubText = '', sc
     : ` onerror="${onErr}"`;
   const loadingAttr = eager ? 'eager' : 'lazy';
   const hideTypoInitially = Boolean(item.thumbUrl && item.thumbVerified !== false);
+  const unverifiedAttrs = hideTypoInitially ? '' : ' style="opacity:0;" onload="this.style.opacity=\'\'"';
   const posterInner = item.thumbUrl
-    ? `${typoCoverHtml(hideTypoInitially)}<img src="${escHtml(item.thumbUrl)}" alt="${escHtml(item.label)}" loading="${loadingAttr}"${fbAttr}>`
+    ? `${typoCoverHtml(hideTypoInitially)}<img src="${escHtml(item.thumbUrl)}" alt="${hideTypoInitially ? escHtml(item.label) : ''}" loading="${loadingAttr}"${unverifiedAttrs}${fbAttr}>`
     : typoCoverHtml(false);
 
   const viewAttrs = item.views
