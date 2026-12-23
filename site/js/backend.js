@@ -79,6 +79,34 @@ async function loadBackendData() {
   }
   window.currentLogin = login;
 
+  // Fast path: read authoritative merged snapshot from SharedWorker (0 LightningFS reads in tab!)
+  const rc = window.yew?.repoClient;
+  if (rc) {
+    if (!rc.isSharedWorkerReady()) {
+      await rc.initRepoClient().catch(() => false);
+    }
+    if (rc.isSharedWorkerReady()) {
+      try {
+        const res = await rc.getWorkerState();
+        if (res && res.data) {
+          backendData = res.data;
+          window.backendData = backendData;
+          window._lastBackendLoadError = res.loadError || null;
+          window._backendLoadState = 'done';
+          const itemCount = Object.keys(backendData?.media || {}).length;
+          const repoCount = (res.mountedRepos || []).length;
+          window.yew?.debug?.recordSlot?.('backend', {
+            status: res.loadError ? 'degraded' : 'ok',
+            detail: `worker rev=${res.rev} · ${repoCount} repos · ${itemCount} items`,
+          });
+          return backendData;
+        }
+      } catch (err) {
+        console.warn('SharedWorker getWorkerState failed, falling back to in-tab read:', err);
+      }
+    }
+  }
+
   const repos = window.gitSync?.getMountedRepos?.() || [];
   const repoDocs = [];
   const loadErrors = [];
@@ -249,6 +277,10 @@ async function recordViewedEntity(qid, title, description) {
   if (backendData?.media?.[key]?.meta?.title) return false;
   const def = getDefaultWriteRepo();
   if (!def) return false;
+  if (window.yew?.repoClient?.isSharedWorkerReady?.()) {
+    const res = await window.yew.repoClient.dispatchIntent('recordViewed', { repoSlug: def.slug, qid, title, description });
+    return Boolean(res?.changed);
+  }
   return mutateRepo(def.slug, (doc) => {
     if (doc.media[key]?.meta?.title) return false;
     ensureMediaEntryIn(doc, qid);
@@ -262,6 +294,17 @@ async function addNewConsumption(qid, note, repoSlug = null) {
   const target = (repoSlug ? gitSync.getMountedRepo(repoSlug) : null) || getDefaultWriteRepo();
   if (!target) throw new Error('No writable content repository mounted');
   setLastWriteRepo(target.slug);
+  if (window.yew?.repoClient?.isSharedWorkerReady?.()) {
+    const ent = window.currentEntity?.id === qid ? window.currentEntity : null;
+    const meta = ent ? {
+      title: ent.labels?.en?.value || qid,
+      description: ent.descriptions?.en?.value || '',
+    } : null;
+    await window.yew.repoClient.dispatchIntent('addConsumption', { repoSlug: target.slug, qid, note: note || '', meta });
+    await loadBackendData();
+    document.dispatchEvent(new Event('backendUpdated'));
+    return;
+  }
   await mutateRepo(target.slug, (doc, _repo, author) => {
     const key = ensureMediaEntryIn(doc, qid);
     const entry = {
@@ -276,11 +319,31 @@ async function addNewConsumption(qid, note, repoSlug = null) {
   }, 'Added new consumption for ' + qid);
 }
 
-async function removeConsumption(qid, rawIndex, repoSlug = null) {
+async function removeConsumption(qid, rawIndex, repoSlug = null, match = null) {
+  if (window.yew?.repoClient?.isSharedWorkerReady?.()) {
+    await window.yew.repoClient.dispatchIntent('removeConsumption', {
+      repoSlug,
+      qid,
+      rawIndex,
+      when: match?.when || '',
+      note: match?.note || '',
+      by: match?.by || '',
+    });
+    await loadBackendData();
+    document.dispatchEvent(new Event('backendUpdated'));
+    return;
+  }
   await mutateRepo(repoSlug, (doc) => {
     const key = 'http://www.wikidata.org/entity/' + qid;
-    if (!doc.media?.[key]?.consumptions || rawIndex < 0 || rawIndex >= doc.media[key].consumptions.length) return false;
-    doc.media[key].consumptions.splice(rawIndex, 1);
+    const arr = doc.media?.[key]?.consumptions;
+    if (!Array.isArray(arr)) return false;
+    let idx = rawIndex;
+    if (match?.when) {
+      const exact = arr.findIndex(e => e?.when === match.when && String(e?.note || '') === String(match.note || ''));
+      if (exact !== -1) idx = exact;
+    }
+    if (idx < 0 || idx >= arr.length) return false;
+    arr.splice(idx, 1);
     sanitizeMediaRecordIn(doc, qid);
     return true;
   }, 'Removed consumption #' + rawIndex + ' for ' + qid);
@@ -289,6 +352,17 @@ async function removeConsumption(qid, rawIndex, repoSlug = null) {
 async function addNewQueueVote(qid, queueName, note, repoSlug = null) {
   const target = (repoSlug ? gitSync.getMountedRepo(repoSlug) : null) || getDefaultWriteRepo();
   if (!target) throw new Error('No writable content repository mounted');
+  if (window.yew?.repoClient?.isSharedWorkerReady?.()) {
+    const ent = window.currentEntity?.id === qid ? window.currentEntity : null;
+    const meta = ent ? {
+      title: ent.labels?.en?.value || qid,
+      description: ent.descriptions?.en?.value || '',
+    } : null;
+    await window.yew.repoClient.dispatchIntent('addQueueVote', { repoSlug: target.slug, qid, queueName, note: note || '', meta });
+    await loadBackendData();
+    document.dispatchEvent(new Event('backendUpdated'));
+    return;
+  }
   await mutateRepo(target.slug, (doc, _repo, author) => {
     const key = ensureMediaEntryIn(doc, qid);
     if (!doc.media[key]['queue-votes'][queueName]) {
@@ -305,12 +379,32 @@ async function addNewQueueVote(qid, queueName, note, repoSlug = null) {
   }, 'Added new queue vote (' + queueName + ') for ' + qid);
 }
 
-async function removeQueueVote(qid, queueName, rawIndex, repoSlug = null) {
+async function removeQueueVote(qid, queueName, rawIndex, repoSlug = null, match = null) {
+  if (window.yew?.repoClient?.isSharedWorkerReady?.()) {
+    await window.yew.repoClient.dispatchIntent('removeQueueVote', {
+      repoSlug,
+      qid,
+      queueName,
+      rawIndex,
+      when: match?.when || '',
+      note: match?.note || '',
+      by: match?.by || '',
+    });
+    await loadBackendData();
+    document.dispatchEvent(new Event('backendUpdated'));
+    return;
+  }
   await mutateRepo(repoSlug, (doc) => {
     const key = 'http://www.wikidata.org/entity/' + qid;
     const arr = doc.media?.[key]?.['queue-votes']?.[queueName];
-    if (!Array.isArray(arr) || rawIndex < 0 || rawIndex >= arr.length) return false;
-    arr.splice(rawIndex, 1);
+    if (!Array.isArray(arr)) return false;
+    let idx = rawIndex;
+    if (match?.when) {
+      const exact = arr.findIndex(e => e?.when === match.when && String(e?.note || '') === String(match.note || ''));
+      if (exact !== -1) idx = exact;
+    }
+    if (idx < 0 || idx >= arr.length) return false;
+    arr.splice(idx, 1);
     sanitizeMediaRecordIn(doc, qid);
     return true;
   }, 'Removed queue vote #' + rawIndex + ' from (' + queueName + ') for ' + qid);
@@ -319,6 +413,12 @@ async function removeQueueVote(qid, queueName, rawIndex, repoSlug = null) {
 async function addNewQueue(queueName, repoSlug = null) {
   const clean = (queueName || '').trim();
   if (!clean) return;
+  if (window.yew?.repoClient?.isSharedWorkerReady?.()) {
+    await window.yew.repoClient.dispatchIntent('addQueue', { repoSlug, queueName: clean });
+    await loadBackendData();
+    document.dispatchEvent(new Event('backendUpdated'));
+    return;
+  }
   await mutateRepo(repoSlug, (doc) => {
     if (!doc.meta) doc.meta = { queues: [] };
     if (!Array.isArray(doc.meta.queues)) doc.meta.queues = [];
@@ -536,7 +636,7 @@ function renderBackendDetails(qid) {
         ? `<span class="small-id">read-only</span>`
         : `<span class="delete-guard">
              <input type="checkbox" class="delete-unlock" title="Check to unlock delete">
-             <button type="button" class="deleteConsumptionBtn delete-confirm-btn" data-repo="${escapeHtmlAttr(consumption._repo || '')}" data-index="${rawIdx}" disabled>Delete</button>
+             <button type="button" class="deleteConsumptionBtn delete-confirm-btn" data-repo="${escapeHtmlAttr(consumption._repo || '')}" data-index="${rawIdx}" data-when="${escapeHtmlAttr(consumption.when || '')}" data-note="${escapeHtmlAttr(consumption.note || '')}" data-by="${escapeHtmlAttr(consumption.by || '')}" disabled>Delete</button>
            </span>`;
       html += `<tr class="consumptionRow">
                  <td class="consumption-date-cell"><span class="pill-consumed" title="${escapeHtmlAttr(longDate)}">${aligned}</span>${renderBadges(consumption)}</td>
@@ -576,7 +676,7 @@ function renderBackendDetails(qid) {
             ? `<span class="small-id">read-only</span>`
             : `<span class="delete-guard">
                  <input type="checkbox" class="delete-unlock" title="Check to unlock delete">
-                 <button type="button" class="deleteQueueVoteBtn delete-confirm-btn" data-repo="${escapeHtmlAttr(vote._repo || '')}" data-queue="${escapeHtmlAttr(queueName)}" data-index="${rawIdx}" disabled>Delete</button>
+                 <button type="button" class="deleteQueueVoteBtn delete-confirm-btn" data-repo="${escapeHtmlAttr(vote._repo || '')}" data-queue="${escapeHtmlAttr(queueName)}" data-index="${rawIdx}" data-when="${escapeHtmlAttr(vote.when || '')}" data-note="${escapeHtmlAttr(vote.note || '')}" data-by="${escapeHtmlAttr(vote.by || '')}" disabled>Delete</button>
                </span>`;
           html += `<tr class="queueVoteRow">
                      <td class="consumption-date-cell"><span class="pill-queued" title="${escapeHtmlAttr(longDate)}">${aligned}</span>${renderBadges(vote)}</td>
@@ -637,11 +737,16 @@ function attachAddEntryHandlers(qid) {
     btn.addEventListener('click', async function() {
       const index = parseInt(this.getAttribute('data-index'), 10);
       const repoSlug = this.getAttribute('data-repo') || null;
+      const match = {
+        when: this.getAttribute('data-when') || '',
+        note: this.getAttribute('data-note') || '',
+        by: this.getAttribute('data-by') || '',
+      };
       const row = this.closest('tr');
       row.innerHTML = `<td colspan="3"><em>Removing consumption: committing…</em></td>`;
       try {
-        await removeConsumption(qid, index, repoSlug);
-        updateGitSyncStatus('Consumption removed and synced.', false, 'green');
+        await removeConsumption(qid, index, repoSlug, match);
+        updateGitSyncStatus('Consumption removed.', false, 'green');
         window.refreshEntity(qid);
       } catch (e) {
         console.error(e);
@@ -717,11 +822,16 @@ function attachAddEntryHandlers(qid) {
       const queueName = this.getAttribute('data-queue');
       const index = parseInt(this.getAttribute('data-index'), 10);
       const repoSlug = this.getAttribute('data-repo') || null;
+      const match = {
+        when: this.getAttribute('data-when') || '',
+        note: this.getAttribute('data-note') || '',
+        by: this.getAttribute('data-by') || '',
+      };
       const row = this.closest('tr');
       row.innerHTML = `<td colspan="3"><em>Removing queue vote: committing…</em></td>`;
       try {
-        await removeQueueVote(qid, queueName, index, repoSlug);
-        updateGitSyncStatus('Queue vote removed and synced.', false, 'green');
+        await removeQueueVote(qid, queueName, index, repoSlug, match);
+        updateGitSyncStatus('Queue vote removed.', false, 'green');
         window.refreshEntity(qid);
       } catch (e) {
         console.error(e);

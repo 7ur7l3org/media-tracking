@@ -745,10 +745,30 @@ async function getRootImports(login) {
   return [];
 }
 
-async function syncAllRepos() {
+async function syncAllRepos(opts = {}) {
   const login = typeof getLogin === 'function' ? await getLogin() : window.currentLogin;
   if (!login || !login.token) return [];
   window.currentLogin = login;
+
+  // Delegate to SharedWorker coordinator when active (coalesces sync across all 100+ open tabs!)
+  const rc = window.yew?.repoClient;
+  if (rc) {
+    if (!rc.isSharedWorkerReady()) {
+      await rc.initRepoClient().catch(() => false);
+    }
+    if (rc.isSharedWorkerReady()) {
+      await rc.pushConfigUpdate();
+      const res = await rc.syncAll({ force: Boolean(opts?.force) });
+      if (Array.isArray(res?.repos) && res.repos.length > 0) {
+        saveMountedReposCache(res.repos);
+      }
+      if (typeof loadBackendData === 'function') {
+        await loadBackendData();
+        document.dispatchEvent(new Event('backendUpdated'));
+      }
+      return res?.repos || [];
+    }
+  }
 
   updateGitSyncStatus('resolving repos…');
   const rootImports = await getRootImports(login);

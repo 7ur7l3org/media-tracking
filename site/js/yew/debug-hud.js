@@ -235,6 +235,10 @@ export function initDebugHud({ sparql, onEvent = null }) {
     lines.push(`pipe: mode=${pipeMode} · wisp=${wispUrl} · tvdb=${tvdbKeySet ? (tvdbDisabled ? 'disabled' : 'on') : 'none'}`);
 
     // Backend & Repos
+    const wInfo = window.yew?.repoClient?.getWorkerInfo?.();
+    if (wInfo) {
+      lines.push(`worker: ${wInfo.mode}${wInfo.active ? ` · tabs=${wInfo.tabCount} · rev=${wInfo.rev}` : ''}${wInfo.error ? ` · note=${wInfo.error}` : ''}`);
+    }
     const mediaCount = Object.keys(window.backendData?.media || {}).length;
     const queueCount = (window.backendData?.meta?.queues || []).length;
     lines.push(`backend: state=${window._backendLoadState || '-'} · media=${mediaCount} · queues=${queueCount}${window._lastBackendLoadError ? ` · ERR=${window._lastBackendLoadError}` : ''}`);

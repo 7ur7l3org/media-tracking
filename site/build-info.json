@@ -1,8 +1,8 @@
 {
-  "commit": "fa81cf9",
-  "time": "2026-12-22 22:18",
-  "timestamp": 1798003099733,
-  "fingerprint": "e72e99b6",
+  "commit": "4c25034",
+  "time": "2026-12-22 22:29",
+  "timestamp": 1798003775037,
+  "fingerprint": "7ea43801",
   "files": [
     "js/auth.js",
     "js/backend.js",
@@ -24,6 +24,8 @@
     "js/yew/home.js",
     "js/yew/magic.js",
     "js/yew/render.js",
+    "js/yew/repo-client.js",
+    "js/yew/repo-worker.js",
     "js/yew/repos.js",
     "js/yew/router.js",
     "js/yew/settings-sync.js",

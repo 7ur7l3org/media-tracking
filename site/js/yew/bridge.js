@@ -13,6 +13,7 @@ import * as settingsSync from './settings-sync.js';
 import * as repos from './repos.js';
 import * as router from './router.js';
 import * as render from './render.js';
+import * as repoClient from './repo-client.js';
 import { createMagicResolver, classifyMagicQuery, normalizeMagicInput } from './magic.js';
 
 function createIndexedDBSwrCache({ freshMs, maxStaleMs }) {
@@ -174,6 +175,7 @@ window.yew = {
   githubAuth,
   settingsSync,
   repos,
+  repoClient,
   router,
   render,
   magic,
@@ -181,3 +183,10 @@ window.yew = {
   normalizeMagicInput,
   nukeAllCaches,
 };
+
+// Boot SharedWorker repo coordinator automatically when signed in
+try {
+  if (typeof window !== 'undefined' && localStorage.getItem('ueue.hasLogin') === '1') {
+    repoClient.initRepoClient();
+  }
+} catch {}
