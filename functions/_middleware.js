@@ -7,6 +7,7 @@ import { createSparqlClient } from '../site/js/yew/sparql.js';
 import { createHierarchyService } from '../site/js/yew/hierarchy.js';
 import { createMagicResolver } from '../site/js/yew/magic.js';
 import { createEdgeStore } from './lib/edge-store.js';
+import { loadDeadCoverUrls } from './lib/cover-dead.js';
 import { onRequest as handleWisp } from './api/wisp.js';
 import {
   parseRoute,
@@ -261,9 +262,10 @@ export async function onRequest(context) {
 
     // Stream HTML progressively while every upstream slice (Releases, Trending periods, Newly Added)
     // is independently cached in L1 + durable KV! Warm slices resolve in ~15-50ms; cold slices stream cleanly.
-    const [shellRes, buildInfo] = await Promise.all([
+    const [shellRes, buildInfo, deadUrls] = await Promise.all([
       fetchIndexShell(context, url),
       getBuildInfo(context, url),
+      loadDeadCoverUrls(store),
     ]);
     const shellRaw = await shellRes.text();
     const { transport, sparql } = makeServices();
@@ -280,10 +282,10 @@ export async function onRequest(context) {
       .then(t => buildOntologySummaryFromFullTree(t, { maxRoots: 24, selectedQids: relGenres }))
       .catch(() => ({ roots: [], byId: {}, expandedIds: [], totalNodes: 0, rootCount: 0 }));
     const pReleased = fetchRecentlyReleased({
-      sparql, fetchJson, period: relPeriod, val: relVal, limit: relLimit, classQids: relClasses, genreQids: relGenres, sliceCache, forceRefresh,
+      sparql, fetchJson, period: relPeriod, val: relVal, limit: relLimit, classQids: relClasses, genreQids: relGenres, sliceCache, forceRefresh, deadUrls,
     }).catch(() => ({ items: [], window: resolveCalendarWindow(relPeriod, relVal), nextOffset: 0, hasMore: false, classQids: relClasses, genreQids: relGenres }));
     const pTrending = fetchWikipediaTrendingTimeline({
-      sparql, fetchJson, period: trendPeriod, val: trendVal, limit: trendLimit, count: 2, sliceCache, forceRefresh,
+      sparql, fetchJson, period: trendPeriod, val: trendVal, limit: trendLimit, count: 2, sliceCache, forceRefresh, deadUrls,
     }).catch(() => ({ period: trendPeriod, limit: trendLimit, blocks: [], nextVal: '', nextLabel: '', creative: [], all: [] }));
     const pNew = fetchNewlyAdded({
       sparql, fetchJson, beforeTs: newBefore, sliceCache, forceRefresh: forceRefresh || refreshNewOnly,

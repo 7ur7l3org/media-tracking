@@ -1008,6 +1008,7 @@ export async function fetchRecentlyReleased({
   genreQids = [],
   sliceCache = null,
   forceRefresh = false,
+  deadUrls = null,
 } = {}) {
   const win = resolveCalendarWindow(period, val);
   if (!sparql?.select) return { items: [], window: win, nextOffset: 0, hasMore: false, classQids: [], genreQids: [] };
@@ -1033,7 +1034,7 @@ export async function fetchRecentlyReleased({
       const slug = buildEntitySlug(label, year);
       const path = formatEntityPath(x.qid, { slug });
       const views30d = views30dMap[x.enTitle] || 0;
-      const cov = pickCoverFromSources({ entity: e, wiki: wikiThumbs[x.enTitle] || altWikiThumbs[x.qid] || '', thumbWidth: 320, size: 'small' });
+      const cov = pickCoverFromSources({ entity: e, wiki: wikiThumbs[x.enTitle] || altWikiThumbs[x.qid] || '', thumbWidth: 320, size: 'small', deadUrls });
       return {
         qid: x.qid,
         label,
@@ -1369,6 +1370,7 @@ export async function fetchWikipediaTrending({
   excludeQids = null,
   sliceCache = null,
   forceRefresh = false,
+  deadUrls = null,
 } = {}) {
   const cap = Math.max(8, Math.min(100, Number(limit) || 12));
   const off = Math.max(0, Number(offset) || 0);
@@ -1386,7 +1388,7 @@ export async function fetchWikipediaTrending({
     const altWikiThumbs = raw.altWikiThumbs || {};
     const hydrateList = (arr) => (arr || []).map((item) => {
       const e = ents[item.qid] || {};
-      const cov = pickCoverFromSources({ entity: e, wiki: item.enWikiThumb || item.thumbUrl || altWikiThumbs[item.qid] || '', thumbWidth: 320, size: 'small' });
+      const cov = pickCoverFromSources({ entity: e, wiki: item.enWikiThumb || item.thumbUrl || altWikiThumbs[item.qid] || '', thumbWidth: 320, size: 'small', deadUrls });
       return {
         ...item,
         description: pickAnyLabel(e.descriptions, item.description || ''),
@@ -1619,6 +1621,7 @@ export async function fetchWikipediaTrendingTimeline({
   excludeQids = null,
   sliceCache = null,
   forceRefresh = false,
+  deadUrls = null,
 } = {}) {
   const yesterdayIso = new Date(Date.now() - 86400_000).toISOString().slice(0, 10);
   const p = (period === 'day' || period === 'week' || period === 'month' || period === 'quarter' || period === 'year') ? period : 'month';
@@ -1640,6 +1643,7 @@ export async function fetchWikipediaTrendingTimeline({
       excludeQids: idx === 0 ? excludeQids : null,
       sliceCache,
       forceRefresh,
+      deadUrls,
     }).catch(() => ({
       window: w,
       date: w.val,
@@ -1874,9 +1878,10 @@ export function renderHomeCardHtml(item, { badgeText = '', badgeSubText = '', sc
         <span class="home-typo-title">${escHtml(item.label)}</span>
         ${item.description ? `<span class="home-typo-desc">${escHtml(item.description)}</span>` : ''}
       </div>`;
+  const recDead = `(window.__ueueDeadImgs=window.__ueueDeadImgs||[]).push(this.currentSrc||this.src);`;
   const onErr = item.fallbackThumbUrl
-    ? `if(this.dataset.fb){this.src=this.dataset.fb;delete this.dataset.fb;}else{var p=this.previousElementSibling;this.remove();if(p)p.style.display='';}`
-    : `var p=this.previousElementSibling;this.remove();if(p)p.style.display='';`;
+    ? `${recDead}if(this.dataset.fb){this.src=this.dataset.fb;delete this.dataset.fb;}else{var p=this.previousElementSibling;this.remove();if(p)p.style.display='';}`
+    : `${recDead}var p=this.previousElementSibling;this.remove();if(p)p.style.display='';`;
   const fbAttr = item.fallbackThumbUrl
     ? ` data-fb="${escHtml(item.fallbackThumbUrl)}" onerror="${onErr}"`
     : ` onerror="${onErr}"`;

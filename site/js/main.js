@@ -388,9 +388,29 @@ async function navigateFromUrl() {
       syncSlot.appendChild(syncEl);
     }
 
+    // Report any 404 cover URLs (collected during HTML parse or late onerror) to /api/yew/cover-dead
+    // so Cloudflare verifies with HEAD and skips them at SSR time on future loads (zero broken-icon flash).
+    const flushDeadCoverReports = () => {
+      try {
+        const queued = Array.isArray(window.__ueueDeadImgs) ? window.__ueueDeadImgs.splice(0) : [];
+        if (!queued.length) return;
+        const reported = window.__ueueReportedDeadImgs || (window.__ueueReportedDeadImgs = new Set());
+        const fresh = Array.from(new Set(queued)).filter(u => u && /^https:\/\//i.test(u) && !reported.has(u));
+        if (!fresh.length) return;
+        fresh.forEach(u => reported.add(u));
+        fetch('/api/yew/cover-dead', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ urls: fresh }),
+          keepalive: true,
+        }).catch(() => {});
+      } catch {}
+    };
+
     // Track Home card image load / error / fallback-swap timings for Copy ALL Diagnostics
     const attachHomeImgDiag = () => {
       try {
+        flushDeadCoverReports();
         const imgDiag = { total: 0, loaded: 0, errored: 0, events: [] };
         window._homeImgDiag = imgDiag;
         const imgs = Array.from(homeEl.querySelectorAll('.home-card[data-qid] .home-card-poster img'));
@@ -419,9 +439,14 @@ async function navigateFromUrl() {
             else { imgDiag.errored++; record('complete-err'); }
           } else {
             img.addEventListener('load', () => { imgDiag.loaded++; record('load'); });
-            img.addEventListener('error', () => { imgDiag.errored++; record('error'); });
+            img.addEventListener('error', () => {
+              imgDiag.errored++;
+              record('error');
+              setTimeout(flushDeadCoverReports, 150);
+            });
           }
         }
+        setTimeout(flushDeadCoverReports, 500);
       } catch {}
     };
     if (document.readyState === 'loading') {

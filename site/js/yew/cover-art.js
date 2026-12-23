@@ -30,32 +30,37 @@ function firstStringClaim(entity, pid) {
  * SINGLE authoritative cover-priority selector used by Entity pages, Search (/api/yew/covers), and Home (home.js).
  * Priority: Deterministic (Metahub/Steam/CAA/OL) -> Wikipedia (enwiki / *wiki) -> Commons (P18/P154).
  */
-export function pickCoverFromSources({ entity, wiki = null, det = undefined, thumbWidth = 320, size = 'small' } = {}) {
+export function pickCoverFromSources({ entity, wiki = null, det = undefined, thumbWidth = 320, size = 'small', deadUrls = null } = {}) {
+  const isDead = (u) => Boolean(u && deadUrls?.has?.(u));
   const resolvedDet = det !== undefined ? det : getDeterministicCoverFromClaims(entity, { size });
   const p18 = firstStringClaim(entity, 'P18') || firstStringClaim(entity, 'P154');
   const commonsUrl = p18 ? commonsFileUrl(p18, thumbWidth) : '';
   const wikiUrl = typeof wiki === 'string' ? wiki : (wiki?.url || wiki?.thumbUrl || '');
   const wikiSource = typeof wiki === 'string' ? 'wiki' : (wiki?.source || 'wiki');
 
-  if (resolvedDet?.thumbUrl) {
+  const detUrl = (resolvedDet?.thumbUrl && !isDead(resolvedDet.thumbUrl)) ? resolvedDet.thumbUrl : '';
+  const liveWikiUrl = (wikiUrl && !isDead(wikiUrl)) ? wikiUrl : '';
+  const liveCommonsUrl = (commonsUrl && !isDead(commonsUrl)) ? commonsUrl : '';
+
+  if (detUrl) {
     return {
-      url: resolvedDet.thumbUrl,
-      fallbackUrl: wikiUrl || commonsUrl || '',
-      fallbackSource: wikiUrl ? wikiSource : (commonsUrl ? 'commons' : ''),
+      url: detUrl,
+      fallbackUrl: liveWikiUrl || liveCommonsUrl || '',
+      fallbackSource: liveWikiUrl ? wikiSource : (liveCommonsUrl ? 'commons' : ''),
       source: resolvedDet.source,
     };
   }
-  if (wikiUrl) {
+  if (liveWikiUrl) {
     return {
-      url: wikiUrl,
-      fallbackUrl: commonsUrl || '',
-      fallbackSource: commonsUrl ? 'commons' : '',
+      url: liveWikiUrl,
+      fallbackUrl: liveCommonsUrl || '',
+      fallbackSource: liveCommonsUrl ? 'commons' : '',
       source: wikiSource,
     };
   }
-  if (commonsUrl) {
+  if (liveCommonsUrl) {
     return {
-      url: commonsUrl,
+      url: liveCommonsUrl,
       fallbackUrl: '',
       fallbackSource: '',
       source: 'commons',
@@ -469,7 +474,7 @@ export async function resolvePublicCover(entity, { transport } = {}) {
  *   4. Wikimedia Commons P18 / P154 — 0 HTTP calls
  * Returns: { [qid]: { url, fallbackUrl?, source } }
  */
-export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, coverCache = null, size = 'small', thumbWidth = 240 } = {}) {
+export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, coverCache = null, size = 'small', thumbWidth = 240, deadUrls = null } = {}) {
   const covers = {};
   const entries = Object.entries(entitiesByQid || {}).filter(([, e]) => e && e.missing === undefined);
   if (!entries.length) return covers;
@@ -621,6 +626,7 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
       det: detByQid.get(qid) || null,
       thumbWidth,
       size,
+      deadUrls,
     });
     if (picked.url) {
       covers[qid] = {

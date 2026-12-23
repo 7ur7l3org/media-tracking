@@ -7,6 +7,7 @@
 import { createTransport } from '../../../site/js/yew/transport.js';
 import { createSparqlClient } from '../../../site/js/yew/sparql.js';
 import { createEdgeStore } from '../../lib/edge-store.js';
+import { loadDeadCoverUrls } from '../../lib/cover-dead.js';
 import {
   fetchRecentlyReleased,
   fetchFullOntologyTree,
@@ -62,7 +63,8 @@ export async function onRequestGet(context) {
         : [];
       const classQids = parseQids(rawClasses);
       const genreQids = parseQids(rawGenres);
-      const res = await fetchRecentlyReleased({ sparql, fetchJson, period, val, offset, limit: cap, classQids, genreQids, sliceCache });
+      const deadUrls = await loadDeadCoverUrls(store);
+      const res = await fetchRecentlyReleased({ sparql, fetchJson, period, val, offset, limit: cap, classQids, genreQids, sliceCache, deadUrls });
       const { html, lastMonth, bucketMode: usedMode } = renderReleaseCardsWithMonthDividers(res.items || [], { timeZone, prevMonth, bucketMode });
       const ttl = res.window?.isCurrent ? 900 : 21600;
       return Response.json({
@@ -124,7 +126,8 @@ export async function onRequestGet(context) {
       const excludeQids = rawExcl
         ? new Set(rawExcl.split(',').map(s => s.trim()).filter(s => /^Q\d+$/.test(s)).slice(0, 250))
         : null;
-      const timeline = await fetchWikipediaTrendingTimeline({ sparql, fetchJson, period, val, limit: cap, count, excludeQids, sliceCache });
+      const deadUrls = await loadDeadCoverUrls(store);
+      const timeline = await fetchWikipediaTrendingTimeline({ sparql, fetchJson, period, val, limit: cap, count, excludeQids, sliceCache, deadUrls });
       const blocksHtml = (timeline.blocks || []).map(b => renderTrendingBlockHtml(b, { trendingScope: scope, timeZone })).join('');
       const isCurrentAny = (timeline.blocks || []).some(b => b?.window?.isCurrent);
       const ttl = isCurrentAny ? 900 : 2592000;
