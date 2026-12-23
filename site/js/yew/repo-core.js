@@ -803,13 +803,42 @@ export function createRepoCore({
     return err?.code === 'NotFoundError' || /Could not find [0-9a-f]{40}/i.test(err?.message || '');
   }
 
+  async function isWorktreeDirtyFast(repoDesc) {
+    if (repoDesc.mode === 'ro') return { dirty: false, reason: 'ro' };
+    const dir = getRepoDir(repoDesc);
+    try {
+      await pfs.stat(`${dir}/.ueue-dirty`);
+      return { dirty: true, reason: 'dirty-marker' };
+    } catch {}
+    const fileName = repoDesc.file || 'ueue-media-tracking.json';
+    try {
+      const [fStat, idxStat] = await Promise.all([
+        pfs.stat(`${dir}/${fileName}`),
+        pfs.stat(`${dir}/.git/index`),
+      ]);
+      if ((fStat.mtimeMs || 0) > (idxStat.mtimeMs || 0)) {
+        return { dirty: true, reason: `mtime(${fStat.mtimeMs}>${idxStat.mtimeMs})` };
+      }
+      return { dirty: false, reason: 'clean-mtime' };
+    } catch {
+      return { dirty: false, reason: 'no-index' };
+    }
+  }
+
   async function syncSingleRepo(repoDesc, login) {
     if (syncInFlight.has(repoDesc.slug)) return syncInFlight.get(repoDesc.slug);
     const repoName = repoDesc.label || repoDesc.repo || 'repo';
     const p = (async () => {
       try {
-        if (repoDesc.mode !== 'ro' && gitLoadedFlag) {
-          await enqueueRepo(repoDesc.slug, () => commitRepoUnlocked(repoDesc, 'Auto-commit pre-sync', login));
+        if (repoDesc.mode !== 'ro') {
+          const dirtyCheck = await isWorktreeDirtyFast(repoDesc);
+          if (dirtyCheck.dirty || gitLoadedFlag) {
+            emitDiag(`WORKER dirty-check ${repoName}: ${dirtyCheck.dirty ? `DIRTY (${dirtyCheck.reason})` : 'checking (git loaded)'}`);
+            const res = await enqueueRepo(repoDesc.slug, () => commitRepoUnlocked(repoDesc, 'Auto-commit local changes', login));
+            if (res?.committed) {
+              try { await pfs.unlink(`${getRepoDir(repoDesc)}/.ueue-dirty`); } catch {}
+            }
+          }
         }
         const updated = await cloneOrFetchRepo(repoDesc, login);
         if (repoDesc.mode !== 'ro') {
@@ -1365,9 +1394,11 @@ export function createRepoCore({
         return;
       }
       const serialized = JSON.stringify(doc, null, 2) + '\n';
+      try { await pfs.writeFile(`${dir}/.ueue-dirty`, String(Date.now()), 'utf8'); } catch {}
       await pfs.writeFile(filePath, serialized, 'utf8');
       emitDiag(`WORKER intent(${intentType}) wrote ${serialized.length}B to ${filePath}`);
       commitResult = await commitRepoUnlocked(repoDesc, commitMessage, login, { requireCommit: true });
+      try { await pfs.unlink(`${dir}/.ueue-dirty`); } catch {}
       await rebuildMergedData('mutation', repoDesc.slug, qid || null);
     });
 
