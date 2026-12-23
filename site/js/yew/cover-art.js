@@ -258,6 +258,18 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
     };
   }
 
+  async function probeImageOk(url) {
+    if (!url || !transport) return false;
+    try {
+      const res = await transport(url, { method: 'HEAD', timeoutMs: 3500 });
+      if (!res.ok) return false;
+      const ct = (res.headers?.get?.('content-type') || '').toLowerCase();
+      return !ct || ct.startsWith('image/');
+    } catch {
+      return false;
+    }
+  }
+
   async function fetchCinemetaArtwork(entity) {
     const imdbId = firstStringClaim(entity, 'P345');
     if (!imdbId || !/^tt\d+$/i.test(imdbId)) return null;
@@ -271,15 +283,23 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
         const meta = json?.meta;
         if (!meta) continue;
         const rawPoster = meta.poster || null;
-        const bg = meta.background || null;
-        if (!rawPoster && !bg) continue;
-        const thumbUrl = rawPoster ? rawPoster.replace('/poster/small/', '/poster/medium/') : bg;
-        const fullUrl = rawPoster ? rawPoster.replace(/\/poster\/(small|medium)\//, '/poster/large/') : bg;
+        const rawBg = meta.background || null;
+        if (!rawPoster && !rawBg) continue;
+        const candThumb = rawPoster ? rawPoster.replace('/poster/small/', '/poster/medium/') : null;
+        const candFull = rawPoster ? rawPoster.replace(/\/poster\/(small|medium)\//, '/poster/large/') : null;
+        // Cinemeta stamps metahub URLs even when no image exists (404) — verify image actually exists!
+        const [thumbOk, bgOk] = await Promise.all([
+          candThumb ? probeImageOk(candThumb) : Promise.resolve(false),
+          rawBg ? probeImageOk(rawBg) : Promise.resolve(false),
+        ]);
+        if (!thumbOk && !bgOk) return null;
+        const bg = bgOk ? rawBg : null;
         return {
-          thumbUrl,
-          fullUrl,
+          thumbUrl: thumbOk ? candThumb : bg,
+          fullUrl: thumbOk ? (candFull || candThumb) : bg,
           backgroundUrl: bg,
           source: 'cinemeta',
+          sourceUrl: `https://www.imdb.com/title/${encodeURIComponent(imdbId)}/`,
         };
       } catch {}
     }
@@ -324,10 +344,7 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
     if (transport) {
       const det = getDeterministicCoverFromClaims(entity, { size: 'large' });
       if (det && det.source !== 'metahub') {
-        try {
-          const probe = await transport(det.thumbUrl, { method: 'HEAD', timeoutMs: 3500 });
-          if (probe.ok) return det;
-        } catch {}
+        if (await probeImageOk(det.thumbUrl)) return det;
       }
     }
 
