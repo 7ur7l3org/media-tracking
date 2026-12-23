@@ -147,7 +147,12 @@ export function getSettingsSyncStatus() {
 function setStatus(msg) {
   lastSyncStatus = msg;
   if (typeof window !== 'undefined') {
-    window.gitSync?.logOp?.(`[settings] ${msg}`);
+    const isErr = /error|failed/i.test(String(msg || ''));
+    if (typeof window.updateGitSyncStatus === 'function') {
+      window.updateGitSyncStatus(`[settings] ${msg}`, isErr);
+    } else {
+      window.gitSync?.logOp?.(`[settings] ${msg}`);
+    }
     window.dispatchEvent(new CustomEvent('ueue:settingsStatus', { detail: { msg } }));
   }
 }
