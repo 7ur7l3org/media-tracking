@@ -715,6 +715,11 @@ export function createRepoCore({
       });
       if (res.ok || res.status === 404) {
         emitDiag(`WORKER deleted remote session branch ${repoDesc.owner}/${repoDesc.repo}:${branchName} (${res.status})`);
+        try {
+          const git = await loadGit();
+          await enqueueRepo(repoDesc.slug, () => git.deleteBranch({ fs: pfs, dir: getRepoDir(repoDesc), ref: branchName }));
+          emitDiag(`WORKER deleted local session branch ${branchName}`);
+        } catch {}
       }
     } catch {}
   }
@@ -798,8 +803,8 @@ export function createRepoCore({
       : null;
     if (fastHead?.oid && fastRemotePrimary && fastHead.branch === primary && fastHead.oid === fastRemotePrimary) {
       emitDiag(`WORKER push-check ${repoName}: clean (${primary}@${fastHead.oid.slice(0, 7)} == origin/${primary})`);
-      if (repoStatuses[repoDesc.slug]?.state === 'diverged') {
-        setRepoStatus(repoDesc, { state: 'ok', branch: primary, primary, prNumber: null, prUrl: '', prError: '', message: 'up to date' });
+      if (repoStatuses[repoDesc.slug]?.state === 'diverged' || repoStatuses[repoDesc.slug]?.syncFailed) {
+        setRepoStatus(repoDesc, { state: 'ok', syncFailed: false, branch: primary, primary, prNumber: null, prUrl: '', prError: '', message: 'up to date' });
       }
       return;
     }
@@ -885,7 +890,7 @@ export function createRepoCore({
       if (currentBranch.includes('-session-')) {
         await reportDivergedBranch(repoDesc, currentBranch, primary, login);
       } else {
-        setRepoStatus(repoDesc, { state: 'ok', branch: currentBranch, primary, prNumber: null, prUrl: '', prError: '', message: 'pushed' });
+        setRepoStatus(repoDesc, { state: 'ok', syncFailed: false, branch: currentBranch, primary, prNumber: null, prUrl: '', prError: '', message: 'pushed' });
       }
       pushStatus(`pushed ${repoName} (${localHead.slice(0, 7)})`, false, 'green', `pushed ${repoName} (${currentBranch}@${localHead.slice(0, 7)}${headSubject ? ` "${headSubject}"` : ''})`, repoDesc);
     } catch (err) {
@@ -909,6 +914,7 @@ export function createRepoCore({
       });
       emitDiag(`WORKER push-res(diverged) ${repoName}: ok=${pushRes2?.ok} err=${pushRes2?.error || 'none'}`);
       if (pushRes2 && pushRes2.ok === false) {
+        setRepoStatus(repoDesc, { state: 'error', syncFailed: true, error: pushRes2.error || 'diverged push rejected', message: 'SYNC FAILED! LOCAL ONLY!' });
         throw new Error(pushRes2.error || `diverged git.push rejected`);
       }
       await enqueueRepo(repoDesc.slug, () =>
@@ -989,6 +995,7 @@ export function createRepoCore({
           await cloneOrFetchRepo(repoDesc, login);
           return true;
         }
+        setRepoStatus(repoDesc, { state: 'error', syncFailed: true, error: err?.message || String(err), message: `sync error: ${err?.message || err}` });
         pushStatus(`sync error (${repoName}): ${err?.message || err}`, true, null, null, repoDesc);
         return false;
       }

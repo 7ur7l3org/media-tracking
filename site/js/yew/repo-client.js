@@ -120,6 +120,20 @@ function renderDivergedBanner() {
   } else {
     branchIndicator.innerHTML = ' ' + warnings.join(' ');
   }
+
+  const anyFailed = Object.values(cachedRepoStatuses || {}).some(st => st?.syncFailed);
+  let failEl = document.getElementById('syncFailureIndicator');
+  if (anyFailed) {
+    if (!failEl) {
+      failEl = document.createElement('span');
+      failEl.id = 'syncFailureIndicator';
+      failEl.className = 'sync-failure-indicator';
+      header.appendChild(failEl);
+    }
+    failEl.textContent = ' SYNC FAILED! LOCAL ONLY!';
+  } else if (failEl) {
+    failEl.remove();
+  }
 }
 
 function handleWorkerMessage(msg) {
