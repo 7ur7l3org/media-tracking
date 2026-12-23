@@ -237,7 +237,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
     // Backend & Repos
     const wInfo = window.yew?.repoClient?.getWorkerInfo?.();
     if (wInfo) {
-      lines.push(`worker: ${wInfo.mode}${wInfo.active ? ` · tabs=${wInfo.tabCount} · rev=${wInfo.rev}` : ''}${wInfo.error ? ` · note=${wInfo.error}` : ''}`);
+      lines.push(`worker: ${wInfo.mode}${wInfo.active ? ` · v=${wInfo.ver} · tabs=${wInfo.tabCount} · rev=${wInfo.rev}` : ''}${wInfo.error ? ` · note=${wInfo.error}` : ''}`);
     }
     const mediaCount = Object.keys(window.backendData?.media || {}).length;
     const queueCount = (window.backendData?.meta?.queues || []).length;
@@ -517,7 +517,9 @@ export function initDebugHud({ sparql, onEvent = null }) {
   function render() {
     syncContainerChrome();
     const ver = window.yew?.getConfig?.().versions?.hierarchy || 'v2';
-    const isStale = Boolean(expectedFingerprint && codeFingerprint.length === 8 && codeFingerprint !== expectedFingerprint);
+    const wInfo = window.yew?.repoClient?.getWorkerInfo?.();
+    const isWorkerStale = Boolean(expectedFingerprint && wInfo?.active && wInfo.ver && wInfo.ver !== 'dev' && wInfo.ver !== expectedFingerprint);
+    const isStale = Boolean((expectedFingerprint && codeFingerprint.length === 8 && codeFingerprint !== expectedFingerprint) || isWorkerStale);
     const isDeploying = Boolean(upstreamFingerprint && expectedFingerprint && upstreamFingerprint !== expectedFingerprint);
     const versionParts = [
       buildTime ? `version: ${buildTime}` : '',

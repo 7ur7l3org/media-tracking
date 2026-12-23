@@ -11,6 +11,7 @@ const pending = new Map(); // id -> { resolve, reject, timer }
 
 let lastKnownRev = 0;
 let lastTabCount = 0;
+let workerVerTag = '';
 let cachedState = null;
 
 function readTabConfigSnapshot() {
@@ -38,14 +39,23 @@ function readTabConfigSnapshot() {
   return { gitTransport, wispUrl, mountedReposCache, localImports, loginFallback };
 }
 
-function getWorkerScriptUrl() {
-  // Match the current ?v= cache-bust param from bridge.js so updates roll over cleanly
+function getPageBuildTag() {
   try {
-    const v = new URL(import.meta.url).search || '';
-    return `/js/yew/repo-worker.js${v}`;
-  } catch {
-    return '/js/yew/repo-worker.js';
-  }
+    const el = document.querySelector('link[href*="/js/yew/bridge.js?v="], script[src*="/js/yew/bridge.js?v="], script[src*="/js/main.js?v="]');
+    const raw = el?.getAttribute('href') || el?.getAttribute('src') || '';
+    const m = raw.match(/[?&]v=([A-Za-z0-9_-]+)/);
+    if (m && m[1]) return m[1];
+  } catch {}
+  try {
+    const m = (new URL(import.meta.url).search || '').match(/[?&]v=([A-Za-z0-9_-]+)/);
+    if (m && m[1]) return m[1];
+  } catch {}
+  return '';
+}
+
+function getWorkerScriptUrl() {
+  const tag = getPageBuildTag();
+  return tag ? `/js/yew/repo-worker.js?v=${tag}` : '/js/yew/repo-worker.js';
 }
 
 function rpc(method, payload = {}, timeoutMs = 30000) {
@@ -141,7 +151,8 @@ export function initRepoClient() {
     try {
       const url = getWorkerScriptUrl();
       // Name includes ?v= fingerprint so deploys spin up a fresh worker with the new code!
-      const verTag = (url.split('?v=')[1] || 'dev').slice(0, 12);
+      const verTag = getPageBuildTag() || 'dev';
+      workerVerTag = verTag;
       worker = new SharedWorker(url, { name: `ueue-repo-worker-${verTag}` });
       port = worker.port;
       port.onmessage = (ev) => handleWorkerMessage(ev.data);
@@ -190,6 +201,7 @@ export function getWorkerInfo() {
   return {
     active: Boolean(ready && port),
     mode: (ready && port) ? 'shared-worker' : 'in-tab-fallback',
+    ver: workerVerTag || 'none',
     tabCount: lastTabCount,
     rev: lastKnownRev,
     error: initError,
