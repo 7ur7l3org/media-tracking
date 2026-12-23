@@ -34,13 +34,13 @@ export function getDeterministicCoverFromClaims(entity, { size = 'small' } = {})
   if (!entity?.claims) return null;
   const isLarge = size === 'large';
 
-  // Films & TV: Metahub CDN via IMDb title ID (P345)
+  // Films & TV: Metahub CDN via IMDb title ID (P345) — use live.metahub.space directly to skip 307 redirect hop
   const imdbId = firstStringClaim(entity, 'P345');
   if (imdbId && /^tt\d+$/i.test(imdbId)) {
     return {
-      thumbUrl: `https://images.metahub.space/poster/${isLarge ? 'medium' : 'small'}/${encodeURIComponent(imdbId)}/img`,
-      fullUrl: `https://images.metahub.space/poster/large/${encodeURIComponent(imdbId)}/img`,
-      backgroundUrl: `https://images.metahub.space/background/medium/${encodeURIComponent(imdbId)}/img`,
+      thumbUrl: `https://live.metahub.space/poster/${isLarge ? 'medium' : 'small'}/${encodeURIComponent(imdbId)}/img`,
+      fullUrl: `https://live.metahub.space/poster/large/${encodeURIComponent(imdbId)}/img`,
+      backgroundUrl: `https://live.metahub.space/background/medium/${encodeURIComponent(imdbId)}/img`,
       source: 'metahub',
       sourceUrl: `https://www.imdb.com/title/${encodeURIComponent(imdbId)}/`,
     };
@@ -574,21 +574,23 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
   }
 
   // Tier 4: assemble final { url, fallbackUrl, source }
+  // Prefer verified Wikipedia thumbnails over unprobed deterministic URLs in batched lists
+  // so browsers never waste 300-700ms on uncacheable 404s when a verified Wiki poster already exists!
   for (const [qid] of entries) {
     const det = detByQid.get(qid);
     const wiki = wikiThumbByQid.get(qid);
     const commonsUrl = commonsByQid.get(qid) || null;
-    if (det) {
-      covers[qid] = {
-        url: det.thumbUrl,
-        fallbackUrl: wiki?.url || commonsUrl || undefined,
-        source: det.source,
-      };
-    } else if (wiki) {
+    if (wiki) {
       covers[qid] = {
         url: wiki.url,
-        fallbackUrl: commonsUrl || undefined,
+        fallbackUrl: det?.thumbUrl || commonsUrl || undefined,
         source: wiki.source,
+      };
+    } else if (det) {
+      covers[qid] = {
+        url: det.thumbUrl,
+        fallbackUrl: commonsUrl || undefined,
+        source: det.source,
       };
     } else if (commonsUrl) {
       covers[qid] = { url: commonsUrl, source: 'commons' };

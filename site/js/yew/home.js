@@ -983,7 +983,7 @@ export async function fetchRecentlyReleased({
   const cleanGenres = Array.from(new Set((genreQids || []).map(q => String(q).trim()).filter(q => /^Q\d+$/.test(q)))).sort();
   const isCustomFilter = cleanClasses.length > 0 || cleanGenres.length > 0 || off > 0 || cap !== 50 || win.period !== 'feed';
   const keySuffix = `${cleanClasses.length ? `:c=${cleanClasses.join(',')}` : ''}${cleanGenres.length ? `:g=${cleanGenres.join(',')}` : ''}`;
-  const cacheKey = `home:rel:v5:${win.period}:${win.val || 'feed'}:${off}:${cap}${keySuffix}`;
+  const cacheKey = `home:rel:v6:${win.period}:${win.val || 'feed'}:${off}:${cap}${keySuffix}`;
 
   const computeLive = async () => {
     const fromIso = `${win.startIso}T00:00:00Z`;
@@ -1104,12 +1104,9 @@ ORDER BY DESC(?maxDate) DESC(?item)`;
       const path = formatEntityPath(x.qid, { slug });
       const views30d = views30dMap[x.enTitle] || 0;
       const wikiThumb = thumbs[x.enTitle] || '';
-      const det = getDeterministicCoverFromClaims(e, { size: 'small' });
       const extra = extraCovers[x.qid];
-      const primaryUrl = det?.thumbUrl || wikiThumb || extra?.url || '';
-      const fallbackUrl = det?.thumbUrl
-        ? (wikiThumb || extra?.fallbackUrl || '')
-        : (!wikiThumb && extra?.fallbackUrl ? extra.fallbackUrl : '');
+      const primaryUrl = wikiThumb || extra?.url || '';
+      const fallbackUrl = !wikiThumb && extra?.fallbackUrl ? extra.fallbackUrl : '';
       return {
         qid: x.qid,
         label,
@@ -1318,7 +1315,7 @@ export async function fetchWikipediaTrending({
 
   // Cache the raw unfiltered upstream slice per (period, val, poolCap) — immutable past periods live forever in KV!
   const poolCap = Math.max(cap, excl.size > 0 ? Math.min(60, cap + 16) : cap);
-  const cacheKey = `home:trend:v3:${initWin.period}:${initWin.val}:${poolCap}`;
+  const cacheKey = `home:trend:v4:${initWin.period}:${initWin.val}:${poolCap}`;
 
   const applyExclude = (rawBlock) => {
     if (!excl.size) {
@@ -1471,10 +1468,9 @@ SELECT DISTINCT ?item ?p31Label ?gLabel ?isExcl WHERE {
         item.description = pickAnyLabel(e.descriptions, '');
         item.extent = extractExtentText(e);
         item.releaseDate = extractReleaseIso(e);
-        const det = getDeterministicCoverFromClaims(e, { size: 'small' });
-        if (det?.thumbUrl) {
-          if (item.thumbUrl) item.fallbackThumbUrl = item.thumbUrl;
-          item.thumbUrl = det.thumbUrl;
+        if (!item.thumbUrl) {
+          const det = getDeterministicCoverFromClaims(e, { size: 'small' });
+          if (det?.thumbUrl) item.thumbUrl = det.thumbUrl;
         }
       }
     }
@@ -1784,20 +1780,20 @@ export function renderHomeCardHtml(item, { badgeText = '', badgeSubText = '', sc
   const metaBits = [item.type, item.extent].filter(Boolean).join(' · ');
   const genreLine = (item.genres || []).join(', ');
   const hue = typographicHue(item.type || item.qid);
-  const typoCoverHtml = (isHidden) => `<div class="home-typo-cover" style="--typo-hue:${hue};${isHidden ? 'display:none;' : ''}">
+  const typoCoverHtml = `<div class="home-typo-cover" style="--typo-hue:${hue};">
         <span class="home-typo-type">${escHtml(item.type || item.qid)}</span>
         <span class="home-typo-title">${escHtml(item.label)}</span>
         ${item.description ? `<span class="home-typo-desc">${escHtml(item.description)}</span>` : ''}
       </div>`;
   const onErr = item.fallbackThumbUrl
-    ? `if(this.dataset.fb){this.src=this.dataset.fb;delete this.dataset.fb;}else{var n=this.nextElementSibling;this.remove();if(n)n.style.display='';}`
-    : `var n=this.nextElementSibling;this.remove();if(n)n.style.display='';`;
+    ? `if(this.dataset.fb){this.src=this.dataset.fb;delete this.dataset.fb;}else{this.remove();}`
+    : `this.remove();`;
   const fbAttr = item.fallbackThumbUrl
     ? ` data-fb="${escHtml(item.fallbackThumbUrl)}" onerror="${onErr}"`
     : ` onerror="${onErr}"`;
   const posterInner = item.thumbUrl
-    ? `<img src="${escHtml(item.thumbUrl)}" alt="${escHtml(item.label)}" loading="lazy"${fbAttr}>${typoCoverHtml(true)}`
-    : typoCoverHtml(false);
+    ? `${typoCoverHtml}<img src="${escHtml(item.thumbUrl)}" alt="${escHtml(item.label)}" loading="lazy"${fbAttr}>`
+    : typoCoverHtml;
 
   const viewAttrs = item.views
     ? ` data-qid="${escHtml(item.qid)}" data-base-views="${escHtml(String(item.views))}" data-base-views-text="${escHtml(item.viewsText || '')}" data-cum-views="${escHtml(String(item.cumViews || item.views))}" data-prev-views="${escHtml(String(item.prevViews || 0))}" data-release-date="${escHtml(item.releaseDate || '')}" data-base-badge="${escHtml(badgeText)}"`
