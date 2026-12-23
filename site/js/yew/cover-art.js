@@ -27,6 +27,44 @@ function firstStringClaim(entity, pid) {
 }
 
 /**
+ * SINGLE authoritative cover-priority selector used by Entity pages, Search (/api/yew/covers), and Home (home.js).
+ * Priority: verified Wikipedia (enwiki / *wiki) -> Deterministic (Metahub/Steam/CAA/OL) -> Commons (P18/P154).
+ */
+export function pickCoverFromSources({ entity, wiki = null, det = undefined, thumbWidth = 320, size = 'small' } = {}) {
+  const resolvedDet = det !== undefined ? det : getDeterministicCoverFromClaims(entity, { size });
+  const p18 = firstStringClaim(entity, 'P18') || firstStringClaim(entity, 'P154');
+  const commonsUrl = p18 ? commonsFileUrl(p18, thumbWidth) : '';
+  const wikiUrl = typeof wiki === 'string' ? wiki : (wiki?.url || wiki?.thumbUrl || '');
+  const wikiSource = typeof wiki === 'string' ? 'wiki' : (wiki?.source || 'wiki');
+
+  if (wikiUrl) {
+    return {
+      url: wikiUrl,
+      fallbackUrl: resolvedDet?.thumbUrl || commonsUrl || '',
+      source: wikiSource,
+      verified: true,
+    };
+  }
+  if (resolvedDet?.thumbUrl) {
+    return {
+      url: resolvedDet.thumbUrl,
+      fallbackUrl: commonsUrl || '',
+      source: resolvedDet.source,
+      verified: false,
+    };
+  }
+  if (commonsUrl) {
+    return {
+      url: commonsUrl,
+      fallbackUrl: '',
+      source: 'commons',
+      verified: true,
+    };
+  }
+  return { url: '', fallbackUrl: '', source: '', verified: false };
+}
+
+/**
  * Pure, synchronous, 0-API-call deterministic cover URL lookup from Wikidata claims.
  * Shared by Search (/api/yew/covers), Home (home.js), and entity cover-art probing.
  * Priority: Metahub (P345 IMDb) -> Steam (P1733) -> CoverArtArchive (P436) -> OpenLibrary (P648/P212).
@@ -632,25 +670,21 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
     }
   }
 
-  // Assemble final { url, fallbackUrl, source }
-  for (const [qid] of remaining) {
-    const det = detByQid.get(qid);
-    const wiki = wikiThumbByQid.get(qid);
-    const commonsUrl = commonsByQid.get(qid) || null;
-    if (wiki) {
+  // Assemble final { url, fallbackUrl, source } via the SINGLE shared pickCoverFromSources()
+  for (const [qid, ent] of remaining) {
+    const picked = pickCoverFromSources({
+      entity: ent,
+      wiki: wikiThumbByQid.get(qid) || null,
+      det: detByQid.get(qid) || null,
+      thumbWidth,
+      size,
+    });
+    if (picked.url) {
       covers[qid] = {
-        url: wiki.url,
-        fallbackUrl: det?.thumbUrl || commonsUrl || undefined,
-        source: wiki.source,
+        url: picked.url,
+        fallbackUrl: picked.fallbackUrl || undefined,
+        source: picked.source,
       };
-    } else if (det) {
-      covers[qid] = {
-        url: det.thumbUrl,
-        fallbackUrl: commonsUrl || undefined,
-        source: det.source,
-      };
-    } else if (commonsUrl) {
-      covers[qid] = { url: commonsUrl, source: 'commons' };
     }
   }
 

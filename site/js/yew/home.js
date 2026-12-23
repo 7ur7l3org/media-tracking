@@ -11,7 +11,7 @@ import {
   extractEntityYear,
   formatEntityPath,
 } from './router.js';
-import { getDeterministicCoverFromClaims, resolveCoversBatch } from './cover-art.js';
+import { pickCoverFromSources, resolveCoversBatch } from './cover-art.js';
 import {
   escHtml,
   renderVersionColophonHtml,
@@ -997,25 +997,6 @@ function compactEntitiesForCache(ents) {
   return out;
 }
 
-function deriveCardCover(entity, wikiThumb, altWikiThumb) {
-  const det = getDeterministicCoverFromClaims(entity, { size: 'small' });
-  const p18 = entity?.claims?.P18?.[0]?.mainsnak?.datavalue?.value || entity?.claims?.P154?.[0]?.mainsnak?.datavalue?.value || '';
-  const commonsUrl = typeof p18 === 'string' && p18.trim()
-    ? `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(p18.trim().replace(/^File:/i, '').replace(/ /g, '_'))}?width=320`
-    : '';
-  const verifiedWiki = wikiThumb || altWikiThumb || '';
-  if (verifiedWiki) {
-    return { thumbUrl: verifiedWiki, fallbackThumbUrl: det?.thumbUrl || commonsUrl || '', thumbVerified: true };
-  }
-  if (det?.thumbUrl) {
-    return { thumbUrl: det.thumbUrl, fallbackThumbUrl: commonsUrl || '', thumbVerified: false };
-  }
-  if (commonsUrl) {
-    return { thumbUrl: commonsUrl, fallbackThumbUrl: '', thumbVerified: true };
-  }
-  return { thumbUrl: '', fallbackThumbUrl: '', thumbVerified: false };
-}
-
 export async function fetchRecentlyReleased({
   sparql,
   fetchJson,
@@ -1052,7 +1033,7 @@ export async function fetchRecentlyReleased({
       const slug = buildEntitySlug(label, year);
       const path = formatEntityPath(x.qid, { slug });
       const views30d = views30dMap[x.enTitle] || 0;
-      const cov = deriveCardCover(e, wikiThumbs[x.enTitle] || '', altWikiThumbs[x.qid] || '');
+      const cov = pickCoverFromSources({ entity: e, wiki: wikiThumbs[x.enTitle] || altWikiThumbs[x.qid] || '', thumbWidth: 320, size: 'small' });
       return {
         qid: x.qid,
         label,
@@ -1062,9 +1043,9 @@ export async function fetchRecentlyReleased({
         type: x.type || '',
         extent: extractExtentText(e),
         genres: x.genres,
-        thumbUrl: cov.thumbUrl,
-        fallbackThumbUrl: cov.fallbackThumbUrl,
-        thumbVerified: cov.thumbVerified,
+        thumbUrl: cov.url,
+        fallbackThumbUrl: cov.fallbackUrl,
+        thumbVerified: cov.verified,
         views30d,
       };
     });
@@ -1406,15 +1387,15 @@ export async function fetchWikipediaTrending({
     const altWikiThumbs = raw.altWikiThumbs || {};
     const hydrateList = (arr) => (arr || []).map((item) => {
       const e = ents[item.qid] || {};
-      const cov = deriveCardCover(e, item.enWikiThumb || item.thumbUrl || '', altWikiThumbs[item.qid] || '');
+      const cov = pickCoverFromSources({ entity: e, wiki: item.enWikiThumb || item.thumbUrl || altWikiThumbs[item.qid] || '', thumbWidth: 320, size: 'small' });
       return {
         ...item,
         description: pickAnyLabel(e.descriptions, item.description || ''),
         extent: extractExtentText(e),
         releaseDate: extractReleaseIso(e),
-        thumbUrl: cov.thumbUrl,
-        fallbackThumbUrl: cov.fallbackThumbUrl,
-        thumbVerified: cov.thumbVerified,
+        thumbUrl: cov.url,
+        fallbackThumbUrl: cov.fallbackUrl,
+        thumbVerified: cov.verified,
       };
     });
     return {
