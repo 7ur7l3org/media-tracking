@@ -66,9 +66,25 @@ async function checkHtml(path, mustContain) {
   return Date.now() - t0;
 }
 
+async function checkHomeCovers() {
+  const t0 = Date.now();
+  const res = await fetch(`${origin}/`);
+  if (!res.ok) throw new Error(`/ HTTP ${res.status}`);
+  const html = await res.text();
+  const relSection = html.split('data-home-section="released"')[1]?.split('data-home-section="trending"')[0] || '';
+  const relCards = [...relSection.matchAll(/<a class="home-card"[^>]*>[\s\S]*?<\/a>/g)];
+  const relWithImg = relCards.filter(m => /<img /.test(m[0])).length;
+  if (relCards.length < 10) throw new Error(`All Releases rendered only ${relCards.length} cards`);
+  if (relWithImg < Math.floor(relCards.length * 0.4)) {
+    throw new Error(`All Releases cover failure: only ${relWithImg}/${relCards.length} cards have <img>`);
+  }
+  return `${Date.now() - t0}ms (${relWithImg}/${relCards.length} released cards have covers)`;
+}
+
 const checks = [
   ['Wisp binary WS roundtrip (/api/wisp)', () => testWisp()],
   ['Home SSR (/)', () => checkHtml('/', ['data-home-section="released"', 'data-home-section="trending"'])],
+  ['Home SSR covers (/)', () => checkHomeCovers()],
   ['Entity SSR (/les-miserables-2012.Q28234)', () => checkHtml('/les-miserables-2012.Q28234', ['data-qid="Q28234"', 'id="propertiesSlot"', 'id="seriesSlot"'])],
   ['Build info (/build-info.json)', () => checkHtml('/build-info.json', ['"fingerprint"', '"commit"'])],
 ];
@@ -76,8 +92,8 @@ const checks = [
 let failed = 0;
 for (const [name, fn] of checks) {
   try {
-    const ms = await fn();
-    console.log(`PASS ${name} (${ms}ms)`);
+    const res = await fn();
+    console.log(`PASS ${name} (${typeof res === 'number' ? res + 'ms' : res})`);
   } catch (err) {
     failed++;
     console.error(`FAIL ${name}: ${err?.message || err}`);

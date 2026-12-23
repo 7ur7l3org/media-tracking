@@ -23,18 +23,14 @@ function jsonResp(body, status = 200, extraHeaders = {}) {
   });
 }
 
-async function resolveCoversForQids(qids, context) {
+async function resolveCoversForQids(qids) {
   if (!qids.length) return {};
   const wdUrl = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${encodeURIComponent(qids.join('|'))}&props=claims|sitelinks&format=json`;
   const wdRes = await fetch(wdUrl, { headers: { 'User-Agent': USER_AGENT } });
   if (!wdRes.ok) throw new Error(`Wikidata HTTP ${wdRes.status}`);
   const wdJson = await wdRes.json();
   const transport = createTransport({ defaultHeaders: { 'User-Agent': USER_AGENT } });
-  const store = context ? createEdgeStore(context) : null;
-  const coverCache = store ? {
-    get: async (qid) => (await store.getJson(`cover:v1:${qid}`, { l1TtlSec: 2592000 }))?.value || null,
-  } : null;
-  return resolveCoversBatch(wdJson?.entities || {}, { transport, coverCache, size: 'small', thumbWidth: 180 });
+  return resolveCoversBatch(wdJson?.entities || {}, { transport, size: 'small', thumbWidth: 180 });
 }
 
 export async function onRequestGet(context) {
@@ -65,7 +61,7 @@ export async function onRequestGet(context) {
 
   try {
     const t0 = Date.now();
-    const covers = await resolveCoversForQids(qids, context);
+    const covers = await resolveCoversForQids(qids);
     const payload = {
       covers,
       count: Object.keys(covers).length,

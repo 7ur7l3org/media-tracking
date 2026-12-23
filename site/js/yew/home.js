@@ -983,7 +983,7 @@ export async function fetchRecentlyReleased({
   const cleanGenres = Array.from(new Set((genreQids || []).map(q => String(q).trim()).filter(q => /^Q\d+$/.test(q)))).sort();
   const isCustomFilter = cleanClasses.length > 0 || cleanGenres.length > 0 || off > 0 || cap !== 50 || win.period !== 'feed';
   const keySuffix = `${cleanClasses.length ? `:c=${cleanClasses.join(',')}` : ''}${cleanGenres.length ? `:g=${cleanGenres.join(',')}` : ''}`;
-  const cacheKey = `home:rel:v7:${win.period}:${win.val || 'feed'}:${off}:${cap}${keySuffix}`;
+  const cacheKey = `home:rel:v8:${win.period}:${win.val || 'feed'}:${off}:${cap}${keySuffix}`;
 
   const computeLive = async () => {
     const fromIso = `${win.startIso}T00:00:00Z`;
@@ -1086,22 +1086,11 @@ ORDER BY DESC(?maxDate) DESC(?item)`;
     ]);
     const thumbs = wikiMeta.thumbs || {};
     const views30dMap = wikiMeta.views30d || {};
-    const coverCache = sliceCache ? {
-      get: async (qid) => (await sliceCache.get(`cover:v1:${qid}`, { l1TtlSec: 2592000 }))?.value || null,
-    } : null;
-    // Check shared per-QID KV cover cache for ALL items + run uncapped resolveCoversBatch for any missing enwiki thumbs!
-    const kvHits = {};
-    if (coverCache) {
-      await Promise.all(list.map(async (x) => {
-        try {
-          const h = await coverCache.get(x.qid);
-          if (h?.url) kvHits[x.qid] = h;
-        } catch {}
-      }));
-    }
+    // Fill any items missing enwiki thumbnails (e.g. dewiki/zhwiki/jawiki, Steam, Metahub, OpenLibrary, Commons)
+    // in a single batched pass (zero per-QID KV subrequest fan-out!).
     const missingEnts = {};
     for (const x of list) {
-      if (!kvHits[x.qid] && !thumbs[x.enTitle] && ents[x.qid]) missingEnts[x.qid] = ents[x.qid];
+      if (!thumbs[x.enTitle] && ents[x.qid]) missingEnts[x.qid] = ents[x.qid];
     }
     const extraCovers = Object.keys(missingEnts).length
       ? await resolveCoversBatch(missingEnts, { fetchJson, size: 'small', thumbWidth: 320 }).catch(() => ({}))
@@ -1115,11 +1104,10 @@ ORDER BY DESC(?maxDate) DESC(?item)`;
       const slug = buildEntitySlug(label, year);
       const path = formatEntityPath(x.qid, { slug });
       const views30d = views30dMap[x.enTitle] || 0;
-      const kvCov = kvHits[x.qid];
       const wikiThumb = thumbs[x.enTitle] || '';
       const extra = extraCovers[x.qid];
-      const primaryUrl = kvCov?.url || wikiThumb || extra?.url || '';
-      const fallbackUrl = kvCov?.url ? wikiThumb : (!wikiThumb && extra?.fallbackUrl ? extra.fallbackUrl : '');
+      const primaryUrl = wikiThumb || extra?.url || '';
+      const fallbackUrl = !wikiThumb && extra?.fallbackUrl ? extra.fallbackUrl : '';
       return {
         qid: x.qid,
         label,
@@ -1328,7 +1316,7 @@ export async function fetchWikipediaTrending({
 
   // Cache the raw unfiltered upstream slice per (period, val, poolCap) — immutable past periods live forever in KV!
   const poolCap = Math.max(cap, excl.size > 0 ? Math.min(60, cap + 16) : cap);
-  const cacheKey = `home:trend:v5:${initWin.period}:${initWin.val}:${poolCap}`;
+  const cacheKey = `home:trend:v6:${initWin.period}:${initWin.val}:${poolCap}`;
 
   const applyExclude = (rawBlock) => {
     if (!excl.size) {
@@ -1474,19 +1462,10 @@ SELECT DISTINCT ?item ?p31Label ?gLabel ?isExcl WHERE {
 
     const visibleQids = Array.from(new Set([...creative.map(x => x.qid), ...all.map(x => x.qid)]));
     const ents = await fetchEntitiesBatch(visibleQids, 'descriptions|claims|sitelinks', fetchJson);
-    const kvHits = {};
-    if (sliceCache) {
-      await Promise.all(visibleQids.map(async (qid) => {
-        try {
-          const h = (await sliceCache.get(`cover:v1:${qid}`, { l1TtlSec: 2592000 }))?.value;
-          if (h?.url) kvHits[qid] = h;
-        } catch {}
-      }));
-    }
     const missingTrendEnts = {};
     for (const list of [creative, all]) {
       for (const item of list) {
-        if (!kvHits[item.qid] && !item.thumbUrl && ents[item.qid]) missingTrendEnts[item.qid] = ents[item.qid];
+        if (!item.thumbUrl && ents[item.qid]) missingTrendEnts[item.qid] = ents[item.qid];
       }
     }
     const extraTrendCovers = Object.keys(missingTrendEnts).length
@@ -1499,10 +1478,7 @@ SELECT DISTINCT ?item ?p31Label ?gLabel ?isExcl WHERE {
         item.description = pickAnyLabel(e.descriptions, '');
         item.extent = extractExtentText(e);
         item.releaseDate = extractReleaseIso(e);
-        if (kvHits[item.qid]?.url) {
-          if (item.thumbUrl) item.fallbackThumbUrl = item.thumbUrl;
-          item.thumbUrl = kvHits[item.qid].url;
-        } else if (!item.thumbUrl && extraTrendCovers[item.qid]?.url) {
+        if (!item.thumbUrl && extraTrendCovers[item.qid]?.url) {
           item.thumbUrl = extraTrendCovers[item.qid].url;
           if (extraTrendCovers[item.qid].fallbackUrl) item.fallbackThumbUrl = extraTrendCovers[item.qid].fallbackUrl;
         }
@@ -1653,7 +1629,7 @@ export async function fetchWikipediaTrendingTimeline({
 
 export async function fetchNewlyAdded({ sparql, fetchJson, beforeTs = '', limit = 12, sliceCache = null, forceRefresh = false } = {}) {
   const cap = Math.max(6, Math.min(30, Number(limit) || 12));
-  const cacheKey = `home:new:v3:latest:${cap}`;
+  const cacheKey = `home:new:v4:latest:${cap}`;
 
   const computeLive = async () => {
     const startParam = beforeTs ? `&rcstart=${encodeURIComponent(beforeTs)}` : '';
@@ -1696,10 +1672,7 @@ SELECT DISTINCT ?item ?p31 ?p31Label WHERE {
     const allCandidateQids = orderedQids.slice(0, cap + 12);
     const needQids = Array.from(new Set([...cwQids, ...allCandidateQids]));
     const ents = await fetchEntitiesBatch(needQids, 'labels|descriptions|claims|sitelinks', fetchJson);
-    const coverCache = sliceCache ? {
-      get: async (qid) => (await sliceCache.get(`cover:v1:${qid}`, { l1TtlSec: 2592000 }))?.value || null,
-    } : null;
-    const batchCovers = await resolveCoversBatch(ents, { fetchJson, coverCache, size: 'small', thumbWidth: 320 }).catch(() => ({}));
+    const batchCovers = await resolveCoversBatch(ents, { fetchJson, size: 'small', thumbWidth: 320 }).catch(() => ({}));
 
     const buildItem = (qid) => {
       const e = ents[qid];
