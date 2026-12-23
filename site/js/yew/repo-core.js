@@ -266,8 +266,12 @@ export function createRepoCore({
     lastStatus = { message, cls, title: fullLog };
     emit({ type: 'status', status: lastStatus });
     if (repoDesc) {
+      const prevState = repoStatuses[repoDesc.slug]?.state;
+      const nextState = isError
+        ? 'error'
+        : (cls === 'success' ? (prevState === 'diverged' ? 'diverged' : 'ok') : (prevState === 'diverged' ? 'diverged' : 'syncing'));
       setRepoStatus(repoDesc, {
-        state: isError ? 'error' : (cls === 'success' ? 'ok' : 'syncing'),
+        state: nextState,
         message: fullLog,
         error: isError ? fullLog : null,
       });
@@ -829,7 +833,7 @@ export function createRepoCore({
           await git.writeRef({ fs: pfs, dir, ref: `refs/heads/${primary}`, value: remoteHead, force: true });
           await git.checkout({ fs: pfs, dir, ref: primary, force: true });
         });
-        deleteUndivergedSessionBranch(repoDesc, oldSession, login).catch(() => {});
+        await deleteUndivergedSessionBranch(repoDesc, oldSession, login).catch(() => {});
         setRepoStatus(repoDesc, { state: 'ok', branch: primary, primary, prNumber: null, prUrl: '', prError: '', message: 'up to date' });
         pushStatus(`re-aligned ${repoName} to ${primary}`, false, 'green', `merged session branch ${oldSession} -> ${primary}@${remoteHead.slice(0, 7)}`, repoDesc);
         return;
@@ -845,7 +849,7 @@ export function createRepoCore({
           await git.checkout({ fs: pfs, dir, ref: primary, force: true });
         });
         currentBranch = primary;
-        deleteUndivergedSessionBranch(repoDesc, oldSession, login).catch(() => {});
+        await deleteUndivergedSessionBranch(repoDesc, oldSession, login).catch(() => {});
         pushStatus(`re-aligning ${repoName} to ${primary}…`, false, null, `fast-forwarding ${oldSession} -> ${primary}@${localHead.slice(0, 7)} (ahead of origin/${primary}@${remoteHead.slice(0, 7)})`, repoDesc);
       } else if (remoteCurHead && localHead === remoteCurHead) {
         // Truly diverged session branch that is already pushed to origin/<sessionBranch> — ensure PR + banner exist, do NOT re-push forever!

@@ -56,8 +56,16 @@ let cachedClientUrl = '';
 let clientInitPromise = null;
 let clientInitUrl = '';
 let lastEpoxyLoadMs = 0;
+let testEpoxyLoader = null;
+
+export function _setEpoxyLoaderForTest(fn) {
+  testEpoxyLoader = fn || null;
+  epoxyModPromise = null;
+  resetClient();
+}
 
 async function loadEpoxy() {
+  if (testEpoxyLoader) return testEpoxyLoader();
   if (!epoxyModPromise) {
     const t0 = Date.now();
     epoxyModPromise = (async () => {
@@ -148,11 +156,16 @@ export function getInFlightWisp() {
 async function executeWithClient(client, url, options, readArrayBuffer) {
   retainClient(client);
   try {
-    // Close each HTTP/1.1 TCP socket after its response so idle keep-alive sockets
-    // never pile up against Cloudflare Workers' 6-concurrent-socket limit on /api/wisp!
-    const hdrs = new Headers(options?.headers || undefined);
-    if (!hdrs.has('connection')) hdrs.set('connection', 'close');
-    const fetchOpts = { ...options, headers: hdrs };
+    // EpoxyClient.fetch expects a plain Record<string, string> headers object (NOT a Headers instance!).
+    // Send Connection: close so idle HTTP/1.1 sockets never pile up against Cloudflare's 6-socket cap.
+    const rawHeaders = options?.headers;
+    const plainHeaders = rawHeaders instanceof Headers
+      ? Object.fromEntries(rawHeaders.entries())
+      : { ...(rawHeaders || {}) };
+    if (!Object.keys(plainHeaders).some(k => k.toLowerCase() === 'connection')) {
+      plainHeaders.Connection = 'close';
+    }
+    const fetchOpts = { ...options, headers: plainHeaders };
     const res = await client.fetch(url, fetchOpts);
     if (!readArrayBuffer) return { res, buf: null };
     const buf = new Uint8Array(await res.arrayBuffer());
