@@ -86,15 +86,18 @@ function makeSchemaTypeCache(store, context, { forceRefresh = false } = {}) {
   };
 }
 
+// Bump whenever entity SSR bundle shape or public art providers change so stale KV entries auto-refresh.
+const ENTITY_SSR_SCHEMA_VERSION = 4;
+
 async function storeBundleInEdgeCache(store, qid, bundle) {
   if (!store || !bundle || bundle.status !== 'ok') return;
-  const stored = { ...bundle, _edgeStoredAt: Date.now() };
-  await store.putJson(`ssr-bundle:v3:${qid}`, stored, { l1TtlSec: EDGE_TTL_SECONDS, kvTtlSec: EDGE_TTL_SECONDS });
+  const stored = { ...bundle, _schemaVersion: ENTITY_SSR_SCHEMA_VERSION, _edgeStoredAt: Date.now() };
+  await store.putJson(`ssr-bundle:v${ENTITY_SSR_SCHEMA_VERSION}:${qid}`, stored, { l1TtlSec: EDGE_TTL_SECONDS, kvTtlSec: EDGE_TTL_SECONDS });
 }
 
 async function matchEdgeBundle(store, qid) {
   if (!store) return null;
-  const { value: bundle, tier } = await store.getJson(`ssr-bundle:v3:${qid}`, { l1TtlSec: EDGE_TTL_SECONDS });
+  const { value: bundle, tier } = await store.getJson(`ssr-bundle:v${ENTITY_SSR_SCHEMA_VERSION}:${qid}`, { l1TtlSec: EDGE_TTL_SECONDS });
   if (!bundle) return null;
   const ageMs = bundle._edgeStoredAt ? Date.now() - bundle._edgeStoredAt : 0;
   return { bundle, ageMs, tier };
