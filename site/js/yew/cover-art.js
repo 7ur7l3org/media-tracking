@@ -1,11 +1,10 @@
 // site/js/yew/cover-art.js
 // Single authoritative cover art provider waterfall shared 1:1 across client entity pages,
 // Edge SSR (ssr.js), Search (/api/yew/covers), and Home (home.js):
-//   0. Optional zero-trust client-side TVDB v4 (when user sets a local TVDB API key)
-//   1. Zero-key TVmaze (TV shows: P8600 / P4835 / P345)
-//   2. Zero-key Cinemeta / Metahub (films & TV: P345 IMDb)
-//   3. Zero-key deterministic multi-medium providers (Steam P1733, CoverArtArchive P436, OpenLibrary P648/P212)
-//   4. enwiki pageimages -> other *wiki pageimages -> Wikimedia Commons P18/P154 -> parent walk (P4908/P179/P361)
+//   1. Tier 1 (Deterministic, 0 JSON calls): Metahub (P345 IMDb), Steam (P1733), CoverArtArchive (P436), OpenLibrary (P648/P212)
+//   2. Tier 2 (On-demand gap-fillers, entity pages only): TVmaze (P8600/P4835/P345) -> optional user-key TVDB v4
+//   3. Tier 3 (Batched Wikipedia): enwiki pageimages -> other *wiki pageimages
+//   4. Tier 4 (Fallbacks): Wikimedia Commons P18/P154 -> parent walk (P4908/P179/P361) / typographic card on Home
 
 function commonsFileUrl(fileName, width = 600) {
   const clean = fileName.replace(/^File:/i, '').replace(/ /g, '_');
@@ -270,47 +269,38 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
     }
   }
 
-  async function fetchCinemetaArtwork(entity) {
-    const imdbId = firstStringClaim(entity, 'P345');
-    if (!imdbId || !/^tt\d+$/i.test(imdbId)) return null;
-    const isLikelySeries = Boolean(firstStringClaim(entity, 'P4835') || firstStringClaim(entity, 'P8600'));
-    const kinds = isLikelySeries ? ['series', 'movie'] : ['movie', 'series'];
-    for (const kind of kinds) {
-      try {
-        const res = await transport(`https://v3-cinemeta.strem.io/meta/${kind}/${encodeURIComponent(imdbId)}.json`, { timeoutMs: 4000 });
-        if (!res.ok) continue;
-        const json = await res.json();
-        const meta = json?.meta;
-        if (!meta) continue;
-        const rawPoster = meta.poster || null;
-        const rawBg = meta.background || null;
-        if (!rawPoster && !rawBg) continue;
-        const candThumb = rawPoster ? rawPoster.replace('/poster/small/', '/poster/medium/') : null;
-        const candFull = rawPoster ? rawPoster.replace(/\/poster\/(small|medium)\//, '/poster/large/') : null;
-        // Cinemeta stamps metahub URLs even when no image exists (404) — verify image actually exists!
-        const [thumbOk, bgOk] = await Promise.all([
-          candThumb ? probeImageOk(candThumb) : Promise.resolve(false),
-          rawBg ? probeImageOk(rawBg) : Promise.resolve(false),
-        ]);
-        if (!thumbOk && !bgOk) return null;
-        const bg = bgOk ? rawBg : null;
-        return {
-          thumbUrl: thumbOk ? candThumb : bg,
-          fullUrl: thumbOk ? (candFull || candThumb) : bg,
-          backgroundUrl: bg,
-          source: 'cinemeta',
-          sourceUrl: `https://www.imdb.com/title/${encodeURIComponent(imdbId)}/`,
-        };
-      } catch {}
-    }
-    return null;
-  }
-
   async function resolveFresh(entity, tvdbKey, depth = 0, visited = new Set()) {
     if (!entity) return null;
     if (entity.id) visited.add(entity.id);
 
-    // 0. Optional TVDB v4 (check synced private settings-repo cache first, then live client-side API)
+    // 1. Tier 1: Deterministic 0-JSON-call providers (Metahub P345, Steam P1733, CoverArtArchive P436, OpenLibrary P648/P212)
+    // Verified with a fast HEAD probe so entity pages never render a 404 image.
+    if (transport) {
+      const det = getDeterministicCoverFromClaims(entity, { size: 'large' });
+      if (det) {
+        const [thumbOk, bgOk] = await Promise.all([
+          det.thumbUrl ? probeImageOk(det.thumbUrl) : Promise.resolve(false),
+          det.backgroundUrl ? probeImageOk(det.backgroundUrl) : Promise.resolve(false),
+        ]);
+        if (thumbOk || bgOk) {
+          const bg = bgOk ? det.backgroundUrl : null;
+          return {
+            ...det,
+            thumbUrl: thumbOk ? det.thumbUrl : bg,
+            fullUrl: thumbOk ? (det.fullUrl || det.thumbUrl) : bg,
+            backgroundUrl: bg,
+          };
+        }
+      }
+    }
+
+    // 2. Tier 2: On-demand gap-fillers (only run when Tier 1 misses or 404s)
+    if (transport) {
+      try {
+        const hit = await fetchTvmazeArtwork(entity);
+        if (hit) return hit;
+      } catch {}
+    }
     if (tvdbKey && transport) {
       const synced = typeof window !== 'undefined' ? window.yew?.settingsSync?.getSyncedTvdbCover?.(entity.id) : null;
       if (synced) return synced;
@@ -323,32 +313,7 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
       } catch {}
     }
 
-    // 0.5. Zero-key TVmaze (posters + widescreen backdrops for TV shows)
-    if (transport) {
-      try {
-        const hit = await fetchTvmazeArtwork(entity);
-        if (hit) return hit;
-      } catch {}
-    }
-
-    // 0.6. Zero-key Cinemeta / Metahub (posters + widescreen backdrops for films & TV by IMDb P345)
-    if (transport) {
-      try {
-        const hit = await fetchCinemetaArtwork(entity);
-        if (hit) return hit;
-      } catch {}
-    }
-
-    // 0.7. Zero-key multi-medium deterministic providers (Steam P1733, CoverArtArchive P436, OpenLibrary P648/P212)
-    // Verified with a fast HEAD probe so entity pages never render a 404 image.
-    if (transport) {
-      const det = getDeterministicCoverFromClaims(entity, { size: 'large' });
-      if (det && det.source !== 'metahub') {
-        if (await probeImageOk(det.thumbUrl)) return det;
-      }
-    }
-
-    // 1. English Wikipedia pageimage (includes fair-use theatrical posters)
+    // 3. Tier 3: English Wikipedia pageimage (includes fair-use theatrical posters)
     const enTitle = entity.sitelinks?.enwiki?.title;
     if (enTitle && transport) {
       try {
