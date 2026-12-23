@@ -66,13 +66,6 @@ function fallbackMergeRepos(repoDocs) {
   return { media: {}, meta: { queues: [], queueOwners: {}, repos: [] } };
 }
 
-function withFsTimeout(promise, label, ms = 5000) {
-  return Promise.race([
-    promise,
-    new Promise((_, rej) => setTimeout(() => rej(new Error(`${label} timed out after ${Math.round(ms / 1000)}s`)), ms)),
-  ]);
-}
-
 async function loadBackendData() {
   window._backendLoadState = 'loading';
   window._lastBackendLoadError = null;
@@ -95,12 +88,12 @@ async function loadBackendData() {
     const filePath = `${dir}/${repoDesc.file || 'ueue-media-tracking.json'}`;
     let fileContent = null;
     try {
-      fileContent = await withFsTimeout(gitSync.pfs.readFile(filePath, 'utf8'), `Reading ${repoDesc.label || repoDesc.repo}`);
+      fileContent = await gitSync.pfs.readFile(filePath, 'utf8');
     } catch (err) {
       if (err && err.code === 'ENOENT') {
         // Check if cloned; never create stub before initial clone, and never write to ro repos
         let hasGit = false;
-        try { await withFsTimeout(gitSync.pfs.stat(dir + '/.git'), `Checking ${repoDesc.label || repoDesc.repo}`, 3000); hasGit = true; } catch {}
+        try { await gitSync.pfs.stat(dir + '/.git'); hasGit = true; } catch {}
         if (hasGit && repoDesc.mode !== 'ro') {
           const emptyDoc = { $schema: CONTENT_SCHEMA_URL, media: {}, meta: { queues: [] } };
           repoDocs.push({ repo: repoDesc, doc: emptyDoc });

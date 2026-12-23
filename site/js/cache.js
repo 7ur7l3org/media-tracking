@@ -67,15 +67,7 @@ function shortUrlLabel(url) {
 function persistentCachedJSONFetch(url) {
   const t0 = Date.now();
   const label = shortUrlLabel(url);
-  const directFetch = () => fetch(url).then(r => {
-    if (!r.ok) throw new Error("Network response was not ok: " + r.statusText);
-    return r.json();
-  });
-  const dbWithTimeout = Promise.race([
-    openCacheDB(),
-    new Promise((_, rej) => setTimeout(() => rej(new Error('IndexedDB open timeout')), 2000)),
-  ]);
-  return dbWithTimeout.then(db => {
+  return openCacheDB().then(db => {
     return pruneCacheEntries(db).then(() => {
       return new Promise((resolve, reject) => {
         const tx = db.transaction(STORE_NAME, "readonly");
@@ -111,5 +103,5 @@ function persistentCachedJSONFetch(url) {
         getRequest.onerror = (e) => reject(e.target.error);
       });
     });
-  }).catch(() => directFetch());
+  });
 }

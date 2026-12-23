@@ -18,14 +18,6 @@ let _loginDbPromise = null;
 async function openLoginDatabase() {
   if (_loginDbPromise) return _loginDbPromise;
   _loginDbPromise = new Promise((resolve, reject) => {
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        _loginDbPromise = null;
-        reject(new Error("IndexedDB openLoginDatabase timed out after 3s"));
-      }
-    }, 3000);
     const request = indexedDB.open("GitHubEditorDB", 4);
     request.onupgradeneeded = (event) => {
       const db = event.target.result;
@@ -37,25 +29,15 @@ async function openLoginDatabase() {
       }
     };
     request.onblocked = () => {
-      if (!settled) {
-        settled = true;
-        clearTimeout(timer);
-        _loginDbPromise = null;
-        reject(new Error("IndexedDB GitHubEditorDB is blocked by another tab"));
-      }
+      _loginDbPromise = null;
+      reject(new Error("IndexedDB GitHubEditorDB is blocked by another tab"));
     };
     request.onsuccess = (event) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
       const db = event.target.result;
       db.onversionchange = () => { db.close(); _loginDbPromise = null; };
       resolve(db);
     };
     request.onerror = (event) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
       _loginDbPromise = null;
       reject(new Error("IndexedDB error in openLoginDatabase: " + (event?.target?.error?.message || "unknown")));
     };
@@ -77,13 +59,12 @@ async function saveLoginIndexedDB(loginData) {
 async function getLoginIndexedDB() {
   try {
     const db = await openLoginDatabase();
-    return await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("IndexedDB login read timed out after 3s")), 3000);
+    return await new Promise((resolve) => {
       const tx = db.transaction("login_info", "readonly");
       const store = tx.objectStore("login_info");
       const req = store.get("login");
-      req.onsuccess = () => { clearTimeout(timer); resolve(req.result || null); };
-      req.onerror = () => { clearTimeout(timer); resolve(null); };
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => resolve(null);
     });
   } catch (err) {
     window._lastLoginError = err?.message || String(err);
