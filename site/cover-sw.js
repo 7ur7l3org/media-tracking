@@ -17,6 +17,12 @@ const COVER_HOSTS = new Set([
   'upload.wikimedia.org',
   'thumb.wikimedia.org',
   'commons.wikimedia.org',
+  'live.metahub.space',
+  'shared.fastly.steamstatic.com',
+  'coverartarchive.org',
+  'covers.openlibrary.org',
+  'static.tvmaze.com',
+  'artworks.thetvdb.com',
 ]);
 
 self.addEventListener('install', () => {

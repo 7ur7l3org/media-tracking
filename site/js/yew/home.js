@@ -1867,7 +1867,7 @@ function typographicHue(seed) {
   return h;
 }
 
-export function renderHomeCardHtml(item, { badgeText = '', badgeSubText = '', scoreText = '', timeZone = 'UTC', hidden = false, eager = false } = {}) {
+export function renderHomeCardHtml(item, { badgeText = '', badgeSubText = '', scoreText = '', timeZone = 'UTC', hidden = false } = {}) {
   const metaBits = [item.type, item.extent].filter(Boolean).join(' · ');
   const genreLine = (item.genres || []).join(', ');
   const hue = typographicHue(item.type || item.qid);
@@ -1882,11 +1882,10 @@ export function renderHomeCardHtml(item, { badgeText = '', badgeSubText = '', sc
   const fbAttr = item.fallbackThumbUrl
     ? ` data-fb="${escHtml(item.fallbackThumbUrl)}" onerror="${onErr}"`
     : ` onerror="${onErr}"`;
-  const loadingAttr = eager ? 'eager' : 'lazy';
   const hideTypoInitially = Boolean(item.thumbUrl && item.thumbVerified !== false);
   const unverifiedAttrs = hideTypoInitially ? '' : ' style="opacity:0;" onload="this.style.opacity=\'\'"';
   const posterInner = item.thumbUrl
-    ? `${typoCoverHtml(hideTypoInitially)}<img src="${escHtml(item.thumbUrl)}" alt="${hideTypoInitially ? escHtml(item.label) : ''}" loading="${loadingAttr}"${unverifiedAttrs}${fbAttr}>`
+    ? `${typoCoverHtml(hideTypoInitially)}<img src="${escHtml(item.thumbUrl)}" alt="${hideTypoInitially ? escHtml(item.label) : ''}" loading="eager"${unverifiedAttrs}${fbAttr}>`
     : typoCoverHtml(false);
 
   const viewAttrs = item.views
@@ -2290,7 +2289,6 @@ export function renderReleaseCardsWithMonthDividers(items, { timeZone = 'UTC', r
       badgeSubText: viewsBit,
       timeZone,
       hidden: hasFilter && !relTypes.has((item.type || '').toLowerCase()),
-      eager: parts.length < 14,
     }));
   }
   return { html: parts.join(''), lastMonth, bucketMode: mode };
