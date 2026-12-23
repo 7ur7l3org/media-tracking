@@ -449,6 +449,53 @@ window.switchHierarchyVersion = function(qid, version) {
   }
 };
 
+function dedupeSsrSlots(ssrContent) {
+  if (!ssrContent) return;
+  for (const nid of ['propertiesSlot', 'seriesSlot']) {
+    const matches = Array.from(ssrContent.querySelectorAll(`#${nid}`));
+    if (matches.length <= 1) continue;
+    // Prefer a JS-ready slot, else an SSR-populated slot, else the last non-placeholder slot
+    const winner = matches.find(el => el.getAttribute('data-js-ready') === '1')
+      || matches.find(el => !el.querySelector('[data-loading-placeholder="1"]') && el.innerHTML.trim())
+      || matches[matches.length - 1];
+    for (const el of matches) {
+      if (el !== winner) el.remove();
+    }
+  }
+}
+
+function ensureStreamRaceObserver(ssrContent) {
+  if (!ssrContent || ssrContent._streamRaceObserver) return;
+  if (document.readyState !== 'loading') {
+    dedupeSsrSlots(ssrContent);
+    return;
+  }
+  const obs = new MutationObserver((mutations) => {
+    for (const m of mutations) {
+      for (const node of m.addedNodes) {
+        if (!node || node.nodeType !== 1) continue;
+        const nid = node.id;
+        if (nid !== 'propertiesSlot' && nid !== 'seriesSlot') continue;
+        const matches = ssrContent.querySelectorAll(`#${nid}`);
+        if (matches.length <= 1) continue;
+        const first = matches[0];
+        if (first.getAttribute('data-js-ready') === '1') {
+          node.remove();
+        } else {
+          first.replaceWith(node);
+        }
+      }
+    }
+  });
+  obs.observe(ssrContent, { childList: true });
+  ssrContent._streamRaceObserver = obs;
+  document.addEventListener('DOMContentLoaded', () => {
+    obs.disconnect();
+    ssrContent._streamRaceObserver = null;
+    dedupeSsrSlots(ssrContent);
+  }, { once: true });
+}
+
 /**
  * Mounts local Tracking panel + subtle loading placeholders immediately from QID
  * BEFORE Special:EntityData returns from Wikidata (cuts Tracking paint by ~400-600ms
@@ -456,12 +503,18 @@ window.switchHierarchyVersion = function(qid, version) {
  */
 async function mountEarlyEntityShell(qid) {
   try {
+    window._pendingEntityQid = qid;
     const infoDisplay = document.getElementById('infoDisplay');
     if (!infoDisplay) return;
     window.__ueueMark?.('earlyShell', document.readyState);
 
+    // Attach stream-race observer BEFORE creating placeholders so incoming SSR Flush 2/3
+    // cleanly replaces placeholders instead of leaving duplicate "Loading..." lines above SSR content!
+    const ssrContent = infoDisplay.querySelector('.ssr-content[data-ssr="1"]');
+    if (ssrContent) ensureStreamRaceObserver(ssrContent);
+
     // Immediately show subtle loading placeholders BEFORE awaiting LightningFS so the area under the Hero is never blank!
-    const container = infoDisplay.querySelector('.ssr-content[data-ssr="1"]') || infoDisplay;
+    const container = ssrContent || infoDisplay;
     let propsSlot = document.getElementById('propertiesSlot');
     if (!propsSlot) {
       propsSlot = document.createElement('div');
@@ -496,7 +549,9 @@ async function mountEarlyEntityShell(qid) {
     backendEl.innerHTML = backendSection;
     window.backendModule?.attachAddEntryHandlers?.(qid);
     window.__ueueMark?.('earlyTrack', document.readyState);
-  } catch {}
+  } catch (err) {
+    console.warn('mountEarlyEntityShell failed:', err);
+  }
 }
 
 /**
@@ -649,36 +704,9 @@ async function renderEntity(entity, qid, updateHistory = true) {
         ssrContent.appendChild(s);
       }
 
-      // If the SSR HTTP stream is still open (readyState === 'loading'), watch .ssr-content for incoming Flush 2/3 slots:
-      // - If JS already won the race (data-js-ready="1"), drop the late duplicate SSR node.
-      // - If SSR won the race (JS placeholder still empty), adopt the streamed SSR node immediately!
-      if (document.readyState === 'loading' && !ssrContent._streamRaceObserver) {
-        const obs = new MutationObserver((mutations) => {
-          for (const m of mutations) {
-            for (const node of m.addedNodes) {
-              if (!node || node.nodeType !== 1) continue;
-              const nid = node.id;
-              if (nid !== 'propertiesSlot' && nid !== 'seriesSlot') continue;
-              const matches = ssrContent.querySelectorAll(`#${nid}`);
-              if (matches.length <= 1) continue;
-              const first = matches[0];
-              if (first.getAttribute('data-js-ready') === '1') {
-                // JS/IndexedDB won the race -> discard late SSR chunk
-                node.remove();
-              } else {
-                // SSR stream won the race -> replace empty JS placeholder with streamed SSR slot
-                first.replaceWith(node);
-              }
-            }
-          }
-        });
-        obs.observe(ssrContent, { childList: true });
-        ssrContent._streamRaceObserver = obs;
-        document.addEventListener('DOMContentLoaded', () => {
-          obs.disconnect();
-          ssrContent._streamRaceObserver = null;
-        }, { once: true });
-      }
+      // Ensure stream-race observer & clean up any duplicate SSR/placeholder slots
+      ensureStreamRaceObserver(ssrContent);
+      dedupeSsrSlots(ssrContent);
       // Restore exact saved scrollY on Back/Forward navigation after Tracking panel mounts
       try {
         const navType = performance.getEntriesByType?.('navigation')?.[0]?.type;

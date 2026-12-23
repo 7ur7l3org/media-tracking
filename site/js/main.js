@@ -1712,11 +1712,16 @@ whenDocumentBodyReady(navigateFromUrl);
 
 // Listen for backend updates to refresh user tracking details without re-fetching Wikidata/SPARQL
 document.addEventListener('backendUpdated', () => {
-  const qid = window.currentEntity?.id;
+  const qid = window.currentEntity?.id || window._pendingEntityQid;
   if (!qid) return;
-  const container = document.getElementById('backendDetailsContainer');
-  if (container && typeof renderBackendDetails === 'function') {
-    container.innerHTML = renderBackendDetails(qid);
-    window.backendModule?.attachAddEntryHandlers?.(qid);
+  const infoDisplay = document.getElementById('infoDisplay');
+  if (!infoDisplay || typeof renderBackendDetails !== 'function') return;
+  let container = document.getElementById('backendDetailsContainer');
+  if (!container) {
+    container = document.createElement('div');
+    container.id = 'backendDetailsContainer';
+    infoDisplay.prepend(container);
   }
+  container.innerHTML = renderBackendDetails(qid);
+  window.backendModule?.attachAddEntryHandlers?.(qid);
 });
