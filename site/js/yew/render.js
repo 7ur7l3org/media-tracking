@@ -568,6 +568,9 @@ export function renderPartonomyHtml({
     }
   }
 
+  const disambig = hierarchy?.structure?.disambig || {};
+  const entityHref = (id, lbl) => formatEntityPath(id, { slug: buildEntitySlug(lbl, disambig?.[id]?.year || '') });
+
   const renderBranch = (pid, visited, budget, depth) => {
     if (depth > 10 || visited.has(pid) || budget.remaining <= 0) return '';
     const nextVisited = new Set(visited);
@@ -591,7 +594,7 @@ export function renderPartonomyHtml({
           ? `<span class="part-num">${escHtml(child.ordinal)}.</span>`
           : (anyOrdinal ? '<span class="part-num">·</span>' : '');
         const cLabel = child.child || child.childId;
-        const cHref = formatEntityPath(child.childId, { slug: buildEntitySlug(cLabel) });
+        const cHref = entityHref(child.childId, cLabel);
         const mainLink = `<a href="${escHtml(cHref)}">${escHtml(cLabel)}</a>${qSupHtml(child.childId)}`;
         const titleHtml = `${ordinal}<span class="part-label">${isCurrent ? '<strong class="current-entry">' : ''}${mainLink}${isCurrent ? '</strong>' : ''}</span>`;
         const statsHtml = statsByQid?.[child.childId] || '';
@@ -633,7 +636,7 @@ export function renderPartonomyHtml({
           const isCurrent = m.id === qid;
           const mLabel = m.label || m.title || m.id;
           const ord = m.ordinal ? `${escHtml(m.ordinal)}. ` : '';
-          const mHref = formatEntityPath(m.id, { slug: buildEntitySlug(mLabel) });
+          const mHref = entityHref(m.id, mLabel);
           html += `<li>${isCurrent ? '<strong class="current-entry">' : ''}${ord}<a href="${escHtml(mHref)}">${escHtml(mLabel)}</a>${isCurrent ? '</strong>' : ''}</li>`;
         }
         if (omittedFlat > 0) {
@@ -648,12 +651,12 @@ export function renderPartonomyHtml({
   let directSeqHtml = '';
   if (seq.previous?.id) {
     const pLabel = seq.previous.label || seq.previous.id;
-    const pHref = formatEntityPath(seq.previous.id, { slug: buildEntitySlug(pLabel) });
+    const pHref = entityHref(seq.previous.id, pLabel);
     directSeqHtml += `<p>Follows: <a href="${escHtml(pHref)}">${escHtml(pLabel)}</a>${qSupHtml(seq.previous.id)}</p>`;
   }
   if (seq.next?.id) {
     const nLabel = seq.next.label || seq.next.id;
-    const nHref = formatEntityPath(seq.next.id, { slug: buildEntitySlug(nLabel) });
+    const nHref = entityHref(seq.next.id, nLabel);
     directSeqHtml += `<p>Followed by: <a href="${escHtml(nHref)}">${escHtml(nLabel)}</a>${qSupHtml(seq.next.id)}</p>`;
   }
 
@@ -664,7 +667,7 @@ export function renderPartonomyHtml({
   if (parentRoots.length > 0) {
     for (const rootId of parentRoots) {
       const rLabel = labelMap.get(rootId) || rootId;
-      const rHref = formatEntityPath(rootId, { slug: buildEntitySlug(rLabel) });
+      const rHref = entityHref(rootId, rLabel);
       const leftText = `Part of the series${p179Sup}`;
       const rightText = `<a href="${escHtml(rHref)}">${escHtml(rLabel)}</a>${qSupHtml(rootId)}`;
       const aggText = renderAggBadge(rootId, 'consumed ');

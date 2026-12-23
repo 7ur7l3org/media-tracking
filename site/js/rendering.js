@@ -362,11 +362,15 @@ async function updateEntityRefsBar(entity, qid, hierarchy) {
   const canonPath = window.yew.router.formatEntityPath(qid, { slug: canonSlug });
   const currentPath = decodeURIComponent(window.location.pathname || '') || canonPath;
 
-  let disambigMap = hierarchy?.structure?.disambig || null;
-  if (!disambigMap) {
-    const colliding = window.yew.router.findCollidingSiblingQids?.(hierarchy) || [];
-    disambigMap = colliding.length > 0 ? await window.yew.router.fetchDisambigMap(colliding) : {};
+  let disambigMap = hierarchy?.structure?.disambig ? { ...hierarchy.structure.disambig } : null;
+  const colliding = window.yew.router.findCollidingSiblingQids?.(hierarchy) || [];
+  const ancQids = (hierarchy?.ancestry || []).map(a => a?.id).filter(Boolean);
+  const missingDisambig = Array.from(new Set([...colliding, ...ancQids])).filter(id => !disambigMap?.[id]);
+  if (missingDisambig.length > 0) {
+    const fetched = await window.yew.router.fetchDisambigMap(missingDisambig);
+    disambigMap = { ...(disambigMap || {}), ...fetched };
   }
+  disambigMap = disambigMap || {};
   const partRefs = window.yew.router.computePartonomyRefs(hierarchy, qid, disambigMap);
   const isActivePart = (r) => Boolean(
     window._activeRouteRef &&
