@@ -1579,8 +1579,8 @@ body.has-entity #searchDetails[open] #searchSection {
   color: #c9a96e;
 }
 .hero-year {
-  font-family: var(--font-sans, sans-serif);
-  font-size: 0.48em;
+  font-family: var(--font-mono);
+  font-size: 0.44em;
   font-weight: 400;
   color: #9e9ea8;
   margin-left: 0.45rem;
