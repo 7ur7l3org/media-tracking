@@ -142,7 +142,7 @@ export function renderEntityHeroHtml({
   const posterInner = renderCoverArtSlotHtml(cover, label, qid, { isSsr });
   const artBadge = renderArtBadgeHtml(cover);
 
-  return `<div id="entityHero" class="entity-hero${hasCoverCls}"${isSsr ? ' data-ssr="1"' : ''}>
+  return `<div id="entityHero" class="entity-hero${hasCoverCls}" data-qid="${escHtml(qid)}"${isSsr ? ' data-ssr="1"' : ''}>
     <div id="entityHeroBg" class="entity-hero-bg"${bgStyle}></div>
     <div class="entity-hero-inner">
       <div id="coverArtSlot" class="entity-hero-poster-slot">${posterInner}</div>

@@ -675,7 +675,8 @@ async function renderEntity(entity, qid, updateHistory = true) {
   const infoDisplay = document.getElementById('infoDisplay');
   const ssrHero = heroSlot?.querySelector('#entityHero[data-ssr="1"]');
   const ssrContent = infoDisplay?.querySelector('.ssr-content[data-ssr="1"]');
-  const isHydratingSameSsr = Boolean(ssrHero && ssrContent && !updateHistory);
+  const ssrHeroQid = (ssrHero?.getAttribute('data-qid') || ssrHero?.querySelector('.qid-badge a')?.textContent || '').trim().toUpperCase();
+  const isHydratingSameSsr = Boolean(ssrHero && ssrContent && !updateHistory && ssrHeroQid === String(qid || '').toUpperCase());
 
   if (heroSlot) {
     if (!isHydratingSameSsr) {
