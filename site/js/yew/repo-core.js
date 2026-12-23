@@ -895,12 +895,9 @@ export function createRepoCore({
 
   // ---------- Account Settings Repo Operations ----------
   async function syncSettingsRepo({ force = false } = {}) {
-    if (settingsSyncPromise) return settingsSyncPromise;
-    if (!force && lastSettingsSyncAt && (Date.now() - lastSettingsSyncAt < 15_000)) {
-      let config = null, tvdbCovers = null;
-      try { config = JSON.parse(await pfs.readFile(`${SETTINGS_REPO_DIR}/${CONFIG_FILENAME}`, 'utf8')); } catch {}
-      try { tvdbCovers = JSON.parse(await pfs.readFile(`${SETTINGS_REPO_DIR}/${TVDB_COVERS_FILENAME}`, 'utf8')); } catch {}
-      return { config, tvdbCovers, skipped: true };
+    if (settingsSyncPromise) {
+      emitDiag('WORKER syncSettings: joining already in-flight sync');
+      return settingsSyncPromise;
     }
     settingsSyncPromise = (async () => {
       const login = await getValidLogin();
@@ -1101,9 +1098,9 @@ export function createRepoCore({
 
   // ---------- Content Repo Sync & Verification ----------
   async function syncAllRepos({ force = false } = {}) {
-    if (allSyncPromise) return allSyncPromise;
-    if (!force && lastAllSyncAt && (Date.now() - lastAllSyncAt < 15_000) && mountedRepos.length > 0) {
-      return mountedRepos;
+    if (allSyncPromise) {
+      emitDiag('WORKER syncAll: joining already in-flight sync');
+      return allSyncPromise;
     }
     allSyncPromise = (async () => {
       const login = await getValidLogin();
