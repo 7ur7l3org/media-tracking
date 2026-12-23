@@ -389,39 +389,46 @@ async function navigateFromUrl() {
     }
 
     // Track Home card image load / error / fallback-swap timings for Copy ALL Diagnostics
-    try {
-      const imgDiag = { total: 0, loaded: 0, errored: 0, events: [] };
-      window._homeImgDiag = imgDiag;
-      const imgs = Array.from(homeEl.querySelectorAll('.home-card[data-qid] .home-card-poster img'));
-      imgDiag.total = imgs.length;
-      for (const img of imgs) {
-        const qid = img.closest('.home-card')?.getAttribute('data-qid') || '?';
-        const origSrc = img.getAttribute('src') || '';
-        const host = (() => { try { return new URL(origSrc).host; } catch { return '?'; } })();
-        const record = (ev) => {
-          const curUrl = img.currentSrc || img.src || origSrc;
-          const perfEntries = performance.getEntriesByName?.(curUrl) || [];
-          const lastPerf = perfEntries.length ? perfEntries[perfEntries.length - 1] : null;
-          imgDiag.events.push({
-            qid,
-            ev,
-            t: Math.round(performance.now()),
-            host,
-            curHost: (() => { try { return new URL(curUrl).host; } catch { return '?'; } })(),
-            loading: img.getAttribute('loading') || '',
-            natW: img.naturalWidth || 0,
-            xfer: lastPerf ? (typeof lastPerf.transferSize === 'number' ? lastPerf.transferSize : -1) : -1,
-          });
-        };
-        if (img.complete) {
-          if (img.naturalWidth > 0) { imgDiag.loaded++; record('complete-ok'); }
-          else { imgDiag.errored++; record('complete-err'); }
-        } else {
-          img.addEventListener('load', () => { imgDiag.loaded++; record('load'); });
-          img.addEventListener('error', () => { imgDiag.errored++; record('error'); });
+    const attachHomeImgDiag = () => {
+      try {
+        const imgDiag = { total: 0, loaded: 0, errored: 0, events: [] };
+        window._homeImgDiag = imgDiag;
+        const imgs = Array.from(homeEl.querySelectorAll('.home-card[data-qid] .home-card-poster img'));
+        imgDiag.total = imgs.length;
+        for (const img of imgs) {
+          const qid = img.closest('.home-card')?.getAttribute('data-qid') || '?';
+          const origSrc = img.getAttribute('src') || '';
+          const host = (() => { try { return new URL(origSrc).host; } catch { return '?'; } })();
+          const record = (ev) => {
+            const curUrl = img.currentSrc || img.src || origSrc;
+            const perfEntries = performance.getEntriesByName?.(curUrl) || [];
+            const lastPerf = perfEntries.length ? perfEntries[perfEntries.length - 1] : null;
+            imgDiag.events.push({
+              qid,
+              ev,
+              t: Math.round(performance.now()),
+              host,
+              curHost: (() => { try { return new URL(curUrl).host; } catch { return '?'; } })(),
+              loading: img.getAttribute('loading') || '',
+              natW: img.naturalWidth || 0,
+              xfer: lastPerf ? (typeof lastPerf.transferSize === 'number' ? lastPerf.transferSize : -1) : -1,
+            });
+          };
+          if (img.complete) {
+            if (img.naturalWidth > 0) { imgDiag.loaded++; record('complete-ok'); }
+            else { imgDiag.errored++; record('complete-err'); }
+          } else {
+            img.addEventListener('load', () => { imgDiag.loaded++; record('load'); });
+            img.addEventListener('error', () => { imgDiag.errored++; record('error'); });
+          }
         }
-      }
-    } catch {}
+      } catch {}
+    };
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', attachHomeImgDiag, { once: true });
+    } else {
+      attachHomeImgDiag();
+    }
 
     // Upgrade Home cards from local yewSwrCache so any entity visited locally shows its exact verified cover immediately
     waitForYew().then(async () => {

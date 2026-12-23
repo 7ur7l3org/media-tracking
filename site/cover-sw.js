@@ -12,7 +12,8 @@
  */
 
 const CACHE_NAME = 'ueue-cover-cache-v1';
-const TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+const TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days for 200 images
+const TTL_404_MS = 24 * 60 * 60 * 1000; // 24 hours for 404/410 (prevents 340ms network stall on every reload before onerror fallback)
 const COVER_HOSTS = new Set([
   'upload.wikimedia.org',
   'thumb.wikimedia.org',
@@ -60,15 +61,13 @@ async function fetchAndStore(req, cache, event) {
     // can inspect res.ok and never cache 429/5xx errors.
     const corsReq = new Request(req.url, { mode: 'cors', credentials: 'omit' });
     const res = await fetch(corsReq);
-    if (!res.ok) {
-      if (res.status === 404 || res.status === 410) {
-        const del = cache.delete(req.url).catch(() => {});
-        if (event?.waitUntil) event.waitUntil(del);
-      }
+    const isNotFound = res.status === 404 || res.status === 410;
+    if (!res.ok && !isNotFound) {
+      // Never cache 429 / 5xx transient errors
       return res;
     }
     const headers = new Headers(res.headers);
-    headers.set('Cache-Control', 'public, max-age=604800');
+    headers.set('Cache-Control', isNotFound ? 'public, max-age=86400' : 'public, max-age=604800');
     headers.set('X-Ueue-Cached-At', String(Date.now()));
     const wrapped = new Response(res.body, {
       status: res.status,
@@ -89,7 +88,8 @@ async function handleCoverRequest(req, event) {
   const cached = await cache.match(req.url);
   if (cached) {
     const cachedAt = Number(cached.headers.get('X-Ueue-Cached-At') || 0);
-    if (cachedAt && (Date.now() - cachedAt) >= TTL_MS) {
+    const ttl = (cached.status === 404 || cached.status === 410) ? TTL_404_MS : TTL_MS;
+    if (cachedAt && (Date.now() - cachedAt) >= ttl) {
       event.waitUntil(fetchAndStore(req, cache, event).catch(() => {}));
     }
     return cached;
