@@ -390,3 +390,56 @@ Deno.test('home.js renders Releases calendar windows, Trending (creative/all), N
   const hAll = renderHomeHtml(bundle, { trendingScope: 'all', timeZone: 'UTC' });
   assert(hAll.mainHtml.includes('data-toggle-pane="trending:all">') && hAll.mainHtml.includes('data-toggle-pane="trending:creative" hidden>'), 'should show all trending when scope=all');
 });
+
+import { createCoverProbeCache } from '../functions/lib/cover-dead.js';
+import { resolveCoversBatch } from '../site/js/yew/cover-art.js';
+
+Deno.test('cover-probe KV cache: single KV read + <=1 KV write, enforces subrequest budget, and inherits parent on 404', async () => {
+  const kv = new Map();
+  let kvGets = 0;
+  let kvPuts = 0;
+  const store = {
+    async getJson(k) { kvGets++; return { value: kv.has(k) ? JSON.parse(kv.get(k)) : null }; },
+    async putJson(k, v) { kvPuts++; kv.set(k, JSON.stringify(v)); },
+  };
+  let headCalls = 0;
+  const mockHead = async (url) => {
+    headCalls++;
+    if (url.includes('tt43329993')) return { status: 404, ok: false };
+    return { status: 200, ok: true };
+  };
+
+  // Request 1: budget=2 probes tt43329993 (404) + tt11041332 (200), defers tt99999999 (budget reached)
+  const pc1 = await createCoverProbeCache(store, { maxProbes: 2, headCheck: mockHead });
+  const fetchJson = async (url) => {
+    if (url.includes('Q106830311')) {
+      return { entities: { Q106830311: { id: 'Q106830311', labels: { en: { value: 'Yellowjackets' } }, claims: { P345: [{ mainsnak: { datavalue: { value: 'tt11041332' } } }] }, sitelinks: {} } } };
+    }
+    return { query: { pages: {} } };
+  };
+  const ep = {
+    id: 'Q143060156',
+    claims: {
+      P345: [{ mainsnak: { datavalue: { value: 'tt43329993' } } }],
+      P179: [{ mainsnak: { datavalue: { value: { 'entity-type': 'item', id: 'Q106830311' } } } }],
+    },
+    sitelinks: {},
+  };
+  const covers = await resolveCoversBatch({ Q143060156: ep }, { fetchJson, deadUrls: pc1.deadUrls, probeUrl: pc1.probeUrl });
+  assert(covers.Q143060156?.url?.includes('tt11041332') && covers.Q143060156?.inherited === true, `expected inherited parent cover: ${JSON.stringify(covers)}`);
+  // Third distinct URL hits budget -> deferred (optimistic true, no 3rd HEAD)
+  const thirdOk = await pc1.probeUrl('https://live.metahub.space/poster/medium/tt99999999/img');
+  assert(thirdOk === true, 'deferred probe should pass through optimistically');
+  assert(pc1.stats().probed === 2 && pc1.stats().deferred === 1, `unexpected stats: ${JSON.stringify(pc1.stats())}`);
+  await pc1.flush();
+  assert(kvPuts === 1, `expected 1 KV write, got ${kvPuts}`);
+
+  // Request 2: warm KV hit -> 0 HEAD requests for already-probed URLs, probes the previously deferred 3rd URL!
+  headCalls = 0;
+  const pc2 = await createCoverProbeCache(store, { maxProbes: 2, headCheck: mockHead });
+  assert(await pc2.probeUrl('https://live.metahub.space/poster/medium/tt43329993/img') === false, 'cached 404 should return false with 0 HEAD');
+  assert(await pc2.probeUrl('https://live.metahub.space/poster/medium/tt11041332/img') === true, 'cached 200 should return true with 0 HEAD');
+  assert(headCalls === 0, `expected 0 HEAD calls on cached URLs, got ${headCalls}`);
+  assert(await pc2.probeUrl('https://live.metahub.space/poster/medium/tt99999999/img') === true, 'deferred URL should now be probed');
+  assert(headCalls === 1, `expected 1 HEAD call for newly probed URL, got ${headCalls}`);
+});

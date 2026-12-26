@@ -1,10 +1,15 @@
 // functions/lib/cover-dead.js
-// Single-KV-key negative cache for known-404 cover URLs (24h TTL per entry).
-// Costs 1 cached L1/KV read on Home SSR so known-404 deterministic URLs (Metahub, Steam,
-// OpenLibrary, CoverArtArchive) are skipped at SSR time — zero broken-image icon flash!
+// Unified single-KV-key durable cache for ALL upstream cover URL probe results (`cover-probe:v1`):
+//   - ok: 1 (HTTP 2xx image) -> 7-day TTL (matches cover-sw.js)
+//   - ok: 0 (HTTP 404/410 or non-image) -> 24-hour TTL
+// Costs 1 KV read (0 on L1 Cache API hit) and <=1 KV write per request regardless of card count,
+// and enforces a per-request Cloudflare Workers subrequest budget (`maxProbes`) so Home, Search,
+// and Entity SSR all share the exact same probe-and-inherit code path!
 
-export const DEAD_COVER_KV_KEY = 'cover-dead:v1';
-export const DEAD_COVER_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+export const COVER_PROBE_KV_KEY = 'cover-probe:v1';
+export const DEAD_COVER_KV_KEY = 'cover-dead:v1'; // legacy read-only migration fallback
+export const PROBE_OK_TTL_MS = 7 * 24 * 60 * 60 * 1000;   // 7 days
+export const DEAD_COVER_TTL_MS = 24 * 60 * 60 * 1000;     // 24 hours
 
 export const ALLOWED_COVER_HOSTS = new Set([
   'live.metahub.space',
@@ -28,38 +33,127 @@ export function isAllowedCoverUrl(rawUrl) {
   }
 }
 
-function pruneMap(map, now = Date.now()) {
+function pruneProbeMap(map, now = Date.now()) {
   const clean = {};
-  for (const [u, ts] of Object.entries(map || {})) {
-    if (typeof ts === 'number' && (now - ts) < DEAD_COVER_TTL_MS && isAllowedCoverUrl(u)) {
-      clean[u] = ts;
+  for (const [u, entry] of Object.entries(map || {})) {
+    if (!isAllowedCoverUrl(u)) continue;
+    // Support both new `{ ok: 1|0, ts }` and legacy `ts` (dead-only) entries
+    const ok = typeof entry === 'number' ? 0 : (entry?.ok ? 1 : 0);
+    const ts = typeof entry === 'number' ? entry : entry?.ts;
+    if (typeof ts !== 'number') continue;
+    const ttl = ok ? PROBE_OK_TTL_MS : DEAD_COVER_TTL_MS;
+    if ((now - ts) < ttl) {
+      clean[u] = { ok, ts };
     }
   }
   return clean;
 }
 
-export async function loadDeadCoverUrls(store) {
-  if (!store?.getJson) return new Set();
-  try {
-    const { value } = await store.getJson(DEAD_COVER_KV_KEY, { l1TtlSec: 60 });
-    const clean = pruneMap(value);
-    return new Set(Object.keys(clean));
-  } catch {
-    return new Set();
-  }
-}
-
-async function headCheckStatus(url) {
+async function headCheckImage(url) {
   try {
     const res = await fetch(url, {
       method: 'HEAD',
       redirect: 'follow',
-      headers: { 'User-Agent': 'ueue-cover-probe/0.1 (https://ueue.7ur.it)' },
+      headers: { 'User-Agent': 'ueue-cover-probe/0.2 (https://ueue.7ur.it)' },
     });
-    return res.status;
+    if (res.status >= 200 && res.status < 300) {
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      return { status: res.status, ok: !ct || ct.startsWith('image/') };
+    }
+    return { status: res.status, ok: false };
   } catch {
-    return 0;
+    return { status: 0, ok: false };
   }
+}
+
+async function loadRawProbeMap(store, { l1TtlSec = 60 } = {}) {
+  if (!store?.getJson) return {};
+  const now = Date.now();
+  try {
+    const { value } = await store.getJson(COVER_PROBE_KV_KEY, { l1TtlSec });
+    if (value && typeof value === 'object') return pruneProbeMap(value, now);
+    // One-time fallback to legacy cover-dead:v1 if cover-probe:v1 hasn't been written yet
+    const legacy = await store.getJson(DEAD_COVER_KV_KEY, { l1TtlSec }).catch(() => ({ value: null }));
+    if (legacy?.value && typeof legacy.value === 'object') return pruneProbeMap(legacy.value, now);
+  } catch {}
+  return {};
+}
+
+export async function loadDeadCoverUrls(store) {
+  const map = await loadRawProbeMap(store, { l1TtlSec: 60 });
+  const dead = new Set();
+  for (const [u, entry] of Object.entries(map)) {
+    if (!entry.ok) dead.add(u);
+  }
+  return dead;
+}
+
+/**
+ * Loads the single-KV durable cover probe map once per request and returns a budgeted `probeUrl(url)`
+ * helper + `deadUrls` Set + `flush()` writer (at most 1 KV write per request).
+ */
+export async function createCoverProbeCache(store, { maxProbes = 20, headCheck = headCheckImage } = {}) {
+  const map = await loadRawProbeMap(store, { l1TtlSec: 60 });
+  const deadUrls = new Set();
+  for (const [u, entry] of Object.entries(map)) {
+    if (!entry.ok) deadUrls.add(u);
+  }
+
+  let probesUsed = 0;
+  let deferredCount = 0;
+  let dirty = false;
+  const inFlight = new Map(); // url -> Promise<boolean>
+
+  const probeUrl = async (url) => {
+    if (!url || !isAllowedCoverUrl(url)) return false;
+    const cached = map[url];
+    if (cached) return Boolean(cached.ok);
+    if (inFlight.has(url)) return inFlight.get(url);
+    if (probesUsed >= maxProbes) {
+      deferredCount++;
+      // Optimistic pass-through when CF subrequest budget is exhausted so we never blank a valid cover
+      return true;
+    }
+    probesUsed++;
+    const p = (async () => {
+      const res = await headCheck(url);
+      if (res.status === 0 || res.status === 429 || res.status >= 500) {
+        // Transient network / rate-limit error: don't poison durable cache
+        return true;
+      }
+      const ok = res.ok ? 1 : 0;
+      map[url] = { ok, ts: Date.now() };
+      if (!ok) deadUrls.add(url);
+      else deadUrls.delete(url);
+      dirty = true;
+      return Boolean(ok);
+    })().finally(() => { inFlight.delete(url); });
+    inFlight.set(url, p);
+    return p;
+  };
+
+  const flush = async () => {
+    if (!dirty || !store?.putJson) return false;
+    dirty = false;
+    const pruned = pruneProbeMap(map, Date.now());
+    await store.putJson(COVER_PROBE_KV_KEY, pruned, { l1TtlSec: 60, kvTtlSec: 7 * 86400 }).catch(() => {});
+    return true;
+  };
+
+  return {
+    deadUrls,
+    isKnown: (url) => Boolean(url && map[url]),
+    isKnownOk: (url) => Boolean(url && map[url]?.ok === 1),
+    isKnownDead: (url) => Boolean(url && map[url]?.ok === 0),
+    probeUrl,
+    flush,
+    stats: () => ({
+      probed: probesUsed,
+      deferred: deferredCount,
+      maxProbes,
+      totalCached: Object.keys(map).length,
+    }),
+  };
 }
 
 export async function recordDeadCoverUrls(store, rawUrls, { probe = false } = {}) {
@@ -68,36 +162,35 @@ export async function recordDeadCoverUrls(store, rawUrls, { probe = false } = {}
   if (!uniq.length) return { recorded: [], cleared: [] };
 
   const now = Date.now();
-  const existingRes = await store.getJson(DEAD_COVER_KV_KEY, { l1TtlSec: 0 }).catch(() => ({ value: null }));
-  const map = pruneMap(existingRes?.value, now);
+  const map = await loadRawProbeMap(store, { l1TtlSec: 0 });
 
   const recorded = [];
   const cleared = [];
   let changed = false;
 
   if (probe) {
-    const checks = await Promise.all(uniq.map(async (u) => [u, await headCheckStatus(u)]));
-    for (const [u, status] of checks) {
-      if (status === 404 || status === 410) {
-        if (!map[u]) changed = true;
-        map[u] = now;
+    const checks = await Promise.all(uniq.map(async (u) => [u, await headCheckImage(u)]));
+    for (const [u, res] of checks) {
+      if (res.status === 404 || res.status === 410 || (res.status >= 200 && res.status < 300 && !res.ok)) {
+        if (map[u]?.ok !== 0) changed = true;
+        map[u] = { ok: 0, ts: now };
         recorded.push(u);
-      } else if (status >= 200 && status < 300 && map[u]) {
-        delete map[u];
-        changed = true;
+      } else if (res.ok) {
+        if (map[u]?.ok !== 1) changed = true;
+        map[u] = { ok: 1, ts: now };
         cleared.push(u);
       }
     }
   } else {
     for (const u of uniq) {
-      if (!map[u]) changed = true;
-      map[u] = now;
+      if (map[u]?.ok !== 0) changed = true;
+      map[u] = { ok: 0, ts: now };
       recorded.push(u);
     }
   }
 
   if (changed) {
-    await store.putJson(DEAD_COVER_KV_KEY, map, { l1TtlSec: 60, kvTtlSec: 86400 }).catch(() => {});
+    await store.putJson(COVER_PROBE_KV_KEY, map, { l1TtlSec: 60, kvTtlSec: 7 * 86400 }).catch(() => {});
   }
   return { recorded, cleared };
 }

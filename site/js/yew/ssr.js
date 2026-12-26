@@ -97,10 +97,10 @@ async function fetchBatchedEntities(ids, props, fetchJson) {
   return out;
 }
 
-async function fetchPublicCover(entity, transport) {
+async function fetchPublicCover(entity, transport, probeUrl = null) {
   if (!entity || !transport) return null;
   try {
-    return await resolvePublicCover(entity, { transport });
+    return await resolvePublicCover(entity, { transport, probeUrl });
   } catch {
     return null;
   }
@@ -274,6 +274,7 @@ export async function startStagedEntityBundle(qid, {
   sparql = null,
   hierarchyService = null,
   schemaTypeCache = null,
+  probeUrl = null,
 } = {}) {
   const cleanQid = String(qid || '').trim().toUpperCase();
   const fetchJson = async (url, timeoutMs = 10000) => {
@@ -402,7 +403,7 @@ export async function startStagedEntityBundle(qid, {
 
   // Await ONLY fast Stage 1 (cover + edge-cached schemaType) so <head> + Hero flush immediately!
   const [cover, schemaInfo] = await Promise.all([
-    fetchPublicCover(entity, transport).catch(() => null),
+    fetchPublicCover(entity, transport, probeUrl).catch(() => null),
     resolveSchemaAndOgType(p31Ids, { sparql, fetchJson, schemaTypeCache }).catch(() => ({ schemaType: 'Thing', ogType: 'website' })),
   ]);
   const { schemaType, ogType } = schemaInfo;

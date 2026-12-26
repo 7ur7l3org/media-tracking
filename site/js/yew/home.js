@@ -997,6 +997,57 @@ function compactEntitiesForCache(ents) {
   return out;
 }
 
+// Reconciles a warm cached Home rawSlice against the shared durable probe cache (`probeUrl`)
+// within the per-request Cloudflare subrequest budget. Already-probed URLs cost 0 outbound requests;
+// unverified deterministic URLs are probed up to budget, and any newly-discovered 404s immediately
+// inherit parent art via the exact same resolveCoversBatch() path!
+async function reconcileWarmCovers(rawSlice, items, { probeUrl, deadUrls, fetchJson, sliceCache, cacheKey, cachePutOpts } = {}) {
+  if (!probeUrl || !Array.isArray(items) || !items.length) return false;
+  const isDeterministicHost = (u) => Boolean(u) && !/\.wikimedia\.org\/|wikipedia\.org\//i.test(u);
+  const toCheck = items.filter(it => it?.qid && isDeterministicHost(it.thumbUrl));
+  if (!toCheck.length) return false;
+
+  const failedQids = [];
+  await Promise.all(toCheck.map(async (it) => {
+    const ok = await probeUrl(it.thumbUrl);
+    if (!ok) failedQids.push(it.qid);
+  }));
+  if (!failedQids.length) return false;
+
+  // For any newly-dead primary URL lacking a valid fallback/inherited cover, run the SAME resolveCoversBatch()
+  // (which skips the now-dead URL via deadUrls/probeUrl and inherits from parents!).
+  const needInherit = {};
+  for (const qid of failedQids) {
+    const e = rawSlice.ents?.[qid];
+    if (e && !rawSlice.inheritedCovers?.[qid]?.url) needInherit[qid] = e;
+  }
+  if (Object.keys(needInherit).length && fetchJson) {
+    const extra = await resolveCoversBatch(needInherit, { fetchJson, size: 'small', thumbWidth: 320, deadUrls, probeUrl }).catch(() => ({}));
+    let mutated = false;
+    if (!rawSlice.inheritedCovers) rawSlice.inheritedCovers = {};
+    if (!rawSlice.altWikiThumbs) rawSlice.altWikiThumbs = {};
+    for (const [qid, cov] of Object.entries(extra)) {
+      if (cov?.inherited && cov?.url) {
+        rawSlice.inheritedCovers[qid] = {
+          url: cov.url,
+          ...(cov.fallbackUrl ? { fallbackUrl: cov.fallbackUrl } : {}),
+          ...(cov.viaQid ? { viaQid: cov.viaQid } : {}),
+        };
+        mutated = true;
+      } else if (cov?.url && String(cov.source || '').endsWith('wiki')) {
+        rawSlice.altWikiThumbs[qid] = cov.url;
+        mutated = true;
+      }
+    }
+    if (mutated && sliceCache?.put && cacheKey && cachePutOpts) {
+      const saveP = sliceCache.put(cacheKey, rawSlice, cachePutOpts).catch(() => {});
+      if (sliceCache.waitUntil) sliceCache.waitUntil(saveP);
+      else await saveP;
+    }
+  }
+  return true;
+}
+
 export async function fetchRecentlyReleased({
   sparql,
   fetchJson,
@@ -1009,6 +1060,7 @@ export async function fetchRecentlyReleased({
   sliceCache = null,
   forceRefresh = false,
   deadUrls = null,
+  probeUrl = null,
 } = {}) {
   const win = resolveCalendarWindow(period, val);
   if (!sparql?.select) return { items: [], window: win, nextOffset: 0, hasMore: false, classQids: [], genreQids: [] };
@@ -1175,7 +1227,7 @@ ORDER BY DESC(?maxDate) DESC(?item)`;
       if (!thumbs[x.enTitle] && ents[x.qid]) missingEnts[x.qid] = ents[x.qid];
     }
     const extraCovers = Object.keys(missingEnts).length
-      ? await resolveCoversBatch(missingEnts, { fetchJson, size: 'small', thumbWidth: 320, deadUrls }).catch(() => ({}))
+      ? await resolveCoversBatch(missingEnts, { fetchJson, size: 'small', thumbWidth: 320, deadUrls, probeUrl }).catch(() => ({}))
       : {};
     const altWikiThumbs = {};
     const inheritedCovers = {};
@@ -1228,7 +1280,21 @@ ORDER BY DESC(?maxDate) DESC(?item)`;
       if (ageMs > staleAfter && sliceCache.waitUntil) {
         sliceCache.waitUntil(computeLive().catch(() => {}));
       }
-      return { ...deriveReleased(value), _cacheTier: tier };
+      let derived = deriveReleased(value);
+      const changed = await reconcileWarmCovers(value, derived.items, {
+        probeUrl,
+        deadUrls,
+        fetchJson,
+        sliceCache,
+        cacheKey,
+        cachePutOpts: {
+          l1TtlSec: win.isCurrent ? 1800 : 86400,
+          kvTtlSec: isCustomFilter ? 0 : 7 * 86400,
+          l1Only: isCustomFilter,
+        },
+      });
+      if (changed) derived = deriveReleased(value);
+      return { ...derived, _cacheTier: tier };
     }
   }
 
@@ -1391,6 +1457,7 @@ export async function fetchWikipediaTrending({
   sliceCache = null,
   forceRefresh = false,
   deadUrls = null,
+  probeUrl = null,
 } = {}) {
   const cap = Math.max(8, Math.min(100, Number(limit) || 12));
   const off = Math.max(0, Number(offset) || 0);
@@ -1585,7 +1652,7 @@ SELECT DISTINCT ?item ?p31Label ?gLabel ?isExcl WHERE {
       }
     }
     const extraTrendCovers = Object.keys(missingTrendEnts).length
-      ? await resolveCoversBatch(missingTrendEnts, { fetchJson, size: 'small', thumbWidth: 320, deadUrls }).catch(() => ({}))
+      ? await resolveCoversBatch(missingTrendEnts, { fetchJson, size: 'small', thumbWidth: 320, deadUrls, probeUrl }).catch(() => ({}))
       : {};
     const altWikiThumbs = {};
     const inheritedCovers = {};
@@ -1639,7 +1706,20 @@ SELECT DISTINCT ?item ?p31Label ?gLabel ?isExcl WHERE {
         const ageMs = value._cachedAt ? Date.now() - value._cachedAt : Infinity;
         if (ageMs > 15 * 60_000) sliceCache.waitUntil(computeLive().catch(() => {}));
       }
-      return { ...applyExclude(deriveTrending(value)), _cacheTier: tier };
+      let derived = deriveTrending(value);
+      const changed = await reconcileWarmCovers(value, [...(derived.creative || []), ...(derived.all || [])], {
+        probeUrl,
+        deadUrls,
+        fetchJson,
+        sliceCache,
+        cacheKey,
+        cachePutOpts: {
+          l1TtlSec: initWin.isCurrent ? 1800 : 2592000,
+          kvTtlSec: initWin.isCurrent ? 7 * 86400 : null,
+        },
+      });
+      if (changed) derived = deriveTrending(value);
+      return { ...applyExclude(derived), _cacheTier: tier };
     }
   }
 
@@ -1664,6 +1744,7 @@ export async function fetchWikipediaTrendingTimeline({
   sliceCache = null,
   forceRefresh = false,
   deadUrls = null,
+  probeUrl = null,
 } = {}) {
   const yesterdayIso = new Date(Date.now() - 86400_000).toISOString().slice(0, 10);
   const p = (period === 'day' || period === 'week' || period === 'month' || period === 'quarter' || period === 'year') ? period : 'month';
@@ -1686,6 +1767,7 @@ export async function fetchWikipediaTrendingTimeline({
       sliceCache,
       forceRefresh,
       deadUrls,
+      probeUrl,
     }).catch(() => ({
       window: w,
       date: w.val,

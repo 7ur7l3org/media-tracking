@@ -165,7 +165,7 @@ function getParentQids(entity) {
   return out;
 }
 
-export function createCoverArtService({ transport, cache = null, getTvdbKey = null } = {}) {
+export function createCoverArtService({ transport, cache = null, getTvdbKey = null, probeUrl: externalProbeUrl = null } = {}) {
   // In-memory TVDB JWT cache keyed by apiKey (valid ~1 month, refresh every 12h)
   const tvdbTokens = new Map(); // apiKey -> { token, expiresAt }
 
@@ -271,6 +271,7 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
   }
 
   async function probeImageOk(url) {
+    if (externalProbeUrl) return externalProbeUrl(url);
     if (!url || !transport) return false;
     try {
       const res = await transport(url, { method: 'HEAD', timeoutMs: 3500 });
@@ -416,9 +417,9 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
  * Stateless public cover resolver for SSR / Edge Workers (no client cache, no private TVDB keys).
  * Uses the exact same waterfall as client cover-art.js so SSR and client are 1:1.
  */
-export async function resolvePublicCover(entity, { transport } = {}) {
+export async function resolvePublicCover(entity, { transport, probeUrl = null } = {}) {
   if (!entity || !transport) return null;
-  const svc = createCoverArtService({ transport });
+  const svc = createCoverArtService({ transport, probeUrl });
   const hit = await svc.resolveCover(entity, { force: true });
   if (!hit) return null;
   return {
@@ -586,32 +587,48 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
   }
 
   // Assemble final { url, fallbackUrl, source } via the SINGLE shared pickCoverFromSources()
-  for (const [qid, ent] of remaining) {
-    const picked = pickCoverFromSources({
+  // Run probeUrl checks in parallel across the batch so Home (N=50) and Entity (N=1) share
+  // the exact same fast probe-and-inherit path.
+  const pickedEntries = remaining.map(([qid, ent]) => [
+    qid,
+    pickCoverFromSources({
       entity: ent,
       wiki: wikiThumbByQid.get(qid) || null,
       det: detByQid.get(qid) || null,
       thumbWidth,
       size,
       deadUrls,
-    });
-    if (picked.url) {
-      if (probeUrl) {
-        if (await probeUrl(picked.url)) {
-          covers[qid] = {
-            url: picked.url,
-            fallbackUrl: picked.fallbackUrl || undefined,
-            fallbackSource: picked.fallbackSource || undefined,
-            source: picked.source,
-            sourceUrl: picked.sourceUrl || undefined,
-          };
-        } else if (picked.fallbackUrl && await probeUrl(picked.fallbackUrl)) {
+    }),
+  ]);
+
+  if (probeUrl) {
+    await Promise.all(pickedEntries.map(async ([qid, picked]) => {
+      if (!picked.url) return;
+      // Wikipedia pageimages URLs come directly from Wikipedia's live API; only HEAD-probe
+      // deterministic/Commons URLs (or single-entity mode) so we never waste subrequest budget.
+      const isWikiApiUrl = String(picked.source || '').endsWith('wiki');
+      const primaryOk = (isWikiApiUrl && remaining.length > 1) ? true : await probeUrl(picked.url);
+      if (primaryOk) {
+        covers[qid] = {
+          url: picked.url,
+          fallbackUrl: picked.fallbackUrl || undefined,
+          fallbackSource: picked.fallbackSource || undefined,
+          source: picked.source,
+          sourceUrl: picked.sourceUrl || undefined,
+        };
+      } else if (picked.fallbackUrl) {
+        const fbIsWiki = String(picked.fallbackSource || '').endsWith('wiki');
+        if ((fbIsWiki && remaining.length > 1) || await probeUrl(picked.fallbackUrl)) {
           covers[qid] = {
             url: picked.fallbackUrl,
             source: picked.fallbackSource || 'wiki',
           };
         }
-      } else {
+      }
+    }));
+  } else {
+    for (const [qid, picked] of pickedEntries) {
+      if (picked.url) {
         covers[qid] = {
           url: picked.url,
           fallbackUrl: picked.fallbackUrl || undefined,
@@ -630,16 +647,10 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
     const missingWithParents = [];
     const parentQidsNeeded = new Set();
     for (const [qid, ent] of remaining) {
-      const c = covers[qid];
-      const needsPrimary = !c?.url;
-      // When not HEAD-probing (Home/Search), if an entity's only cover is an unprobed deterministic URL
-      // (e.g. an episode IMDb P345 on Metahub that may 404) with no fallbackUrl, pre-resolve the parent cover
-      // so both <img onerror> AND subsequent deadUrls-filtered SSR renders inherit it cleanly!
-      const needsFallback = !probeUrl && Boolean(c?.url && !c?.fallbackUrl && detByQid.has(qid));
-      if (!needsPrimary && !needsFallback) continue;
+      if (covers[qid]?.url) continue;
       const parents = getParentQids(ent).filter(pq => !visited.has(pq));
       if (parents.length > 0) {
-        missingWithParents.push([qid, parents, needsPrimary]);
+        missingWithParents.push([qid, parents]);
         for (const pq of parents) parentQidsNeeded.add(pq);
       }
     }
@@ -672,7 +683,7 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
           maxParentDepth: maxParentDepth - 1,
           _visited: nextVisited,
         });
-        for (const [qid, parents, needsPrimary] of missingWithParents) {
+        for (const [qid, parents] of missingWithParents) {
           for (const pq of parents) {
             const pc = parentCovers[pq];
             if (pc?.url) {
@@ -692,7 +703,7 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
               const viaLabel = pc.viaLabel || parentLabel;
               const viaPath = pc.viaPath || formatEntityPath(viaQid, { slug: buildEntitySlug(viaLabel, parentYear) });
               const baseSource = String(pc.source || '').replace(/\s*\(via [^)]+\)/i, '');
-              const inheritedObj = {
+              covers[qid] = {
                 url: pc.url,
                 fallbackUrl: pc.fallbackUrl || undefined,
                 fallbackSource: pc.fallbackSource || undefined,
@@ -705,16 +716,6 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
                 viaRel: relLabel,
                 inherited: true,
               };
-              if (needsPrimary) {
-                covers[qid] = inheritedObj;
-              } else if (covers[qid]) {
-                covers[qid] = {
-                  ...covers[qid],
-                  fallbackUrl: pc.url,
-                  fallbackSource: inheritedObj.source,
-                  inheritedCover: inheritedObj,
-                };
-              }
               break;
             }
           }

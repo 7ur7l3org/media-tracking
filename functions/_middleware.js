@@ -7,7 +7,7 @@ import { createSparqlClient } from '../site/js/yew/sparql.js';
 import { createHierarchyService } from '../site/js/yew/hierarchy.js';
 import { createMagicResolver } from '../site/js/yew/magic.js';
 import { createEdgeStore } from './lib/edge-store.js';
-import { loadDeadCoverUrls } from './lib/cover-dead.js';
+import { createCoverProbeCache } from './lib/cover-dead.js';
 import { onRequest as handleWisp } from './api/wisp.js';
 import {
   parseRoute,
@@ -118,8 +118,12 @@ async function getBundleWithEdgeSwr(qid, context, { forceRefresh = false } = {})
 
   const fetchAndStore = async () => {
     const { transport, sparql, hierarchyService } = makeServices();
-    const bundle = await fetchPublicEntityBundle(qid, { transport, sparql, hierarchyService, schemaTypeCache });
-    await storeBundleInEdgeCache(store, qid, bundle);
+    const probeCache = await createCoverProbeCache(store, { maxProbes: 12 });
+    const bundle = await fetchPublicEntityBundle(qid, { transport, sparql, hierarchyService, schemaTypeCache, probeUrl: probeCache.probeUrl });
+    await Promise.all([
+      storeBundleInEdgeCache(store, qid, bundle),
+      probeCache.flush(),
+    ]);
     return bundle;
   };
 
@@ -263,11 +267,12 @@ export async function onRequest(context) {
 
     // Stream HTML progressively while every upstream slice (Releases, Trending periods, Newly Added)
     // is independently cached in L1 + durable KV! Warm slices resolve in ~15-50ms; cold slices stream cleanly.
-    const [shellRes, buildInfo, deadUrls] = await Promise.all([
+    const [shellRes, buildInfo, probeCache] = await Promise.all([
       fetchIndexShell(context, url),
       getBuildInfo(context, url),
-      loadDeadCoverUrls(store),
+      createCoverProbeCache(store, { maxProbes: 22 }),
     ]);
+    const { deadUrls, probeUrl } = probeCache;
     const shellRaw = await shellRes.text();
     const { transport, sparql } = makeServices();
     const fetchJson = async (u, timeoutMs = 10000) => {
@@ -283,10 +288,10 @@ export async function onRequest(context) {
       .then(t => buildOntologySummaryFromFullTree(t, { maxRoots: 24, selectedQids: relGenres }))
       .catch(() => ({ roots: [], byId: {}, expandedIds: [], totalNodes: 0, rootCount: 0 }));
     const pReleased = fetchRecentlyReleased({
-      sparql, fetchJson, period: relPeriod, val: relVal, limit: relLimit, classQids: relClasses, genreQids: relGenres, sliceCache, forceRefresh, deadUrls,
+      sparql, fetchJson, period: relPeriod, val: relVal, limit: relLimit, classQids: relClasses, genreQids: relGenres, sliceCache, forceRefresh, deadUrls, probeUrl,
     }).catch(() => ({ items: [], window: resolveCalendarWindow(relPeriod, relVal), nextOffset: 0, hasMore: false, classQids: relClasses, genreQids: relGenres }));
     const pTrending = fetchWikipediaTrendingTimeline({
-      sparql, fetchJson, period: trendPeriod, val: trendVal, limit: trendLimit, count: 2, sliceCache, forceRefresh, deadUrls,
+      sparql, fetchJson, period: trendPeriod, val: trendVal, limit: trendLimit, count: 2, sliceCache, forceRefresh, deadUrls, probeUrl,
     }).catch(() => ({ period: trendPeriod, limit: trendLimit, blocks: [], nextVal: '', nextLabel: '', creative: [], all: [] }));
     const pNew = fetchNewlyAdded({
       sparql, fetchJson, beforeTs: newBefore, sliceCache, forceRefresh: forceRefresh || refreshNewOnly,
@@ -378,10 +383,15 @@ export async function onRequest(context) {
           newlyAdded,
           fetchedAt: releasedRes._cachedAt || Date.now(),
         };
+        const pStats = probeCache.stats();
+        const probeNoteHtml = pStats.deferred > 0
+          ? `<div class="small-id" style="opacity:0.75;margin-top:0.25rem;">${pStats.deferred} cover(s) pending verification (Cloudflare Workers 50-subrequest limit; refresh to check up to ${pStats.maxProbes} more)</div>`
+          : '';
         await writer.write(enc.encode(
           '\n' + renderNewlyAddedSectionHtml(newlyAdded, renderOpts) +
           '\n</div>' + betweenInfoAndFooter +
           renderHomeFooterHtml(assembled, renderOpts) +
+          probeNoteHtml +
           afterFooter
         ));
       } catch (err) {
@@ -389,6 +399,7 @@ export async function onRequest(context) {
           await writer.write(enc.encode(`\n</div>` + betweenInfoAndFooter + afterFooter));
         } catch {}
       } finally {
+        try { await probeCache.flush(); } catch {}
         try { await writer.close(); } catch {}
       }
     })();
@@ -487,8 +498,12 @@ export async function onRequest(context) {
         const schemaTypeCache = makeSchemaTypeCache(store, context, { forceRefresh: false });
         context.waitUntil((async () => {
           const { transport, sparql, hierarchyService } = makeServices();
-          const fresh = await fetchPublicEntityBundle(targetQid, { transport, sparql, hierarchyService, schemaTypeCache });
-          await storeBundleInEdgeCache(store, targetQid, fresh);
+          const probeCache = await createCoverProbeCache(store, { maxProbes: 12 });
+          const fresh = await fetchPublicEntityBundle(targetQid, { transport, sparql, hierarchyService, schemaTypeCache, probeUrl: probeCache.probeUrl });
+          await Promise.all([
+            storeBundleInEdgeCache(store, targetQid, fresh),
+            probeCache.flush(),
+          ]);
         })().catch(() => {}));
       }
 
@@ -563,12 +578,15 @@ export async function onRequest(context) {
     // Flush 3 (when ready): #seriesSlot + footer + </html> (and stores complete bundle in Edge Cache!)
     const { transport, sparql, hierarchyService } = makeServices();
     const schemaTypeCache = makeSchemaTypeCache(store, context, { forceRefresh });
+    const entityProbeCache = await createCoverProbeCache(store, { maxProbes: 12 });
     const staged = await startStagedEntityBundle(targetQid, {
       transport,
       sparql,
       hierarchyService,
       schemaTypeCache,
+      probeUrl: entityProbeCache.probeUrl,
     });
+    context.waitUntil(entityProbeCache.flush());
 
     if (!staged || staged.status === 'missing') {
       const res = await fetchIndexShell(context, url);
