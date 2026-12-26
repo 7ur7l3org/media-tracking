@@ -1005,28 +1005,41 @@ async function reconcileWarmCovers(rawSlice, items, { probeUrl, deadUrls, fetchJ
   if (!probeUrl || !Array.isArray(items) || !items.length) return false;
   const isDeterministicHost = (u) => Boolean(u) && !/\.wikimedia\.org\/|wikipedia\.org\//i.test(u);
   const toCheck = items.filter(it => it?.qid && isDeterministicHost(it.thumbUrl));
-  if (!toCheck.length) return false;
 
-  const failedQids = [];
-  await Promise.all(toCheck.map(async (it) => {
-    const ok = await probeUrl(it.thumbUrl);
-    if (!ok) failedQids.push(it.qid);
-  }));
-  if (!failedQids.length) return false;
-
-  // For any newly-dead primary URL lacking a valid fallback/inherited cover, run the SAME resolveCoversBatch()
-  // (which skips the now-dead URL via deadUrls/probeUrl and inherits from parents!).
-  const needInherit = {};
-  for (const qid of failedQids) {
-    const e = rawSlice.ents?.[qid];
-    if (e && !rawSlice.inheritedCovers?.[qid]?.url) needInherit[qid] = e;
+  const failedQids = new Set();
+  if (toCheck.length) {
+    await Promise.all(toCheck.map(async (it) => {
+      const ok = await probeUrl(it.thumbUrl);
+      if (!ok) failedQids.add(it.qid);
+    }));
   }
+
+  // Also check any currently-blank items (e.g. primary was already in deadUrls before inheritedCovers
+  // was populated) that have parent claims (P4908/P179/P361) and haven't been inheritance-checked yet!
+  const needInherit = {};
+  const hasParentClaim = (e) => Boolean(e?.claims?.P4908?.length || e?.claims?.P179?.length || e?.claims?.P361?.length);
+  for (const it of items) {
+    const qid = it?.qid;
+    if (!qid) continue;
+    const e = rawSlice.ents?.[qid];
+    if (!e) continue;
+    if (failedQids.has(qid) && !rawSlice.inheritedCovers?.[qid]?.url) {
+      needInherit[qid] = e;
+    } else if (!it.thumbUrl && !rawSlice.inheritedCovers?.[qid]?.url && !rawSlice.inheritedChecked?.[qid] && hasParentClaim(e)) {
+      needInherit[qid] = e;
+    }
+  }
+
+  if (!failedQids.size && !Object.keys(needInherit).length) return false;
+
   if (Object.keys(needInherit).length && fetchJson) {
     const extra = await resolveCoversBatch(needInherit, { fetchJson, size: 'small', thumbWidth: 320, deadUrls, probeUrl }).catch(() => ({}));
     let mutated = false;
     if (!rawSlice.inheritedCovers) rawSlice.inheritedCovers = {};
     if (!rawSlice.altWikiThumbs) rawSlice.altWikiThumbs = {};
-    for (const [qid, cov] of Object.entries(extra)) {
+    if (!rawSlice.inheritedChecked) rawSlice.inheritedChecked = {};
+    for (const qid of Object.keys(needInherit)) {
+      const cov = extra[qid];
       if (cov?.inherited && cov?.url) {
         rawSlice.inheritedCovers[qid] = {
           url: cov.url,
@@ -1036,6 +1049,9 @@ async function reconcileWarmCovers(rawSlice, items, { probeUrl, deadUrls, fetchJ
         mutated = true;
       } else if (cov?.url && String(cov.source || '').endsWith('wiki')) {
         rawSlice.altWikiThumbs[qid] = cov.url;
+        mutated = true;
+      } else {
+        rawSlice.inheritedChecked[qid] = 1;
         mutated = true;
       }
     }
