@@ -397,6 +397,26 @@ export function createRepoCore({
   }
 
   async function getEffectiveMountedRepos(login = null) {
+    const l = login || await readStoredLogin();
+    if (l?.readOnlyShare && Array.isArray(l.shareRepos) && l.shareRepos.length > 0) {
+      return l.shareRepos.map((u) => {
+        try {
+          const p = reposMod.parseRepoUrl(u);
+          return {
+            ...p,
+            key: p.url.toLowerCase(),
+            branch: '',
+            label: p.repo,
+            mode: 'ro',
+            file: 'ueue-media-tracking.json',
+            authorName: '',
+            enabled: true,
+            depth: 0,
+            importedBy: 'share',
+          };
+        } catch { return null; }
+      }).filter(Boolean);
+    }
     if (mountedRepos.length > 0) return mountedRepos;
     if (Array.isArray(workerConfig.mountedReposCache) && workerConfig.mountedReposCache.length > 0) {
       mountedRepos = workerConfig.mountedReposCache;
@@ -410,7 +430,6 @@ export function createRepoCore({
         .map(e => { try { return reposMod.normalizeImportEntry(e); } catch { return null; } })
         .filter(Boolean);
     }
-    const l = login || await readStoredLogin();
     if (l?.repo) {
       try {
         const p = reposMod.parseRepoUrl(l.repo);
@@ -419,7 +438,7 @@ export function createRepoCore({
           key: p.url.toLowerCase(),
           branch: '',
           label: p.repo,
-          mode: 'rw',
+          mode: l.readOnlyShare ? 'ro' : 'rw',
           file: 'ueue-media-tracking.json',
           authorName: '',
           enabled: true,
@@ -1328,7 +1347,9 @@ export function createRepoCore({
       pushStatus('resolving repos…');
 
       let rootImports = [];
-      if (Array.isArray(workerConfig.localImports) && workerConfig.localImports.length > 0) {
+      if (login.readOnlyShare && Array.isArray(login.shareRepos) && login.shareRepos.length > 0) {
+        rootImports = login.shareRepos.map(url => ({ url, mode: 'ro' }));
+      } else if (Array.isArray(workerConfig.localImports) && workerConfig.localImports.length > 0) {
         rootImports = workerConfig.localImports;
       } else {
         const settingsImports = await readAccountSettingsImports();
@@ -1337,7 +1358,7 @@ export function createRepoCore({
         } else if (mountedRepos.length > 0) {
           rootImports = mountedRepos.map(r => ({ url: r.url, mode: r.mode, branch: r.branch, label: r.label, file: r.file, authorName: r.authorName }));
         } else if (login.repo) {
-          rootImports = [{ url: login.repo, mode: 'rw' }];
+          rootImports = [{ url: login.repo, mode: login.readOnlyShare ? 'ro' : 'rw' }];
         }
       }
 
@@ -1509,6 +1530,7 @@ export function createRepoCore({
   async function handleIntent(intentType, payload = {}) {
     const login = await getValidLogin({ skipRefresh: true });
     if (!login?.token) throw new Error('Not signed in');
+    if (login.readOnlyShare) throw new Error('Read-only shared view');
     const repos = await getEffectiveMountedRepos(login);
     const writable = repos.filter(r => r.mode !== 'ro');
     const repoDesc = (payload.repoSlug ? repos.find(r => r.slug === payload.repoSlug) : null) || writable[0];

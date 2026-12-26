@@ -42,8 +42,18 @@ function readTabConfigSnapshot() {
         localImports = cachedCfg.imports;
       }
     }
-    const lsLogin = localStorage.getItem('login_info') || sessionStorage.getItem('login_info');
-    if (lsLogin) loginFallback = JSON.parse(lsLogin);
+    const ssLogin = sessionStorage.getItem('login_info');
+    const lsLogin = localStorage.getItem('login_info');
+    const parsedSession = ssLogin ? JSON.parse(ssLogin) : null;
+    if (parsedSession?.readOnlyShare && parsedSession?.token) {
+      loginFallback = parsedSession;
+      // Default unauthenticated share viewers to zero-trust Wisp+TLS (no CORS proxy needed!)
+      gitTransport = localStorage.getItem('ueue.gitTransport') === 'cors' ? 'cors' : 'wisp';
+      mountedReposCache = null;
+      localImports = null;
+    } else if (lsLogin || parsedSession) {
+      loginFallback = lsLogin ? JSON.parse(lsLogin) : parsedSession;
+    }
   } catch {}
   return { gitTransport, wispUrl, mountedReposCache, localImports, loginFallback };
 }

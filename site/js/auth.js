@@ -95,6 +95,97 @@ function getLoginSession() {
   } catch { return null; }
 }
 
+function normalizeShareRepoUrl(raw) {
+  const s = String(raw || "").trim().replace(/\/+$/, "").replace(/\.git$/i, "");
+  if (!s) return "";
+  if (/^https?:\/\//i.test(s)) return s;
+  if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(s)) return `https://github.com/${s}`;
+  return "";
+}
+
+function bootstrapReadOnlyShareFromUrl() {
+  if (typeof window === "undefined" || typeof location === "undefined") return;
+  try {
+    const searchParams = new URLSearchParams(location.search || "");
+    const rawHash = (location.hash || "").replace(/^#/, "");
+    const hashParams = new URLSearchParams(rawHash);
+    const pat = (hashParams.get("pat") || hashParams.get("token") || "").trim();
+    const rawRepos = (searchParams.get("repos") || searchParams.get("repo") || "").trim();
+    const shareRepos = rawRepos
+      ? Array.from(new Set(rawRepos.split(",").map(normalizeShareRepoUrl).filter(Boolean)))
+      : [];
+
+    if (pat && shareRepos.length > 0) {
+      const shareLogin = {
+        token: pat,
+        authType: "pat",
+        storage: "sessionStorage",
+        readOnlyShare: true,
+        repo: shareRepos[0],
+        shareRepos,
+      };
+      saveLoginSession(shareLogin);
+      window.currentLogin = shareLogin;
+      document.documentElement.setAttribute("data-logged-in", "1");
+      document.documentElement.setAttribute("data-readonly-share", "1");
+
+      // Strip #pat=... from the visible URL bar so screenshots/copy-paste don't accidentally leak it
+      hashParams.delete("pat");
+      hashParams.delete("token");
+      const nextHash = hashParams.toString();
+      const cleanUrl = location.pathname + location.search + (nextHash ? `#${nextHash}` : "");
+      try { history.replaceState(history.state, "", cleanUrl); } catch {}
+      return;
+    }
+
+    const existingShare = getLoginSession();
+    if (existingShare?.readOnlyShare && existingShare?.token) {
+      window.currentLogin = existingShare;
+      document.documentElement.setAttribute("data-logged-in", "1");
+      document.documentElement.setAttribute("data-readonly-share", "1");
+    }
+  } catch {}
+}
+
+bootstrapReadOnlyShareFromUrl();
+
+function renderReadOnlyShareBanner() {
+  if (typeof document === "undefined") return;
+  const share = getLoginSession();
+  const existing = document.getElementById("readOnlyShareBanner");
+  if (!share?.readOnlyShare) {
+    if (existing) existing.remove();
+    return;
+  }
+  const header = document.querySelector("header.site-header");
+  if (!header || existing) return;
+  const labels = (share.shareRepos || [share.repo]).filter(Boolean).map(u => u.replace(/^https?:\/\/github\.com\//i, ""));
+  const banner = document.createElement("span");
+  banner.id = "readOnlyShareBanner";
+  banner.className = "small-id";
+  banner.style.cssText = "margin-left:0.6rem;padding:0.15rem 0.45rem;border:1px solid var(--border,#444);border-radius:4px;font-size:0.75rem;";
+  banner.innerHTML = `read-only share (${labels.join(", ")}) · <a href="#" id="exitReadOnlyShareLink">Exit</a>`;
+  header.appendChild(banner);
+  banner.querySelector("#exitReadOnlyShareLink")?.addEventListener("click", async (ev) => {
+    ev.preventDefault();
+    try { sessionStorage.removeItem("login_info"); } catch {}
+    document.documentElement.removeAttribute("data-readonly-share");
+    if (!getLoginLocal() && !(await getLoginIndexedDB())) {
+      document.documentElement.removeAttribute("data-logged-in");
+    }
+    try { await window.yew?.repoClient?.clearLocalRepo?.({ includeSettings: false }); } catch {}
+    location.href = location.pathname;
+  });
+}
+
+if (typeof document !== "undefined") {
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", renderReadOnlyShareBanner, { once: true });
+  } else {
+    renderReadOnlyShareBanner();
+  }
+}
+
 function clearAllLogin() {
   localStorage.removeItem("login_info");
   localStorage.removeItem("ueue.hasLogin");
@@ -125,9 +216,14 @@ let _refreshInFlight = null;
 async function getLogin(opts = {}) {
   const skipRefresh = Boolean(opts && opts.skipRefresh);
   window._lastLoginError = null;
+  // Check tab-scoped read-only share session first so shared links stay isolated from any personal login
+  const sessionLogin = getLoginSession();
+  if (sessionLogin?.readOnlyShare && sessionLogin?.token) {
+    return sessionLogin;
+  }
   // Check synchronous storages first (0ms), then IndexedDB (3s timeout)
   let login = getLoginLocal();
-  if (!login || login.token === undefined) login = getLoginSession();
+  if (!login || login.token === undefined) login = sessionLogin;
   if (!login || login.token === undefined) login = await getLoginIndexedDB();
   if (!login || login.token === undefined) return null;
 

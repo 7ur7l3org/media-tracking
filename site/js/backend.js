@@ -126,6 +126,7 @@ async function loadBackendData() {
 }
 
 async function recordViewedEntity(qid, title, description) {
+  if (window.currentLogin?.readOnlyShare) return false;
   const key = 'http://www.wikidata.org/entity/' + qid;
   if (backendData?.media?.[key]?.meta?.title) return false;
   if (activeEntitySlice?.qid === qid && activeEntitySlice?.record?.meta?.title) return false;

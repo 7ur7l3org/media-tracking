@@ -720,3 +720,69 @@ Deno.test('repo-core.js: state=ok structurally clears syncFailed (never stuck ac
     globalThis.fetch = origFetch;
   }
 });
+
+Deno.test('repo-core.js: readOnlyShare mounts shareRepos as ro, reads merged data, never pushes, and rejects intents', async () => {
+  const fs = new MockLightningFS();
+  const repoDir = '/repos/org__shared';
+  const mockGit = createMockGit(fs);
+  const oid = await mockGit.seedRepo(repoDir, 'mistress', {
+    media: {
+      'http://www.wikidata.org/entity/Q42': {
+        meta: { title: 'Shared Film' },
+        consumptions: [{ when: '2026-12-20T00:00:00Z' }],
+        'queue-votes': { equeue: [{ when: '2026-12-20T00:00:00Z' }] },
+      },
+    },
+    meta: { queues: ['equeue'] },
+  });
+
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('/info/refs')) {
+      return new Response(`001e# service=git-upload-pack\n0000003f${oid} refs/heads/mistress\n0000`, { status: 200 });
+    }
+    return new Response('{}', { status: 200 });
+  };
+
+  try {
+    const core = createRepoCore({
+      LightningFS: class { constructor() { return fs; } },
+      ensureGitLoaded: async () => {},
+      getGit: () => mockGit,
+      getGitHttp: () => ({}),
+      emit: () => {},
+    });
+    await core.handleCommand('setConfig', {
+      gitTransport: 'cors',
+      loginFallback: {
+        token: 'github_pat_ro_test',
+        authType: 'pat',
+        storage: 'sessionStorage',
+        readOnlyShare: true,
+        repo: 'https://github.com/org/shared',
+        shareRepos: ['https://github.com/org/shared'],
+      },
+    });
+    await core.handleCommand('hello', {});
+    const syncRes = await core.handleCommand('syncAll', { force: true });
+    assertEquals(syncRes.repos.length, 1);
+    assertEquals(syncRes.repos[0].mode, 'ro', 'Shared repo must be clamped to ro');
+    assertEquals(mockGit.pushedRefs.length, 0, 'Read-only share must never push');
+
+    const state = await core.handleCommand('getState', {});
+    assertEquals(state.data?.media?.['http://www.wikidata.org/entity/Q42']?.meta?.title, 'Shared Film');
+
+    let rejected = false;
+    try {
+      await core.handleCommand('intent', {
+        intentType: 'recordViewed',
+        args: { qid: 'Q99', title: 'Should Not Write' },
+      });
+    } catch (err) {
+      rejected = /read-only/i.test(err?.message || '');
+    }
+    assert(rejected, 'handleIntent must reject writes in readOnlyShare mode');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
