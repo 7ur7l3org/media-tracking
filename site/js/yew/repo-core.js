@@ -186,23 +186,35 @@ export function createRepoCore({
       Date.now() > login.expiresAt - 5 * 60_000
     ) {
       try {
-        if (!refreshInFlight) {
+        const doRefresh = async () => {
+          // Re-read IndexedDB inside cross-context lock in case a tab already rotated the single-use refresh_token!
+          const latest = await readStoredLogin();
+          if (latest?.token && latest.expiresAt && Date.now() <= latest.expiresAt - 5 * 60_000) {
+            return latest;
+          }
+          const cur = latest?.refreshToken ? latest : login;
           emitDiag('AUTH refreshing GitHub App token…');
           const tr0 = Date.now();
-          refreshInFlight = githubAuthMod.refreshAccessToken(login.refreshToken)
-            .then((res) => { emitDiag(`AUTH GitHub App token refreshed (${Date.now() - tr0}ms)`); return res; })
-            .finally(() => { refreshInFlight = null; });
-        }
-        const fresh = await refreshInFlight;
-        const updated = {
-          ...login,
-          token: fresh.token,
-          expiresAt: fresh.expiresAt,
-          refreshToken: fresh.refreshToken,
-          refreshExpiresAt: fresh.refreshExpiresAt,
+          const fresh = await githubAuthMod.refreshAccessToken(cur.refreshToken);
+          emitDiag(`AUTH GitHub App token refreshed (${Date.now() - tr0}ms)`);
+          const updated = {
+            ...cur,
+            token: fresh.token,
+            expiresAt: fresh.expiresAt,
+            refreshToken: fresh.refreshToken,
+            refreshExpiresAt: fresh.refreshExpiresAt,
+          };
+          await saveStoredLogin(updated);
+          return updated;
         };
-        await saveStoredLogin(updated);
-        return updated;
+        if (!refreshInFlight) {
+          refreshInFlight = (
+            typeof navigator !== 'undefined' && navigator.locks?.request
+              ? navigator.locks.request('ueue-github-auth-refresh', doRefresh)
+              : doRefresh()
+          ).finally(() => { refreshInFlight = null; });
+        }
+        return await refreshInFlight;
       } catch (err) {
         pushStatus(`GitHub token refresh failed (${err?.message || err})`, true);
       }

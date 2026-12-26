@@ -229,6 +229,7 @@ async function getLogin(opts = {}) {
 
   // Auto-refresh expiring GitHub App user access tokens via 6-month sliding refresh token.
   // Skipped for local-only reads (loadBackendData) so local tracking NEVER blocks on network OAuth!
+  // Serialized across all tabs + SharedWorker via navigator.locks so a single-use refresh_token is NEVER double-consumed!
   if (
     !skipRefresh &&
     login.authType === "github-app" &&
@@ -238,27 +239,41 @@ async function getLogin(opts = {}) {
     window.yew?.githubAuth?.refreshAccessToken
   ) {
     try {
-      const t0 = Date.now();
-      window.yew?.debug?.logOp?.('AUTH refreshing GitHub App token…');
-      if (!_refreshInFlight) {
-        _refreshInFlight = Promise.race([
-          window.yew.githubAuth.refreshAccessToken(login.refreshToken),
+      const doRefresh = async () => {
+        // Re-read storage inside lock in case SharedWorker or another tab already rotated the token!
+        const latest = getLoginLocal() || getLoginSession() || await getLoginIndexedDB();
+        if (latest?.token && latest.expiresAt && Date.now() <= latest.expiresAt - 5 * 60_000) {
+          window.currentLogin = latest;
+          return latest;
+        }
+        const cur = latest?.refreshToken ? latest : login;
+        const t0 = Date.now();
+        window.yew?.debug?.logOp?.('AUTH refreshing GitHub App token…');
+        const fresh = await Promise.race([
+          window.yew.githubAuth.refreshAccessToken(cur.refreshToken),
           new Promise((_, rej) => setTimeout(() => rej(new Error("GitHub token refresh timed out after 12s")), 12000)),
-        ]).finally(() => { _refreshInFlight = null; });
-      }
-      const fresh = await _refreshInFlight;
-      const updated = {
-        ...login,
-        token: fresh.token,
-        expiresAt: fresh.expiresAt,
-        refreshToken: fresh.refreshToken,
-        refreshExpiresAt: fresh.refreshExpiresAt,
+        ]);
+        const updated = {
+          ...cur,
+          token: fresh.token,
+          expiresAt: fresh.expiresAt,
+          refreshToken: fresh.refreshToken,
+          refreshExpiresAt: fresh.refreshExpiresAt,
+        };
+        await saveLogin(updated);
+        const ms = Date.now() - t0;
+        window.yew?.debug?.logOp?.(`AUTH token refreshed (${ms}ms)`);
+        window.yew?.debug?.recordSlot?.('auth', { status: 'refreshed', durationMs: ms, detail: updated.user?.login || updated.authType });
+        return updated;
       };
-      await saveLogin(updated);
-      const ms = Date.now() - t0;
-      window.yew?.debug?.logOp?.(`AUTH token refreshed (${ms}ms)`);
-      window.yew?.debug?.recordSlot?.('auth', { status: 'refreshed', durationMs: ms, detail: updated.user?.login || updated.authType });
-      return updated;
+      if (!_refreshInFlight) {
+        _refreshInFlight = (
+          typeof navigator !== 'undefined' && navigator.locks?.request
+            ? navigator.locks.request('ueue-github-auth-refresh', doRefresh)
+            : doRefresh()
+        ).finally(() => { _refreshInFlight = null; });
+      }
+      return await _refreshInFlight;
     } catch (err) {
       const msg = err?.message || String(err);
       console.warn("GitHub App token refresh failed:", msg);
