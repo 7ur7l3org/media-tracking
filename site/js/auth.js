@@ -378,8 +378,56 @@ async function updateAuthUI() {
         <b>Pipe:</b> ${pipeLabel}<br/>
         <b>Stored in:</b> ${login.storage}<br/>
       </p>
-      <button id="logoutButton">Logout</button>
+      <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;">
+        ${isApp ? '<button type="button" id="reauthGithubBtn">↻ Re-authorize with GitHub</button>' : ''}
+        <button id="logoutButton">Logout</button>
+      </div>
+      <div id="reauthBox" style="margin-top:0.6rem;"></div>
     `;
+
+    document.getElementById("reauthGithubBtn")?.addEventListener("click", async () => {
+      const btn = document.getElementById("reauthGithubBtn");
+      const box = document.getElementById("reauthBox");
+      if (!box || !window.yew?.githubAuth?.startDeviceFlow) return;
+      if (btn) btn.disabled = true;
+      box.innerHTML = `<p class="small-id">Requesting GitHub device code…</p>`;
+      try {
+        const flow = await window.yew.githubAuth.startDeviceFlow();
+        box.innerHTML = `
+          <div style="padding:0.65rem 0.8rem;border:1px solid var(--border,#444);border-radius:4px;">
+            <div style="margin-bottom:0.35rem;">Enter code <strong style="font-size:1.15em;letter-spacing:0.1em;">${flow.userCode}</strong> at <a href="${flow.verificationUri}" target="_blank" rel="noopener">${flow.verificationUri} ↗</a>
+              <button type="button" id="copyReauthCodeBtn" class="btn-ghost" style="margin-left:0.35rem;">copy</button>
+            </div>
+            <div id="reauthPollStatus" class="small-id">Waiting for approval on GitHub…</div>
+          </div>`;
+        document.getElementById("copyReauthCodeBtn")?.addEventListener("click", () => {
+          navigator.clipboard?.writeText?.(flow.userCode).catch(() => {});
+        });
+        const tok = await window.yew.githubAuth.pollDeviceToken({
+          deviceCode: flow.deviceCode,
+          interval: flow.interval,
+          expiresIn: flow.expiresIn,
+          onStatus: (s) => {
+            const st = document.getElementById("reauthPollStatus");
+            if (st) st.textContent = s;
+          },
+        });
+        const updated = {
+          ...login,
+          token: tok.token,
+          expiresAt: tok.expiresAt,
+          refreshToken: tok.refreshToken,
+          refreshExpiresAt: tok.refreshExpiresAt,
+        };
+        await saveLogin(updated);
+        try { await window.yew?.repoClient?.pushConfig?.(); } catch {}
+        await updateAuthUI();
+        if (window.gitSync?.syncRepo) window.gitSync.syncRepo();
+      } catch (err) {
+        box.innerHTML = `<p class="small-id" style="color:var(--sync-failure-color,#f07178);">Re-authorization failed: ${err?.message || err}</p>`;
+        if (btn) btn.disabled = false;
+      }
+    });
 
     // Helper to populate a <select> with repos authorized on the GitHub App
     const populateAppRepoSelect = async (selEl, preferPattern = null) => {
