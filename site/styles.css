@@ -844,6 +844,36 @@ details.parts-tree[open] > summary > .tree-caret {
 .parts-row-badges .backend-stat {
   margin-left: 0;
 }
+.part-log-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.35rem;
+  height: 1.35rem;
+  padding: 0 0.25rem;
+  margin: 0;
+  border: 1px solid var(--border, rgba(255,255,255,0.16));
+  border-radius: 3px;
+  background: transparent;
+  color: var(--muted, #9a9aa6);
+  font-family: inherit;
+  font-size: 0.78rem;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.55;
+  transition: opacity 0.12s ease, color 0.12s ease, border-color 0.12s ease, background 0.12s ease;
+}
+.part-log-btn:hover,
+.part-log-btn:focus-visible {
+  opacity: 1;
+  color: var(--accent, #c9a96e);
+  border-color: var(--accent, #c9a96e);
+  background: rgba(201, 169, 110, 0.1);
+}
+.part-log-btn:disabled {
+  opacity: 0.4;
+  cursor: wait;
+}
 .parts-tree li:last-child {
   border-bottom: none;
 }

@@ -447,6 +447,7 @@ export function renderPartonomyHtml({
   hierarchy,
   metaBarHtml = '',
   interactive = false,
+  canLogConsumption = false,
   expandMode = '',
   expandToggleHref = '',
   statsByQid = null,
@@ -570,6 +571,9 @@ export function renderPartonomyHtml({
 
   const disambig = hierarchy?.structure?.disambig || {};
   const entityHref = (id, lbl) => formatEntityPath(id, { slug: buildEntitySlug(lbl, disambig?.[id]?.year || '') });
+  const renderLogBtn = (id, lbl) => (interactive && canLogConsumption && id)
+    ? `<button type="button" class="part-log-btn" data-part-log-qid="${escHtml(id)}" data-part-log-label="${escHtml(lbl)}" title="Add consumption for ${escHtml(lbl)}" aria-label="Add consumption for ${escHtml(lbl)}">+</button>`
+    : '';
 
   const renderBranch = (pid, visited, budget, depth) => {
     if (depth > 10 || visited.has(pid) || budget.remaining <= 0) return '';
@@ -600,12 +604,13 @@ export function renderPartonomyHtml({
         const statsHtml = statsByQid?.[child.childId] || '';
 
         const childHtml = renderBranch(child.childId, nextVisited, budget, depth + 1);
+        const logBtn = renderLogBtn(child.childId, cLabel);
         if (childHtml) {
           const openAttr = expandMode === 'all'
             ? ' open'
             : (expandMode === 'none' ? '' : ((isCurrent || childHtml.includes('current-entry')) ? ' open' : ''));
           const aggText = renderAggBadge(child.childId);
-          const rightSide = (statsHtml || aggText) ? `<span class="parts-row-badges">${statsHtml}${aggText}</span>` : '';
+          const rightSide = (statsHtml || aggText || logBtn) ? `<span class="parts-row-badges">${statsHtml}${aggText}${logBtn}</span>` : '';
           html += `<details class="parts-tree"${openAttr}>
             <summary><span class="tree-caret">▸</span><span class="parts-row-title">${titleHtml}</span>${rightSide}</summary>
             <div class="tree-children">
@@ -615,7 +620,7 @@ export function renderPartonomyHtml({
           </details>`;
         } else {
           const caretSpacer = anyHasKids ? '<span class="tree-caret tree-caret-spacer" aria-hidden="true">▸</span>' : '';
-          const rightSide = statsHtml ? `<span class="parts-row-badges">${statsHtml}</span>` : '';
+          const rightSide = (statsHtml || logBtn) ? `<span class="parts-row-badges">${statsHtml}${logBtn}</span>` : '';
           html += `<li class="parts-row">${caretSpacer}<span class="parts-row-title">${titleHtml}</span>${rightSide}</li>`;
         }
       }
@@ -637,7 +642,10 @@ export function renderPartonomyHtml({
           const mLabel = m.label || m.title || m.id;
           const ord = m.ordinal ? `${escHtml(m.ordinal)}. ` : '';
           const mHref = entityHref(m.id, mLabel);
-          html += `<li>${isCurrent ? '<strong class="current-entry">' : ''}${ord}<a href="${escHtml(mHref)}">${escHtml(mLabel)}</a>${isCurrent ? '</strong>' : ''}</li>`;
+          const mStats = statsByQid?.[m.id] || '';
+          const mLogBtn = renderLogBtn(m.id, mLabel);
+          const mRight = (mStats || mLogBtn) ? ` <span class="parts-row-badges">${mStats}${mLogBtn}</span>` : '';
+          html += `<li class="parts-row"><span class="parts-row-title">${isCurrent ? '<strong class="current-entry">' : ''}${ord}<a href="${escHtml(mHref)}">${escHtml(mLabel)}</a>${isCurrent ? '</strong>' : ''}</span>${mRight}</li>`;
         }
         if (omittedFlat > 0) {
           html += `<li class="small-id">… ${omittedFlat} more items omitted for performance</li>`;

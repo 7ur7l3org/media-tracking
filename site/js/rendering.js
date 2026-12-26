@@ -255,11 +255,17 @@ async function buildSeriesTableHtml(entity, qid, hierarchy, { backendOverride = 
       }
     } catch {}
   }
+  const canLogConsumption = Boolean(
+    window.currentLogin?.token &&
+    !window.currentLogin?.readOnlyShare &&
+    window.gitSync?.getMountedRepos?.()?.some(r => r.mode !== 'ro')
+  );
   return window.yew.render.renderPartonomyHtml({
     qid,
     hierarchy,
     metaBarHtml: metaBar,
     interactive: true,
+    canLogConsumption,
     statsByQid,
     aggByQid,
   });
@@ -329,6 +335,7 @@ async function loadSeriesSlot(entity, qid, token, opts = {}) {
     const currentSlot = document.getElementById('seriesSlot') || slot;
     currentSlot.innerHTML = html;
     currentSlot.setAttribute('data-js-ready', '1');
+    attachPartonomyLogHandlers(currentSlot);
     updateEntityRefsBar(entity, qid, hierarchy);
   window.yew?.debug?.recordSlot?.('hierarchy', {
     status: 'ok',
@@ -354,6 +361,30 @@ async function loadSeriesSlot(entity, qid, token, opts = {}) {
   }
 }
 
+function attachPartonomyLogHandlers(slot) {
+  if (!slot || slot.dataset.partLogWired === '1') return;
+  slot.dataset.partLogWired = '1';
+  slot.addEventListener('click', async (ev) => {
+    const btn = ev.target?.closest?.('.part-log-btn');
+    if (!btn) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (btn.disabled) return;
+    const targetQid = btn.getAttribute('data-part-log-qid') || '';
+    const targetLabel = btn.getAttribute('data-part-log-label') || targetQid;
+    if (!targetQid || typeof addNewConsumption !== 'function') return;
+    btn.disabled = true;
+    btn.textContent = '…';
+    try {
+      await addNewConsumption(targetQid, '', null, { title: targetLabel, description: '' });
+    } catch (err) {
+      console.error('Quick consumption log from partonomy failed:', err);
+      btn.disabled = false;
+      btn.textContent = '+';
+    }
+  });
+}
+
 async function refreshSeriesTrackingBadges(qid) {
   const ctx = window._lastRenderedHierarchy;
   if (!ctx || ctx.qid !== qid || !ctx.hierarchy) return;
@@ -375,6 +406,7 @@ async function refreshSeriesTrackingBadges(qid) {
   if ((window.currentEntity?.id || window._pendingEntityQid) !== qid) return;
   slot.innerHTML = freshHtml;
   slot.setAttribute('data-js-ready', '1');
+  attachPartonomyLogHandlers(slot);
   slot.querySelectorAll('details').forEach((d, idx) => {
     const k = detailsKey(d, idx);
     if (openState.has(k)) d.open = openState.get(k);

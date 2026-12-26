@@ -43,8 +43,11 @@ async function loadEntityTrackingSlice(qid) {
   try {
     const slice = await rc.getEntitySlice(qid);
     if (slice) {
-      activeEntitySlice = slice;
-      window._entitySlice = slice;
+      const currentQid = window.currentEntity?.id || window._pendingEntityQid || '';
+      if (!currentQid || currentQid === qid) {
+        activeEntitySlice = slice;
+        window._entitySlice = slice;
+      }
       // Keep in-memory backendData patched for this QID so partonomy badges/aggregates update immediately!
       if (!backendData.media) backendData.media = {};
       const entKey = 'http://www.wikidata.org/entity/' + qid;
@@ -143,17 +146,17 @@ async function recordViewedEntity(qid, title, description) {
   return Boolean(res?.changed);
 }
 
-async function addNewConsumption(qid, note, repoSlug = null) {
+async function addNewConsumption(qid, note, repoSlug = null, metaOverride = null) {
   const target = (repoSlug ? window.gitSync?.getMountedRepo?.(repoSlug) : null) || getDefaultWriteRepo();
   if (!target) throw new Error('No writable content repository mounted');
   setLastWriteRepo(target.slug);
   const rc = await getRepoClient();
   if (!rc) throw new Error('Repo coordinator unavailable');
   const ent = window.currentEntity?.id === qid ? window.currentEntity : null;
-  const meta = ent ? {
+  const meta = metaOverride || (ent ? {
     title: ent.labels?.en?.value || qid,
     description: ent.descriptions?.en?.value || '',
-  } : null;
+  } : null);
   await rc.dispatchIntent('addConsumption', { repoSlug: target.slug, qid, note: note || '', meta });
   await loadEntityTrackingSlice(qid);
   document.dispatchEvent(new Event('backendUpdated'));
