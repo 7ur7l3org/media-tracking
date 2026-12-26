@@ -1019,7 +1019,7 @@ export async function fetchRecentlyReleased({
   const cleanGenres = Array.from(new Set((genreQids || []).map(q => String(q).trim()).filter(q => /^Q\d+$/.test(q)))).sort();
   const isCustomFilter = cleanClasses.length > 0 || cleanGenres.length > 0 || off > 0 || cap !== 50 || win.period !== 'feed';
   const keySuffix = `${cleanClasses.length ? `:c=${cleanClasses.join(',')}` : ''}${cleanGenres.length ? `:g=${cleanGenres.join(',')}` : ''}`;
-  const cacheKey = `home:rel:raw:v3:${win.period}:${win.val || 'feed'}:${off}:${cap}${keySuffix}`;
+  const cacheKey = `home:rel:raw:v4:${win.period}:${win.val || 'feed'}:${off}:${cap}${keySuffix}`;
 
   const deriveReleased = (raw) => {
     const ents = raw.ents || {};
@@ -1036,11 +1036,12 @@ export async function fetchRecentlyReleased({
       const path = formatEntityPath(x.qid, { slug });
       const views30d = views30dMap[x.enTitle] || 0;
       let cov = pickCoverFromSources({ entity: e, wiki: wikiThumbs[x.enTitle] || altWikiThumbs[x.qid] || '', thumbWidth: 320, size: 'small', deadUrls });
-      if (!cov.url && inheritedCovers[x.qid]?.url) {
-        const inh = inheritedCovers[x.qid];
+      const inh = inheritedCovers[x.qid];
+      if (inh?.url) {
         const inhUrl = (deadUrls && deadUrls.has(inh.url)) ? (inh.fallbackUrl && !deadUrls.has(inh.fallbackUrl) ? inh.fallbackUrl : '') : inh.url;
         const inhFb = (inh.fallbackUrl && inh.fallbackUrl !== inhUrl && !(deadUrls && deadUrls.has(inh.fallbackUrl))) ? inh.fallbackUrl : '';
-        if (inhUrl) cov = { url: inhUrl, fallbackUrl: inhFb };
+        if (!cov.url && inhUrl) cov = { url: inhUrl, fallbackUrl: inhFb };
+        else if (cov.url && !cov.fallbackUrl && inhUrl && inhUrl !== cov.url) cov = { ...cov, fallbackUrl: inhUrl };
       }
       return {
         qid: x.qid,
@@ -1179,14 +1180,15 @@ ORDER BY DESC(?maxDate) DESC(?item)`;
     const altWikiThumbs = {};
     const inheritedCovers = {};
     for (const [qid, cov] of Object.entries(extraCovers)) {
-      if (cov?.inherited && cov?.url) {
+      const inhSrc = cov?.inherited ? cov : cov?.inheritedCover;
+      if (inhSrc?.url) {
         inheritedCovers[qid] = {
-          url: cov.url,
-          ...(cov.fallbackUrl ? { fallbackUrl: cov.fallbackUrl } : {}),
-          ...(cov.viaQid ? { viaQid: cov.viaQid } : {}),
+          url: inhSrc.url,
+          ...(inhSrc.fallbackUrl ? { fallbackUrl: inhSrc.fallbackUrl } : {}),
+          ...(inhSrc.viaQid ? { viaQid: inhSrc.viaQid } : {}),
         };
-        continue;
       }
+      if (cov?.inherited) continue;
       const wikiUrl = String(cov?.source || '').endsWith('wiki')
         ? cov.url
         : (String(cov?.fallbackSource || '').endsWith('wiki') ? cov.fallbackUrl : '');
@@ -1399,7 +1401,7 @@ export async function fetchWikipediaTrending({
 
   // Cache the raw unfiltered upstream slice per (period, val, poolCap) — immutable past periods live forever in KV!
   const poolCap = Math.max(cap, excl.size > 0 ? Math.min(60, cap + 16) : cap);
-  const cacheKey = `home:trend:raw:v3:${initWin.period}:${initWin.val}:${poolCap}`;
+  const cacheKey = `home:trend:raw:v4:${initWin.period}:${initWin.val}:${poolCap}`;
 
   const deriveTrending = (raw) => {
     const ents = raw.ents || {};
@@ -1408,11 +1410,12 @@ export async function fetchWikipediaTrending({
     const hydrateList = (arr) => (arr || []).map((item) => {
       const e = ents[item.qid] || {};
       let cov = pickCoverFromSources({ entity: e, wiki: item.enWikiThumb || item.thumbUrl || altWikiThumbs[item.qid] || '', thumbWidth: 320, size: 'small', deadUrls });
-      if (!cov.url && inheritedCovers[item.qid]?.url) {
-        const inh = inheritedCovers[item.qid];
+      const inh = inheritedCovers[item.qid];
+      if (inh?.url) {
         const inhUrl = (deadUrls && deadUrls.has(inh.url)) ? (inh.fallbackUrl && !deadUrls.has(inh.fallbackUrl) ? inh.fallbackUrl : '') : inh.url;
         const inhFb = (inh.fallbackUrl && inh.fallbackUrl !== inhUrl && !(deadUrls && deadUrls.has(inh.fallbackUrl))) ? inh.fallbackUrl : '';
-        if (inhUrl) cov = { url: inhUrl, fallbackUrl: inhFb };
+        if (!cov.url && inhUrl) cov = { url: inhUrl, fallbackUrl: inhFb };
+        else if (cov.url && !cov.fallbackUrl && inhUrl && inhUrl !== cov.url) cov = { ...cov, fallbackUrl: inhUrl };
       }
       return {
         ...item,
@@ -1587,14 +1590,15 @@ SELECT DISTINCT ?item ?p31Label ?gLabel ?isExcl WHERE {
     const altWikiThumbs = {};
     const inheritedCovers = {};
     for (const [qid, cov] of Object.entries(extraTrendCovers)) {
-      if (cov?.inherited && cov?.url) {
+      const inhSrc = cov?.inherited ? cov : cov?.inheritedCover;
+      if (inhSrc?.url) {
         inheritedCovers[qid] = {
-          url: cov.url,
-          ...(cov.fallbackUrl ? { fallbackUrl: cov.fallbackUrl } : {}),
-          ...(cov.viaQid ? { viaQid: cov.viaQid } : {}),
+          url: inhSrc.url,
+          ...(inhSrc.fallbackUrl ? { fallbackUrl: inhSrc.fallbackUrl } : {}),
+          ...(inhSrc.viaQid ? { viaQid: inhSrc.viaQid } : {}),
         };
-        continue;
       }
+      if (cov?.inherited) continue;
       const wikiUrl = String(cov?.source || '').endsWith('wiki')
         ? cov.url
         : (String(cov?.fallbackSource || '').endsWith('wiki') ? cov.fallbackUrl : '');

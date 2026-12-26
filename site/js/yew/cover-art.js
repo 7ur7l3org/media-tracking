@@ -630,10 +630,16 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
     const missingWithParents = [];
     const parentQidsNeeded = new Set();
     for (const [qid, ent] of remaining) {
-      if (covers[qid]?.url) continue;
+      const c = covers[qid];
+      const needsPrimary = !c?.url;
+      // When not HEAD-probing (Home/Search), if an entity's only cover is an unprobed deterministic URL
+      // (e.g. an episode IMDb P345 on Metahub that may 404) with no fallbackUrl, pre-resolve the parent cover
+      // so both <img onerror> AND subsequent deadUrls-filtered SSR renders inherit it cleanly!
+      const needsFallback = !probeUrl && Boolean(c?.url && !c?.fallbackUrl && detByQid.has(qid));
+      if (!needsPrimary && !needsFallback) continue;
       const parents = getParentQids(ent).filter(pq => !visited.has(pq));
       if (parents.length > 0) {
-        missingWithParents.push([qid, parents]);
+        missingWithParents.push([qid, parents, needsPrimary]);
         for (const pq of parents) parentQidsNeeded.add(pq);
       }
     }
@@ -666,7 +672,7 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
           maxParentDepth: maxParentDepth - 1,
           _visited: nextVisited,
         });
-        for (const [qid, parents] of missingWithParents) {
+        for (const [qid, parents, needsPrimary] of missingWithParents) {
           for (const pq of parents) {
             const pc = parentCovers[pq];
             if (pc?.url) {
@@ -686,7 +692,7 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
               const viaLabel = pc.viaLabel || parentLabel;
               const viaPath = pc.viaPath || formatEntityPath(viaQid, { slug: buildEntitySlug(viaLabel, parentYear) });
               const baseSource = String(pc.source || '').replace(/\s*\(via [^)]+\)/i, '');
-              covers[qid] = {
+              const inheritedObj = {
                 url: pc.url,
                 fallbackUrl: pc.fallbackUrl || undefined,
                 fallbackSource: pc.fallbackSource || undefined,
@@ -699,6 +705,16 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
                 viaRel: relLabel,
                 inherited: true,
               };
+              if (needsPrimary) {
+                covers[qid] = inheritedObj;
+              } else if (covers[qid]) {
+                covers[qid] = {
+                  ...covers[qid],
+                  fallbackUrl: pc.url,
+                  fallbackSource: inheritedObj.source,
+                  inheritedCover: inheritedObj,
+                };
+              }
               break;
             }
           }
