@@ -45,6 +45,11 @@ async function loadEntityTrackingSlice(qid) {
     if (slice) {
       activeEntitySlice = slice;
       window._entitySlice = slice;
+      // Keep in-memory backendData patched for this QID so partonomy badges/aggregates update immediately!
+      if (!backendData.media) backendData.media = {};
+      const entKey = 'http://www.wikidata.org/entity/' + qid;
+      if (slice.record) backendData.media[entKey] = slice.record;
+      else delete backendData.media[entKey];
       window._lastBackendLoadError = slice.loadError || null;
       window._backendLoadState = 'done';
       window.yew?.debug?.recordSlot?.('backend', {

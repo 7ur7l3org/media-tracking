@@ -222,13 +222,13 @@ function renderHierarchyMetaBar(meta, qid) {
 /**
  * Builds the series/sequencing HTML table for a resolved hierarchy object.
  */
-async function buildSeriesTableHtml(entity, qid, hierarchy) {
+async function buildSeriesTableHtml(entity, qid, hierarchy, { backendOverride = null } = {}) {
   const metaBar = renderHierarchyMetaBar(hierarchy._meta, qid);
   const statsByQid = {};
   const aggByQid = {};
-  if (window.currentLogin?.token && typeof loadBackendData === 'function') {
+  if (window.currentLogin?.token && (backendOverride || typeof loadBackendData === 'function')) {
     try {
-      const backend = await loadBackendData();
+      const backend = backendOverride || await loadBackendData();
       const allIds = new Set([qid]);
       const parentIds = new Set();
       for (const t of (hierarchy?.structure?.trees || [])) {
@@ -297,6 +297,7 @@ async function loadSeriesSlot(entity, qid, token, opts = {}) {
           const bar = document.getElementById('seriesMetaBar');
           if (bar) bar.outerHTML = renderHierarchyMetaBar(fresh._meta, qid);
         } else {
+          window._lastRenderedHierarchy = { qid, entity, hierarchy: fresh };
           const freshHtml = await buildSeriesTableHtml(entity, qid, fresh);
           const currentSlot = document.getElementById('seriesSlot');
           if (token === activeRenderToken && currentSlot) {
@@ -322,20 +323,21 @@ async function loadSeriesSlot(entity, qid, token, opts = {}) {
     clearTimeout(seriesLoadTimer);
     lastHierarchy = hierarchy;
     if (token !== activeRenderToken) return;
+    window._lastRenderedHierarchy = { qid, entity, hierarchy };
     const html = await buildSeriesTableHtml(entity, qid, hierarchy);
     if (token !== activeRenderToken) return;
     const currentSlot = document.getElementById('seriesSlot') || slot;
     currentSlot.innerHTML = html;
     currentSlot.setAttribute('data-js-ready', '1');
     updateEntityRefsBar(entity, qid, hierarchy);
-    window.yew?.debug?.recordSlot('hierarchy', {
-      status: 'ok',
-      qid,
-      cold: Boolean(hierarchy._meta?.cold),
-      source: hierarchy._meta?.source || ver,
-      endpoints: hierarchy._meta?.endpoints?.join(','),
-      durationMs: Date.now() - t0,
-    });
+  window.yew?.debug?.recordSlot?.('hierarchy', {
+    status: 'ok',
+    qid,
+    cold: Boolean(hierarchy._meta?.cold),
+    source: hierarchy._meta?.source || ver,
+    endpoints: hierarchy._meta?.endpoints?.join(','),
+    durationMs: Date.now() - t0,
+  });
   } catch (err) {
     seriesDone = true;
     clearTimeout(seriesLoadTimer);
@@ -351,6 +353,34 @@ async function loadSeriesSlot(entity, qid, token, opts = {}) {
       `<button type="button" onclick="window.switchHierarchyVersion('${qid}', '${altVer}')">Try ${altVer}</button></p>`;
   }
 }
+
+async function refreshSeriesTrackingBadges(qid) {
+  const ctx = window._lastRenderedHierarchy;
+  if (!ctx || ctx.qid !== qid || !ctx.hierarchy) return;
+  const slot = document.getElementById('seriesSlot');
+  if (!slot) return;
+  // Snapshot open/closed state of <details> nodes so updating consumption badges never collapses user-opened branches
+  const detailsKey = (el, idx) => {
+    const a = el.querySelector(':scope > summary a[href]');
+    return a ? a.getAttribute('href') : `#${idx}`;
+  };
+  const openState = new Map();
+  slot.querySelectorAll('details').forEach((d, idx) => {
+    openState.set(detailsKey(d, idx), d.open);
+  });
+  const hasInMemBackend = Boolean(window.backendData?.media && Object.keys(window.backendData.media).length > 0);
+  const freshHtml = await buildSeriesTableHtml(ctx.entity, qid, ctx.hierarchy, {
+    backendOverride: hasInMemBackend ? window.backendData : null,
+  });
+  if ((window.currentEntity?.id || window._pendingEntityQid) !== qid) return;
+  slot.innerHTML = freshHtml;
+  slot.setAttribute('data-js-ready', '1');
+  slot.querySelectorAll('details').forEach((d, idx) => {
+    const k = detailsKey(d, idx);
+    if (openState.has(k)) d.open = openState.get(k);
+  });
+}
+window.refreshSeriesTrackingBadges = refreshSeriesTrackingBadges;
 
 async function updateEntityRefsBar(entity, qid, hierarchy) {
   const bar = document.getElementById('entityRefsBar');

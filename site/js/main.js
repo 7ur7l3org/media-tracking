@@ -1838,4 +1838,5 @@ document.addEventListener('backendUpdated', () => {
   }
   container.innerHTML = renderBackendDetails(qid);
   window.backendModule?.attachAddEntryHandlers?.(qid);
+  window.refreshSeriesTrackingBadges?.(qid);
 });
