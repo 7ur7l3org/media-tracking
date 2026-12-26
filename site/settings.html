@@ -221,6 +221,41 @@
       <div id="importsNotice" class="settings-notice"></div>
     </div>
 
+    <div class="settings-card" id="shareReadOnlyCard">
+      <div class="settings-card-header">
+        <span class="section-label">Share Read-Only Link</span>
+        <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener" class="small-id">+ create read-only PAT on GitHub ↗</a>
+      </div>
+      <div class="small-id" style="margin-bottom:0.65rem;line-height:1.5;">
+        Share a read-only view of your queues, consumptions, and tracking badges with anyone (no login required). For private repos, create a
+        <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Fine-Grained PAT ↗</a>
+        → <strong>Only select repositories</strong> → pick the repo(s) below → <strong>Repository permissions → Contents: Read-only</strong>.
+      </div>
+      <div class="settings-row" style="align-items:flex-start;">
+        <span class="settings-row-label">Repos</span>
+        <div id="shareReposCheckboxes" style="display:flex;flex-direction:column;gap:0.35rem;flex:1;">
+          <span class="small-id">Mount a content repo above first.</span>
+        </div>
+      </div>
+      <div class="settings-row">
+        <span class="settings-row-label">Read-Only PAT</span>
+        <input type="password" id="sharePatInput" placeholder="github_pat_… (leave blank for public repos)" style="flex:2;min-width:210px;" autocomplete="off">
+        <button type="button" id="shareTogglePatBtn" class="btn-ghost">show</button>
+      </div>
+      <div class="settings-row">
+        <span class="settings-row-label">Landing Page</span>
+        <select id="shareLandingSelect">
+          <option value="/queues.html">/queues (Queue Votes)</option>
+          <option value="/consumptions.html">/consumptions (All Consumptions)</option>
+          <option value="/">/ (Home)</option>
+        </select>
+        <button type="button" id="copyShareUrlBtn" style="border-color:var(--accent);color:var(--accent);">Copy Share URL</button>
+        <a id="openShareUrlLink" href="#" target="_blank" rel="noopener" class="small-id" style="display:none;">Open ↗</a>
+      </div>
+      <div id="shareUrlPreview" class="small-id" style="margin-top:0.45rem;word-break:break-all;opacity:0.85;"></div>
+      <div id="shareUrlNotice" class="settings-notice"></div>
+    </div>
+
     <div class="settings-card">
       <div class="settings-card-header">
         <span class="section-label">Preferences &amp; Cover Art</span>
@@ -826,8 +861,41 @@
           if (btn) { btn.disabled = false; btn.textContent = '↻ Sync All Repos'; }
         }
       });
-      window.addEventListener('ueue:reposStatus', () => renderImportsUi());
-      document.addEventListener('backendUpdated', () => renderImportsUi());
+      window.addEventListener('ueue:reposStatus', () => { renderImportsUi(); renderShareReposUi(); });
+      document.addEventListener('backendUpdated', () => { renderImportsUi(); renderShareReposUi(); });
+      document.getElementById('sharePatInput')?.addEventListener('input', updateShareUrlPreview);
+      document.getElementById('shareLandingSelect')?.addEventListener('change', updateShareUrlPreview);
+      document.getElementById('shareTogglePatBtn')?.addEventListener('click', () => {
+        const inp = document.getElementById('sharePatInput');
+        const btn = document.getElementById('shareTogglePatBtn');
+        if (!inp || !btn) return;
+        const show = inp.type === 'password';
+        inp.type = show ? 'text' : 'password';
+        btn.textContent = show ? 'hide' : 'show';
+      });
+      document.getElementById('copyShareUrlBtn')?.addEventListener('click', () => {
+        const url = buildShareUrl();
+        const notice = document.getElementById('shareUrlNotice');
+        if (!url) {
+          if (notice) notice.textContent = 'Select at least one repository above.';
+          return;
+        }
+        try {
+          if (navigator.clipboard?.writeText) {
+            navigator.clipboard.writeText(url);
+          } else {
+            const ta = document.createElement('textarea');
+            ta.value = url;
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            ta.remove();
+          }
+          if (notice) notice.textContent = 'Copied share URL to clipboard! (Test it in an incognito tab.)';
+        } catch (err) {
+          if (notice) notice.textContent = `Copy failed: ${err?.message || err}`;
+        }
+      });
       document.getElementById('savePushSettingsBtn').addEventListener('click', doPushSettings);
       document.getElementById('bannerPushBtn').addEventListener('click', doPushSettings);
       document.getElementById('pullRemoteSettingsBtn').addEventListener('click', doPullSettings);
@@ -851,12 +919,68 @@
       });
     }
 
+    function renderShareReposUi() {
+      const box = document.getElementById('shareReposCheckboxes');
+      if (!box) return;
+      const mounted = window.gitSync?.getMountedRepos?.() || [];
+      const prevChecked = new Set(
+        Array.from(box.querySelectorAll('input[type="checkbox"]:checked')).map(el => el.value)
+      );
+      const hadInputs = box.querySelectorAll('input[type="checkbox"]').length > 0;
+      if (!mounted.length) {
+        box.innerHTML = '<span class="small-id">Mount a content repo above first.</span>';
+        updateShareUrlPreview();
+        return;
+      }
+      const shortRepo = (u) => String(u || '').replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/i, '').replace(/\/+$/, '');
+      box.innerHTML = mounted.map((r) => {
+        const val = shortRepo(r.url);
+        const checked = hadInputs ? prevChecked.has(val) : true;
+        return `<label style="display:inline-flex;align-items:center;gap:0.4rem;cursor:pointer;font-size:0.85rem;">
+          <input type="checkbox" value="${val}"${checked ? ' checked' : ''}>
+          <span><code>${val}</code>${r.label && r.label !== r.repo ? ` <span class="small-id">(${r.label})</span>` : ''}</span>
+        </label>`;
+      }).join('');
+      box.querySelectorAll('input[type="checkbox"]').forEach(cb => cb.addEventListener('change', updateShareUrlPreview));
+      updateShareUrlPreview();
+    }
+
+    function buildShareUrl({ maskPat = false } = {}) {
+      const box = document.getElementById('shareReposCheckboxes');
+      if (!box) return '';
+      const selected = Array.from(box.querySelectorAll('input[type="checkbox"]:checked')).map(el => el.value).filter(Boolean);
+      if (!selected.length) return '';
+      const landing = document.getElementById('shareLandingSelect')?.value || '/queues.html';
+      const pat = (document.getElementById('sharePatInput')?.value || '').trim();
+      const base = `${location.origin}${landing}?repos=${encodeURIComponent(selected.join(',')).replace(/%2F/gi, '/').replace(/%2C/gi, ',')}`;
+      if (!pat) return base;
+      const shownPat = maskPat ? `${pat.slice(0, 12)}…${pat.slice(-4)}` : encodeURIComponent(pat);
+      return `${base}#pat=${shownPat}`;
+    }
+
+    function updateShareUrlPreview() {
+      const prev = document.getElementById('shareUrlPreview');
+      const openLink = document.getElementById('openShareUrlLink');
+      const fullUrl = buildShareUrl({ maskPat: false });
+      const maskedUrl = buildShareUrl({ maskPat: true });
+      if (prev) prev.textContent = maskedUrl || 'Select at least one repo to generate a share URL.';
+      if (openLink) {
+        if (fullUrl) {
+          openLink.href = fullUrl;
+          openLink.style.display = '';
+        } else {
+          openLink.style.display = 'none';
+        }
+      }
+    }
+
     async function initSettingsPage() {
       // Wait a tick for window.yew & auth.js
       await new Promise(r => setTimeout(r, 60));
       await window.yew?.settingsSync?.loadLocalTvdbCovers?.();
       bindAll();
       refreshControls();
+      renderShareReposUi();
       refreshCaches();
       const login = typeof window.getLogin === 'function' ? await window.getLogin() : null;
       if (login) window.currentLogin = login;
