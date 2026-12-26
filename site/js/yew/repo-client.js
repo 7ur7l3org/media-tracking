@@ -131,16 +131,22 @@ function renderDivergedBanner() {
     branchIndicator.innerHTML = ' ' + warnings.join(' ');
   }
 
-  const anyFailed = Object.values(cachedRepoStatuses || {}).some(st => st?.syncFailed);
+  const failedStatuses = Object.values(cachedRepoStatuses || {}).filter(st => st?.syncFailed || st?.state === 'error');
+  const anyAuthFailed = failedStatuses.some(st => /\b401\b|Unauthorized|client_secret/i.test(st?.error || st?.message || ''));
+  const anySyncFailed = failedStatuses.some(st => st?.syncFailed);
   let failEl = document.getElementById('syncFailureIndicator');
-  if (anyFailed) {
+  if (anyAuthFailed || anySyncFailed) {
     if (!failEl) {
       failEl = document.createElement('span');
       failEl.id = 'syncFailureIndicator';
       failEl.className = 'sync-failure-indicator';
       header.appendChild(failEl);
     }
-    failEl.textContent = ' SYNC FAILED! LOCAL ONLY!';
+    if (anyAuthFailed) {
+      failEl.innerHTML = ' AUTH EXPIRED (401) · <a href="/settings.html" style="color:inherit;text-decoration:underline;">Sign in again</a>';
+    } else {
+      failEl.textContent = ' SYNC FAILED! LOCAL ONLY!';
+    }
   } else if (failEl) {
     failEl.remove();
   }

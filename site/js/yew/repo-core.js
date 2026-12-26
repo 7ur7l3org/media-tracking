@@ -1380,11 +1380,21 @@ export function createRepoCore({
         await rebuildMergedData(anyUpdated ? 'sync' : 'init');
       }
       const count = mountedRepos.length;
-      const finalMsg = count > 0 ? 'synced' : 'no tracking repos';
-      if (settingsSyncPromise && count > 0) {
-        appendLog(`${count} tracking repo(s) synced`);
+      const erroredRepos = mountedRepos
+        .map(r => repoStatuses[r.slug])
+        .filter(st => st && st.state === 'error');
+      const hasAuthErr = erroredRepos.some(st => /\b401\b|Unauthorized|client_secret/i.test(st.error || st.message || ''));
+      if (hasAuthErr) {
+        pushStatus('auth expired — sign in again', true, 'red', `sync failed (${erroredRepos.length}/${count} repo(s) returned 401 Unauthorized)`);
+      } else if (erroredRepos.length > 0) {
+        pushStatus(`sync failed (${erroredRepos.length}/${count} repo error${erroredRepos.length > 1 ? 's' : ''})`, true, 'red', `${erroredRepos.length}/${count} tracking repo(s) failed to sync`);
       } else {
-        pushStatus(finalMsg, false, 'green', `${count} tracking repo(s) synced`);
+        const finalMsg = count > 0 ? 'synced' : 'no tracking repos';
+        if (settingsSyncPromise && count > 0) {
+          appendLog(`${count} tracking repo(s) synced`);
+        } else {
+          pushStatus(finalMsg, false, 'green', `${count} tracking repo(s) synced`);
+        }
       }
       emit({ type: 'repos-status', statuses: repoStatuses, dag: lastDag, mountedRepos });
       return mountedRepos;
