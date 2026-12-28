@@ -410,7 +410,13 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
     return null;
   }
 
-  return { resolveCover, getCachedCoverUrl, resolveTvdbThumb };
+  return {
+    resolveCover,
+    getCachedCoverUrl,
+    resolveTvdbThumb,
+    resolveCoversBatch: (entitiesByQid, opts = {}) =>
+      resolveCoversBatch(entitiesByQid, { transport, coverCache: cache, ...opts }),
+  };
 }
 
 /**
