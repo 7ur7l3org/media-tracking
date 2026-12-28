@@ -1415,6 +1415,23 @@ export function createRepoCore({
       }
 
       const rootKey = login.settingsRepo ? reposMod.canonicalRepoKey(login.settingsRepo) : '';
+      // Local-first pre-mount: when init had 0 mounted repos (e.g. #pat=-only share link before
+      // PAT repo discovery), hydrate immediately from already-cloned LightningFS before awaiting
+      // the ~500ms network fast-check round-trips.
+      if (mountedRepos.length === 0 && rootImports.length > 0) {
+        try {
+          const localDag = await reposMod.resolveRepoDag({
+            rootImports,
+            rootKey,
+            readRepoConfig: async (repoDesc) => readLocalRepoConfig(repoDesc),
+          });
+          if (localDag.repos.length > 0) {
+            lastDag = localDag;
+            mountedRepos = localDag.repos;
+            await rebuildMergedData('init');
+          }
+        } catch {}
+      }
       let anyUpdated = false;
       const dagResult = await reposMod.resolveRepoDag({
         rootImports,
