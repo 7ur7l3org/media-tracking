@@ -10,7 +10,7 @@
   <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=DM+Mono:ital,wght@0,300;0,400;0,500;1,400&display=block" rel="stylesheet">
   <meta name="color-scheme" content="set-by-theme-js">
   <script src="js/theme.js"></script>
-  <link rel="stylesheet" href="styles.css?v=152be326">
+  <link rel="stylesheet" href="styles.css?v=6dd52da2">
   <script src="js/auth.js" defer></script>
   <script src="js/git-sync.js" defer></script>
   <script src="js/cache.js" defer></script>
@@ -223,37 +223,39 @@
 
     <div class="settings-card" id="shareReadOnlyCard">
       <div class="settings-card-header">
-        <span class="section-label">Share Read-Only Link</span>
+        <span class="section-label">Share Read-Only Links</span>
         <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener" class="small-id">+ create read-only PAT on GitHub ↗</a>
       </div>
       <div class="small-id" style="margin-bottom:0.65rem;line-height:1.5;">
-        Share a read-only view of your queues, consumptions, and tracking badges with anyone (no login required). For private repos, create a
+        Save &amp; track active read-only share links in your settings repo (links land on Home; open in incognito to navigate and copy any subpage URL). For private repos, create a
         <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Fine-Grained PAT ↗</a>
-        → <strong>Only select repositories</strong> → pick the repo(s) below → <strong>Repository permissions → Contents: Read-only</strong>.
+        → <strong>Only select repositories</strong> → <strong>Repository permissions → Contents: Read-only</strong>.
       </div>
-      <div class="settings-row" style="align-items:flex-start;">
-        <span class="settings-row-label">Repos</span>
-        <div id="shareReposCheckboxes" style="display:flex;flex-direction:column;gap:0.35rem;flex:1;">
-          <span class="small-id">Mount a content repo above first.</span>
+      <div id="savedSharesList" style="margin-bottom:0.85rem;"></div>
+      <div style="padding-top:0.75rem;border-top:1px solid var(--border);">
+        <div class="settings-row">
+          <span class="settings-row-label">Label</span>
+          <input type="text" id="shareLabelInput" placeholder="e.g. friends / equeue (optional)" style="flex:2;min-width:210px;">
         </div>
+        <div class="settings-row" style="align-items:flex-start;">
+          <span class="settings-row-label">Repos</span>
+          <div id="shareReposCheckboxes" style="display:flex;flex-direction:column;gap:0.35rem;flex:1;">
+            <span class="small-id">Mount a content repo above first.</span>
+          </div>
+        </div>
+        <div class="settings-row">
+          <span class="settings-row-label">Read-Only PAT</span>
+          <input type="password" id="sharePatInput" placeholder="github_pat_… (leave blank for public repos)" style="flex:2;min-width:210px;" autocomplete="off">
+          <button type="button" id="shareTogglePatBtn" class="btn-ghost">show</button>
+        </div>
+        <div class="settings-row">
+          <span class="settings-row-label">Action</span>
+          <button type="button" id="saveCopyShareUrlBtn" style="border-color:var(--accent);color:var(--accent);">+ Save &amp; Copy Link</button>
+          <a id="openShareUrlLink" href="#" target="_blank" rel="noopener" class="small-id" style="display:none;">Open ↗</a>
+        </div>
+        <div id="shareUrlPreview" class="small-id" style="margin-top:0.45rem;word-break:break-all;opacity:0.85;"></div>
+        <div id="shareUrlNotice" class="settings-notice"></div>
       </div>
-      <div class="settings-row">
-        <span class="settings-row-label">Read-Only PAT</span>
-        <input type="password" id="sharePatInput" placeholder="github_pat_… (leave blank for public repos)" style="flex:2;min-width:210px;" autocomplete="off">
-        <button type="button" id="shareTogglePatBtn" class="btn-ghost">show</button>
-      </div>
-      <div class="settings-row">
-        <span class="settings-row-label">Landing Page</span>
-        <select id="shareLandingSelect">
-          <option value="/queues.html">/queues (Queue Votes)</option>
-          <option value="/consumptions.html">/consumptions (All Consumptions)</option>
-          <option value="/">/ (Home)</option>
-        </select>
-        <button type="button" id="copyShareUrlBtn" style="border-color:var(--accent);color:var(--accent);">Copy Share URL</button>
-        <a id="openShareUrlLink" href="#" target="_blank" rel="noopener" class="small-id" style="display:none;">Open ↗</a>
-      </div>
-      <div id="shareUrlPreview" class="small-id" style="margin-top:0.45rem;word-break:break-all;opacity:0.85;"></div>
-      <div id="shareUrlNotice" class="settings-notice"></div>
     </div>
 
     <div class="settings-card">
@@ -772,6 +774,7 @@
         try {
           await window.yew.settingsSync.syncSettingsRepo(login, { force: true });
           refreshControls();
+          renderSavedSharesUi();
           const status = window.yew.settingsSync.getSettingsSyncStatus() || 'Pulled.';
           const isErr = /error|fail/i.test(status);
           const ts = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
@@ -861,10 +864,9 @@
           if (btn) { btn.disabled = false; btn.textContent = '↻ Sync All Repos'; }
         }
       });
-      window.addEventListener('ueue:reposStatus', () => { renderImportsUi(); renderShareReposUi(); });
-      document.addEventListener('backendUpdated', () => { renderImportsUi(); renderShareReposUi(); });
+      window.addEventListener('ueue:reposStatus', () => { renderImportsUi(); renderShareReposUi(); renderSavedSharesUi(); });
+      document.addEventListener('backendUpdated', () => { renderImportsUi(); renderShareReposUi(); renderSavedSharesUi(); });
       document.getElementById('sharePatInput')?.addEventListener('input', updateShareUrlPreview);
-      document.getElementById('shareLandingSelect')?.addEventListener('change', updateShareUrlPreview);
       document.getElementById('shareTogglePatBtn')?.addEventListener('click', () => {
         const inp = document.getElementById('sharePatInput');
         const btn = document.getElementById('shareTogglePatBtn');
@@ -873,28 +875,34 @@
         inp.type = show ? 'text' : 'password';
         btn.textContent = show ? 'hide' : 'show';
       });
-      document.getElementById('copyShareUrlBtn')?.addEventListener('click', () => {
-        const url = buildShareUrl();
+      document.getElementById('saveCopyShareUrlBtn')?.addEventListener('click', () => {
+        const box = document.getElementById('shareReposCheckboxes');
+        const selected = box ? Array.from(box.querySelectorAll('input[type="checkbox"]:checked')).map(el => el.value).filter(Boolean) : [];
         const notice = document.getElementById('shareUrlNotice');
-        if (!url) {
+        if (!selected.length) {
           if (notice) notice.textContent = 'Select at least one repository above.';
           return;
         }
-        try {
-          if (navigator.clipboard?.writeText) {
-            navigator.clipboard.writeText(url);
-          } else {
-            const ta = document.createElement('textarea');
-            ta.value = url;
-            document.body.appendChild(ta);
-            ta.select();
-            document.execCommand('copy');
-            ta.remove();
-          }
-          if (notice) notice.textContent = 'Copied share URL to clipboard! (Test it in an incognito tab.)';
-        } catch (err) {
-          if (notice) notice.textContent = `Copy failed: ${err?.message || err}`;
-        }
+        const label = (document.getElementById('shareLabelInput')?.value || '').trim();
+        const pat = (document.getElementById('sharePatInput')?.value || '').trim();
+        const url = formatShareUrl(selected, pat, { maskPat: false });
+        const shares = [...(window.yew?.settingsSync?.getLocalShares?.() || [])];
+        shares.unshift({
+          id: `share_${Date.now()}`,
+          label: label || selected.join(', '),
+          repos: selected,
+          ...(pat ? { pat } : {}),
+          createdAt: new Date().toISOString(),
+        });
+        window.yew?.settingsSync?.setLocalShares?.(shares);
+        markDirty(true);
+        const lblEl = document.getElementById('shareLabelInput');
+        const patEl = document.getElementById('sharePatInput');
+        if (lblEl) lblEl.value = '';
+        if (patEl) patEl.value = '';
+        renderSavedSharesUi();
+        updateShareUrlPreview();
+        copyTextSync(url, notice, 'Saved to settings (push Settings to sync) & copied share URL!');
       });
       document.getElementById('savePushSettingsBtn').addEventListener('click', doPushSettings);
       document.getElementById('bannerPushBtn').addEventListener('click', doPushSettings);
@@ -906,7 +914,7 @@
       });
       document.getElementById('settingsRefreshCaches').addEventListener('click', refreshCaches);
       document.getElementById('settingsReloadAssets').addEventListener('click', async () => {
-        const targets = ['/', '/settings.html', '/queues.html', '/consumptions.html', '/styles.css?v=152be326', '/build-info.json'];
+        const targets = ['/', '/settings.html', '/queues.html', '/consumptions.html', '/styles.css?v=6dd52da2', '/build-info.json'];
         try {
           const biRes = await fetch('build-info.json', { cache: 'reload' });
           if (biRes.ok) {
@@ -916,6 +924,80 @@
         } catch {}
         await Promise.all(Array.from(new Set(targets)).map(u => fetch(u, { cache: 'reload' }).catch(() => {})));
         location.reload();
+      });
+    }
+
+    function copyTextSync(text, noticeEl, okMsg) {
+      try {
+        if (navigator.clipboard?.writeText) {
+          navigator.clipboard.writeText(text);
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          ta.remove();
+        }
+        if (noticeEl) noticeEl.textContent = okMsg;
+      } catch (err) {
+        if (noticeEl) noticeEl.textContent = `Copy failed: ${err?.message || err}`;
+      }
+    }
+
+    function formatShareUrl(repos, pat, { maskPat = false } = {}) {
+      if (!Array.isArray(repos) || !repos.length) return '';
+      const base = `${location.origin}/?repos=${encodeURIComponent(repos.join(',')).replace(/%2F/gi, '/').replace(/%2C/gi, ',')}`;
+      const cleanPat = String(pat || '').trim();
+      if (!cleanPat) return base;
+      const shownPat = maskPat ? `${cleanPat.slice(0, 12)}…${cleanPat.slice(-4)}` : encodeURIComponent(cleanPat);
+      return `${base}#pat=${shownPat}`;
+    }
+
+    function renderSavedSharesUi() {
+      const container = document.getElementById('savedSharesList');
+      if (!container) return;
+      const shares = window.yew?.settingsSync?.getLocalShares?.() || [];
+      if (!shares.length) {
+        container.innerHTML = '<span class="small-id">No saved share links yet.</span>';
+        return;
+      }
+      const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      container.innerHTML = shares.map((sh, idx) => {
+        const repos = Array.isArray(sh.repos) ? sh.repos : [];
+        const maskedPat = sh.pat ? `${sh.pat.slice(0, 12)}…${sh.pat.slice(-4)}` : 'public (no PAT)';
+        const created = sh.createdAt ? new Date(sh.createdAt).toLocaleDateString() : '';
+        const fullUrl = formatShareUrl(repos, sh.pat, { maskPat: false });
+        return `<div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;flex-wrap:wrap;padding:0.45rem 0;border-bottom:1px solid var(--border);">
+          <div style="min-width:0;flex:1;">
+            <div><strong>${esc(sh.label || repos.join(', '))}</strong>${created ? ` <span class="small-id">· ${esc(created)}</span>` : ''}</div>
+            <div class="small-id" style="word-break:break-all;"><code>${esc(repos.join(', '))}</code> · ${esc(maskedPat)}</div>
+          </div>
+          <div style="display:inline-flex;gap:0.35rem;align-items:center;">
+            <button type="button" class="btn-ghost" data-share-copy="${idx}">Copy</button>
+            <a href="${esc(fullUrl)}" target="_blank" rel="noopener" class="small-id">Open ↗</a>
+            <button type="button" class="btn-ghost" data-share-del="${idx}" title="Remove from settings (remember to also revoke PAT on GitHub if desired)">Remove</button>
+          </div>
+        </div>`;
+      }).join('');
+      const notice = document.getElementById('shareUrlNotice');
+      container.querySelectorAll('[data-share-copy]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const i = Number(btn.getAttribute('data-share-copy'));
+          const sh = shares[i];
+          if (!sh) return;
+          copyTextSync(formatShareUrl(sh.repos || [], sh.pat || '', { maskPat: false }), notice, `Copied "${sh.label || 'share'}" link!`);
+        });
+      });
+      container.querySelectorAll('[data-share-del]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const i = Number(btn.getAttribute('data-share-del'));
+          const next = shares.filter((_, idx) => idx !== i);
+          window.yew?.settingsSync?.setLocalShares?.(next);
+          markDirty(true);
+          renderSavedSharesUi();
+          if (notice) notice.textContent = 'Removed share link locally (push Settings to sync; revoke PAT on GitHub if you want to invalidate it).';
+        });
       });
     }
 
@@ -949,13 +1031,8 @@
       const box = document.getElementById('shareReposCheckboxes');
       if (!box) return '';
       const selected = Array.from(box.querySelectorAll('input[type="checkbox"]:checked')).map(el => el.value).filter(Boolean);
-      if (!selected.length) return '';
-      const landing = document.getElementById('shareLandingSelect')?.value || '/queues.html';
       const pat = (document.getElementById('sharePatInput')?.value || '').trim();
-      const base = `${location.origin}${landing}?repos=${encodeURIComponent(selected.join(',')).replace(/%2F/gi, '/').replace(/%2C/gi, ',')}`;
-      if (!pat) return base;
-      const shownPat = maskPat ? `${pat.slice(0, 12)}…${pat.slice(-4)}` : encodeURIComponent(pat);
-      return `${base}#pat=${shownPat}`;
+      return formatShareUrl(selected, pat, { maskPat });
     }
 
     function updateShareUrlPreview() {
@@ -981,6 +1058,7 @@
       bindAll();
       refreshControls();
       renderShareReposUi();
+      renderSavedSharesUi();
       refreshCaches();
       const login = typeof window.getLogin === 'function' ? await window.getLogin() : null;
       if (login) window.currentLogin = login;

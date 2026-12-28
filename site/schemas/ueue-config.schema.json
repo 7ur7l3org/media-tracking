@@ -72,6 +72,22 @@
       "type": "array",
       "description": "Optional extension module paths/URLs loaded from this or imported repos.",
       "items": { "type": "string" }
+    },
+    "shares": {
+      "type": "array",
+      "description": "Saved read-only share links (repo list + optional Fine-Grained PAT) so you can track and reuse active share links across devices.",
+      "items": {
+        "type": "object",
+        "required": ["repos"],
+        "additionalProperties": true,
+        "properties": {
+          "id": { "type": "string" },
+          "label": { "type": "string" },
+          "repos": { "type": "array", "items": { "type": "string" } },
+          "pat": { "type": "string" },
+          "createdAt": { "type": "string", "format": "date-time" }
+        }
+      }
     }
   },
   "$defs": {

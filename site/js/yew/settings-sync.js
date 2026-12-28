@@ -8,6 +8,7 @@ import { getGitTransportMode, getWispUrl, setGitTransportMode, setWispUrl } from
 export const SETTINGS_REPO_DIR = '/settings-repo';
 const SETTINGS_DIRTY_KEY = 'ueue.settingsDirty';
 const LOCAL_IMPORTS_KEY = 'ueue.imports';
+const LOCAL_SHARES_KEY = 'ueue.shares';
 const TVDB_COVERS_LS_KEY = 'ueue.tvdbCovers.v1';
 const CONFIG_SCHEMA_URL = 'https://ueue.7ur.it/schemas/ueue-config.schema.json';
 
@@ -52,6 +53,28 @@ export function setLocalImports(importsArr) {
       localStorage.setItem(LOCAL_IMPORTS_KEY, JSON.stringify(importsArr));
     } else {
       localStorage.removeItem(LOCAL_IMPORTS_KEY);
+    }
+  } catch {}
+}
+
+export function getLocalShares() {
+  try {
+    const raw = localStorage.getItem(LOCAL_SHARES_KEY);
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) return arr;
+    }
+  } catch {}
+  if (Array.isArray(cachedConfig?.shares)) return cachedConfig.shares;
+  return [];
+}
+
+export function setLocalShares(sharesArr) {
+  try {
+    if (Array.isArray(sharesArr)) {
+      localStorage.setItem(LOCAL_SHARES_KEY, JSON.stringify(sharesArr));
+    } else {
+      localStorage.removeItem(LOCAL_SHARES_KEY);
     }
   } catch {}
 }
@@ -135,6 +158,7 @@ export function snapshotLocalSettings(base = {}) {
   if (imports.length === 0 && window.currentLogin?.repo) {
     imports = [{ url: window.currentLogin.repo, mode: 'rw' }];
   }
+  const localShares = getLocalShares();
   return {
     $schema: CONFIG_SCHEMA_URL,
     ...base,
@@ -161,6 +185,7 @@ export function snapshotLocalSettings(base = {}) {
       tracking: window.currentLogin?.repo || base.repos?.tracking || '',
     },
     imports,
+    shares: Array.isArray(localShares) ? localShares : (Array.isArray(base.shares) ? base.shares : []),
     favoriteArt: base.favoriteArt || {},
     extensions: Array.isArray(base.extensions) ? base.extensions : [],
   };
@@ -205,6 +230,9 @@ export function applyConfigToLocal(cfg) {
     }
     if (Array.isArray(cfg.imports)) {
       setLocalImports(cfg.imports);
+    }
+    if (Array.isArray(cfg.shares)) {
+      setLocalShares(cfg.shares);
     }
   } catch (err) {
     console.warn('Error applying synced ueue-config.json:', err);
@@ -275,6 +303,7 @@ export async function clearSettingsRepo() {
   lastSyncStatus = '';
   setSettingsDirty(false);
   setLocalImports(null);
+  setLocalShares(null);
   try { localStorage.removeItem(TVDB_COVERS_LS_KEY); } catch {}
   await window.yew?.repoClient?.clearLocalRepo?.({ includeSettings: true }).catch(() => {});
 }
