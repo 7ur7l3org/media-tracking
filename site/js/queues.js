@@ -464,10 +464,6 @@ document.addEventListener('DOMContentLoaded', () => {
             <span>· ${bucket.unconsumedCount} remaining${bucket.consumedCount ? ` · ${bucket.consumedCount} consumed` : ''} · ${bucket.totalVotes} vote${bucket.totalVotes === 1 ? '' : 's'}</span>
           </div>
         </div>
-        <div style="display:inline-flex;gap:0.45rem;align-items:center;">
-          <button type="button" id="copyQueueUrlBtn" class="btn-ghost">Copy Link</button>
-          <span id="copyQueueUrlMsg" class="small-id"></span>
-        </div>
       </div>
 
       <div class="queue-controls">
@@ -515,17 +511,6 @@ document.addEventListener('DOMContentLoaded', () => {
         saveStoredPref(QUEUE_SIZE_KEY, currentSize);
         applyQueueViewClasses();
       });
-    });
-
-    document.getElementById('copyQueueUrlBtn')?.addEventListener('click', () => {
-      const url = `${location.origin}${buildQueueHref(bucket)}`;
-      const msg = document.getElementById('copyQueueUrlMsg');
-      try {
-        if (navigator.clipboard?.writeText) navigator.clipboard.writeText(url);
-        if (msg) msg.textContent = 'Copied!';
-      } catch {
-        if (msg) msg.textContent = 'Copy failed';
-      }
     });
 
     display.querySelectorAll('[data-queue-sort]').forEach((btn) => {
