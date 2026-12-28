@@ -128,13 +128,6 @@ function bootstrapReadOnlyShareFromUrl() {
       window.currentLogin = shareLogin;
       document.documentElement.setAttribute("data-logged-in", "1");
       document.documentElement.setAttribute("data-readonly-share", "1");
-
-      // Strip #pat=... from the visible URL bar so screenshots/copy-paste don't accidentally leak it
-      hashParams.delete("pat");
-      hashParams.delete("token");
-      const nextHash = hashParams.toString();
-      const cleanUrl = location.pathname + location.search + (nextHash ? `#${nextHash}` : "");
-      try { history.replaceState(history.state, "", cleanUrl); } catch {}
       return;
     }
 
@@ -165,8 +158,27 @@ function renderReadOnlyShareBanner() {
   banner.id = "readOnlyShareBanner";
   banner.className = "small-id";
   banner.style.cssText = "margin-left:0.6rem;padding:0.15rem 0.45rem;border:1px solid var(--border,#444);border-radius:4px;font-size:0.75rem;";
-  banner.innerHTML = `read-only share${labelText} · <a href="#" id="exitReadOnlyShareLink">Exit</a>`;
+  banner.innerHTML = `read-only share${labelText} · <a href="#" id="copyReadOnlyShareLink">Copy link</a> · <a href="#" id="exitReadOnlyShareLink">Exit</a>`;
   header.appendChild(banner);
+  banner.querySelector("#copyReadOnlyShareLink")?.addEventListener("click", (ev) => {
+    ev.preventDefault();
+    const cur = getLoginSession();
+    const base = `${location.origin}${location.pathname}${location.search}`;
+    const url = cur?.token ? `${base}#pat=${encodeURIComponent(cur.token)}` : base;
+    try {
+      if (navigator.clipboard?.writeText) navigator.clipboard.writeText(url);
+      else {
+        const ta = document.createElement("textarea");
+        ta.value = url;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+      }
+      ev.target.textContent = "Copied!";
+      setTimeout(() => { ev.target.textContent = "Copy link"; }, 1500);
+    } catch {}
+  });
   banner.querySelector("#exitReadOnlyShareLink")?.addEventListener("click", async (ev) => {
     ev.preventDefault();
     try { sessionStorage.removeItem("login_info"); } catch {}
