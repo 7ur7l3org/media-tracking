@@ -1428,7 +1428,7 @@ export function createRepoCore({
           if (localDag.repos.length > 0) {
             lastDag = localDag;
             mountedRepos = localDag.repos;
-            await rebuildMergedData('init');
+            await rebuildMergedData('premount');
           }
         } catch {}
       }
