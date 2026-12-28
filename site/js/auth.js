@@ -270,10 +270,13 @@ async function updateAuthUI() {
   const container = document.getElementById("authFooter");
   if (!container) return;
   const login = await getLogin();
-  const isSignedIn = Boolean(login && login.token && login.token.trim() !== "");
+  const isShare = Boolean(login?.readOnlyShare);
+  const isSignedIn = Boolean(login && ((login.token && login.token.trim() !== "") || (isShare && login.shareRepos?.length)));
   if (isSignedIn) {
     document.documentElement.setAttribute("data-logged-in", "1");
-    try { localStorage.setItem("ueue.hasLogin", "1"); } catch {}
+    if (!isShare) {
+      try { localStorage.setItem("ueue.hasLogin", "1"); } catch {}
+    }
   } else {
     document.documentElement.removeAttribute("data-logged-in");
     try { localStorage.removeItem("ueue.hasLogin"); } catch {}
@@ -281,12 +284,44 @@ async function updateAuthUI() {
   document.querySelectorAll('.nav-user-link').forEach(el => {
     if (isSignedIn) {
       el.classList.add('signed-in');
-      el.title = 'Account & Settings';
+      el.title = isShare ? 'Read-Only Share & Local Settings' : 'Account & Settings';
     } else {
       el.classList.remove('signed-in');
       el.title = 'Sign in / Settings';
     }
   });
+  if (isShare) {
+    window.currentLogin = login;
+    const maskedTok = login.token
+      ? (login.token.length > 18 ? `${login.token.slice(0, 12)}…${login.token.slice(-4)}` : '••••••••')
+      : '';
+    const pipeLabel = window.yew?.wisp?.getGitTransportMode?.() === 'wisp'
+      ? `Wisp+TLS (<code>${window.yew.wisp.getWispUrl()}</code>)`
+      : 'CORS proxy';
+    container.innerHTML = `
+      <p style="margin-top:0;">
+        <b>Session:</b> Read-only shared link (URL-only · writes disabled · personal IndexedDB/login untouched)<br/>
+        <b>Auth:</b> ${login.token ? `Read-only PAT in URL fragment (<code>${maskedTok}</code>)` : 'Public repo URL (<code>?repos=…</code>)'}<br/>
+        <b>Isolated storage:</b> <code>ueue-share-fs</code> (separate from personal repos)<br/>
+        <b>Pipe:</b> ${pipeLabel}
+      </p>
+      <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;">
+        <button type="button" id="copyCurrentShareUrlBtn">Copy Share Link</button>
+        <span id="copyCurrentShareMsg" class="small-id"></span>
+      </div>
+    `;
+    document.getElementById("copyCurrentShareUrlBtn")?.addEventListener("click", () => {
+      const shareHomeUrl = `${location.origin}/${location.search || ''}${location.hash || ''}`;
+      const msgEl = document.getElementById("copyCurrentShareMsg");
+      try {
+        if (navigator.clipboard?.writeText) navigator.clipboard.writeText(shareHomeUrl);
+        if (msgEl) msgEl.textContent = "Copied share URL!";
+      } catch {
+        if (msgEl) msgEl.textContent = "Copy failed";
+      }
+    });
+    return;
+  }
   if (login && login.token && login.token.trim() !== "") {
     // Update the global login variable.
     window.currentLogin = login;
