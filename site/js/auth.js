@@ -91,7 +91,14 @@ function saveLoginSession(loginData) {
 function getLoginSession() {
   try {
     const str = sessionStorage.getItem("login_info");
-    return str ? JSON.parse(str) : null;
+    if (!str) return null;
+    const parsed = JSON.parse(str);
+    // Clean up any leftover tab-scoped readOnlyShare from before URL-only share mode
+    if (parsed?.readOnlyShare) {
+      sessionStorage.removeItem("login_info");
+      return null;
+    }
+    return parsed;
   } catch { return null; }
 }
 
