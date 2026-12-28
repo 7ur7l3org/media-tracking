@@ -1044,13 +1044,13 @@ export function initDebugHud({ sparql, onEvent = null }) {
           await w.write(text);
           await w.close();
           lastNotice = `Saved ueue-diagnostics.txt (${text.length} chars) to ${diagDirName}/`;
-          logOp(`DIAG saved ueue-diagnostics.txt (${text.length} chars) -> ${diagDirName}/`);
+          window.yew?.debug?.logOp?.(`DIAG saved ueue-diagnostics.txt (${text.length} chars) -> ${diagDirName}/`);
         } catch (err) {
           if (err?.name === 'AbortError') return;
           diagDirHandle = null;
           diagDirName = '';
           lastNotice = `Save to folder failed: ${err?.message || err}`;
-          logOp(`DIAG save-folder ERR: ${err?.message || err}`);
+          window.yew?.debug?.logOp?.(`DIAG save-folder ERR: ${err?.message || err}`);
         }
         render();
       });
