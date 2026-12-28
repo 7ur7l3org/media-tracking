@@ -124,13 +124,14 @@ document.addEventListener('DOMContentLoaded', () => {
       if (!it.isQid) continue;
       const direct = itemGenresMap.get(it.qid) || [];
       const allSet = new Set();
+      const countInTree = it.consumedCount === 0;
       for (const g of direct) {
         let cur = g;
         const seen = new Set();
         while (cur && !seen.has(cur)) {
           seen.add(cur);
           allSet.add(cur);
-          addNodeItem(cur, it.qid);
+          if (countInTree) addNodeItem(cur, it.qid);
           cur = parentOf.get(cur) || '';
         }
       }
