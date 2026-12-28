@@ -10,6 +10,208 @@ document.addEventListener('DOMContentLoaded', () => {
   const VALID_SIZES = new Set(['s', 'm', 'l']);
   const QUEUE_VIEW_KEY = 'ueue.queueView';
   const QUEUE_SIZE_KEY = 'ueue.queueSize';
+  const GENRE_CACHE_KEY = 'ueue.itemGenres.v1';
+
+  // In-memory + localStorage per-QID P136 genre cache + session ontology tree cache
+  const itemGenresMap = new Map(); // qid -> string[] (direct P136 genre QIDs)
+  const genreLabelsMap = new Map(); // genreQid -> string
+  let genreOntologyNodes = null; // Array<[id, label, parentId, ...]>
+  let genreOntologyPromise = null;
+  let genreFetchInFlight = null;
+
+  (function loadGenreCache() {
+    try {
+      const raw = localStorage.getItem(GENRE_CACHE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (parsed?.items && typeof parsed.items === 'object') {
+        for (const [k, v] of Object.entries(parsed.items)) {
+          if (Array.isArray(v)) itemGenresMap.set(k, v);
+        }
+      }
+      if (parsed?.labels && typeof parsed.labels === 'object') {
+        for (const [k, v] of Object.entries(parsed.labels)) {
+          if (typeof v === 'string' && v) genreLabelsMap.set(k, v);
+        }
+      }
+    } catch {}
+  })();
+
+  function saveGenreCache() {
+    try {
+      const itemsObj = {};
+      let count = 0;
+      for (const [k, v] of itemGenresMap.entries()) {
+        itemsObj[k] = v;
+        if (++count >= 5000) break;
+      }
+      const labelsObj = {};
+      for (const [k, v] of genreLabelsMap.entries()) labelsObj[k] = v;
+      localStorage.setItem(GENRE_CACHE_KEY, JSON.stringify({ items: itemsObj, labels: labelsObj }));
+    } catch {}
+  }
+
+  async function ensureGenreOntology() {
+    if (Array.isArray(genreOntologyNodes)) return genreOntologyNodes;
+    if (genreOntologyPromise) return genreOntologyPromise;
+    genreOntologyPromise = (async () => {
+      try {
+        const res = await fetch('/api/yew/home?section=ontology-tree&axis=genre');
+        if (!res.ok) return [];
+        const data = await res.json();
+        genreOntologyNodes = Array.isArray(data?.nodes) ? data.nodes : [];
+        for (const n of genreOntologyNodes) {
+          if (n?.[0] && n?.[1] && !genreLabelsMap.has(n[0])) genreLabelsMap.set(n[0], n[1]);
+        }
+        return genreOntologyNodes;
+      } catch {
+        return [];
+      } finally {
+        genreOntologyPromise = null;
+      }
+    })();
+    return genreOntologyPromise;
+  }
+
+  async function fetchMissingItemGenres(qids) {
+    const missing = Array.from(new Set(qids.filter(q => /^Q\d+$/.test(q) && !itemGenresMap.has(q))));
+    if (missing.length === 0) return false;
+    if (!window.yew?.sparql?.select) {
+      await new Promise((resolve) => {
+        if (window.yew?.sparql?.select) return resolve();
+        window.addEventListener('ueue:yewReady', () => resolve(), { once: true });
+      });
+    }
+    const sparql = window.yew?.sparql;
+    if (!sparql?.select) return false;
+
+    const t0 = Date.now();
+    const CHUNK = 150;
+    const chunks = [];
+    for (let i = 0; i < missing.length; i += CHUNK) chunks.push(missing.slice(i, i + CHUNK));
+
+    window.yew?.debug?.recordSlot?.('genres', { status: 'loading', detail: `${missing.length} qids (${chunks.length} batch)` });
+    const results = await Promise.all(chunks.map(async (batch) => {
+      const vals = batch.map(q => `wd:${q}`).join(' ');
+      const q = `SELECT ?item ?g ?gLabel WHERE {\n  VALUES ?item { ${vals} }\n  ?item wdt:P136 ?g .\n  ?g rdfs:label ?gLabel .\n  FILTER(LANG(?gLabel) = "en")\n}`;
+      try {
+        return await sparql.select(q);
+      } catch {
+        return { bindings: [] };
+      }
+    }));
+
+    const foundByItem = new Map();
+    for (const qid of missing) foundByItem.set(qid, new Set());
+    for (const r of results) {
+      for (const b of (r?.bindings || [])) {
+        const qid = b.item?.value?.split('/').pop() || '';
+        const gid = b.g?.value?.split('/').pop() || '';
+        const lbl = b.gLabel?.value || '';
+        if (!/^Q\d+$/.test(qid) || !/^Q\d+$/.test(gid)) continue;
+        if (!foundByItem.has(qid)) foundByItem.set(qid, new Set());
+        foundByItem.get(qid).add(gid);
+        if (lbl) genreLabelsMap.set(gid, lbl);
+      }
+    }
+    for (const [qid, set] of foundByItem.entries()) {
+      itemGenresMap.set(qid, Array.from(set));
+    }
+    saveGenreCache();
+    const dt = Date.now() - t0;
+    window.yew?.debug?.logOp?.(`GENRES fetched ${missing.length} qids (${chunks.length} batch) in ${dt}ms`);
+    window.yew?.debug?.recordSlot?.('genres', { status: 'ok', durationMs: dt, detail: `${missing.length} qids` });
+    return true;
+  }
+
+  function buildQueueGenreTree(items, ontologyNodes) {
+    const parentOf = new Map();
+    const labelOf = new Map(genreLabelsMap);
+    for (const n of (ontologyNodes || [])) {
+      const id = n?.[0];
+      const label = n?.[1];
+      const parentId = n?.[2] || '';
+      if (!id) continue;
+      if (label) labelOf.set(id, label);
+      if (parentId && parentId !== id) parentOf.set(id, parentId);
+    }
+
+    const nodeItems = new Map(); // genreQid -> Set<itemQid>
+    const itemAllGenres = new Map(); // itemQid -> Set<genreQid> (direct + ancestors)
+    const addNodeItem = (gid, qid) => {
+      if (!nodeItems.has(gid)) nodeItems.set(gid, new Set());
+      nodeItems.get(gid).add(qid);
+    };
+
+    for (const it of items) {
+      if (!it.isQid) continue;
+      const direct = itemGenresMap.get(it.qid) || [];
+      const allSet = new Set();
+      for (const g of direct) {
+        let cur = g;
+        const seen = new Set();
+        while (cur && !seen.has(cur)) {
+          seen.add(cur);
+          allSet.add(cur);
+          addNodeItem(cur, it.qid);
+          cur = parentOf.get(cur) || '';
+        }
+      }
+      itemAllGenres.set(it.qid, allSet);
+    }
+
+    const byId = new Map();
+    for (const [gid, set] of nodeItems.entries()) {
+      if (set.size === 0) continue;
+      byId.set(gid, {
+        id: gid,
+        label: labelOf.get(gid) || gid,
+        parentId: parentOf.get(gid) || '',
+        count: set.size,
+        children: [],
+      });
+    }
+
+    const roots = [];
+    for (const node of byId.values()) {
+      if (node.parentId && byId.has(node.parentId)) {
+        byId.get(node.parentId).children.push(node);
+      } else {
+        roots.push(node);
+      }
+    }
+
+    const sortNodes = (arr) => {
+      arr.sort((a, b) => (b.count - a.count) || a.label.localeCompare(b.label));
+      for (const n of arr) sortNodes(n.children);
+    };
+    sortNodes(roots);
+
+    return { roots, byId, nodeItems, itemAllGenres };
+  }
+
+  function readGenresFromUrl() {
+    const raw = new URLSearchParams(location.search || '').get('genre') || '';
+    const out = new Set();
+    for (const part of raw.split(',')) {
+      const q = part.trim().toUpperCase();
+      if (/^Q\d+$/.test(q)) out.add(q);
+    }
+    return out;
+  }
+
+  function syncGenresToUrl(genreSet) {
+    try {
+      const u = new URL(location.href);
+      const list = Array.from(genreSet).sort();
+      if (list.length > 0) u.searchParams.set('genre', list.join(','));
+      else u.searchParams.delete('genre');
+      const next = `${u.pathname}${u.search}${u.hash}`;
+      if (next !== `${location.pathname}${location.search}${location.hash}`) {
+        history.pushState(null, '', next);
+      }
+    } catch {}
+  }
 
   function readStoredView() {
     try {
@@ -61,8 +263,12 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   let currentSort = readSortFromUrl(); // 'votes' | 'recent' | 'oldest' | 'title'
-  let currentView = readStoredView();  // 'list' | 'cards' (localStorage only, never URL)
-  let currentSize = readStoredSize();  // 's' | 'm' | 'l' (localStorage only, never URL)
+  let currentView = readStoredView();  // 'cards' | 'list'
+  let currentSize = readStoredSize();  // 's' | 'm' | 'l'
+  let currentGenres = readGenresFromUrl(); // Set<Qid>
+  let expandedGenreNodes = new Set();
+  let showAllRootGenres = false;
+  let genreSearchText = '';
   let currentFilter = '';
   let lastRenderToken = 0;
   let lastDataSignature = '';
@@ -399,6 +605,10 @@ document.addEventListener('DOMContentLoaded', () => {
       : '';
 
     const cachedThumbUrl = window.yew?.coverArt?.getMemoryCachedCover?.(item.qid)?.url;
+    const directGenres = (itemGenresMap.get(item.qid) || [])
+      .map(g => genreLabelsMap.get(g) || '')
+      .filter(Boolean)
+      .slice(0, 3);
     return `
       <div class="queue-item-card${item.consumedCount > 0 ? ' is-consumed' : ''}">
         <a class="queue-item-thumb${cachedThumbUrl ? ' has-img' : ''}" href="${escapeHtml(item.href)}" data-cover-qid="${escapeHtml(item.qid)}" aria-hidden="true" tabindex="-1">${cachedThumbUrl ? `<img src="${escapeHtml(cachedThumbUrl)}" alt="" loading="lazy" decoding="async">` : ''}</a>
@@ -411,6 +621,7 @@ document.addEventListener('DOMContentLoaded', () => {
             </div>
           </div>
           ${item.description ? `<div class="queue-item-desc small-id">${escapeHtml(item.description)}</div>` : ''}
+          ${directGenres.length ? `<div class="queue-item-genres small-id">${escapeHtml(directGenres.join(', '))}</div>` : ''}
           <div class="queue-item-meta small-id">
             ${ago ? `<span title="${escapeHtml(voteDetails[0] || '')}">voted ${escapeHtml(ago)}</span>` : ''}
             ${latestBy ? `<span class="by-badge">@${escapeHtml(latestBy)}</span>` : ''}
@@ -420,15 +631,99 @@ document.addEventListener('DOMContentLoaded', () => {
       </div>`;
   }
 
+  function renderGenreTreeNodes(nodes, depth = 0) {
+    if (!nodes || nodes.length === 0) return '';
+    return nodes.map((n) => {
+      const isSelected = currentGenres.has(n.id);
+      const hasKids = n.children.length > 0;
+      const isExpanded = hasKids && expandedGenreNodes.has(n.id);
+      const expandBtn = hasKids
+        ? `<button type="button" class="queue-genre-exp" data-genre-exp="${escapeHtml(n.id)}" aria-label="${isExpanded ? 'Collapse' : 'Expand'} ${escapeHtml(n.label)}" title="${n.children.length} sub-genre${n.children.length === 1 ? '' : 's'}">${isExpanded ? '▾' : '▸'}</button>`
+        : '';
+      const kidsHtml = isExpanded
+        ? `<div class="queue-genre-children" style="margin-left:${Math.min(depth + 1, 4) * 14}px;">${renderGenreTreeNodes(n.children, depth + 1)}</div>`
+        : '';
+      return `<div class="queue-genre-node-wrap">
+        <span class="queue-genre-chip-group${isSelected ? ' active' : ''}">
+          <button type="button" class="queue-genre-chip${isSelected ? ' active' : ''}" data-genre-id="${escapeHtml(n.id)}">${escapeHtml(n.label)} <span class="queue-genre-cnt">${n.count}</span></button>${expandBtn}
+        </span>
+        ${kidsHtml}
+      </div>`;
+    }).join('');
+  }
+
   function renderSingleQueue(display, bucket, renderToken) {
     const repoTag = bucket.owner && bucket.repo ? `${bucket.owner}/${bucket.repo}` : bucket.repoLabel;
     document.title = `${bucket.queueName} - Queues - ueue🫵`;
     const writable = isSessionWritable() && bucket.repoMode !== 'ro';
     const myLogin = (window.currentLogin?.user?.login || '').toLowerCase();
 
-    const filtered = filterItems(bucket.items, currentFilter);
+    const qidsInBucket = bucket.items.filter(it => it.isQid).map(it => it.qid);
+    const missingGenresCount = qidsInBucket.filter(q => !itemGenresMap.has(q)).length;
+    const genreTree = buildQueueGenreTree(bucket.items, genreOntologyNodes || []);
+
+    // Kick off async genre tree + P136 fetch if ontology or any QID genres are missing
+    if ((genreOntologyNodes === null || missingGenresCount > 0) && !genreFetchInFlight) {
+      genreFetchInFlight = Promise.all([
+        ensureGenreOntology(),
+        fetchMissingItemGenres(qidsInBucket),
+      ]).then(([, fetched]) => {
+        genreFetchInFlight = null;
+        if (renderToken === lastRenderToken && (fetched || genreOntologyNodes !== null)) {
+          renderSingleQueue(display, bucket, ++lastRenderToken);
+        }
+      }).catch(() => {
+        genreFetchInFlight = null;
+      });
+    }
+
+    let filtered = filterItems(bucket.items, currentFilter);
+    if (currentGenres.size > 0) {
+      filtered = filtered.filter((it) => {
+        const gSet = genreTree.itemAllGenres.get(it.qid);
+        if (!gSet || gSet.size === 0) return false;
+        for (const sel of currentGenres) {
+          if (gSet.has(sel)) return true;
+        }
+        return false;
+      });
+    }
     const unconsumed = sortItems(filtered.filter(it => it.consumedCount === 0), currentSort);
     const consumed = sortItems(filtered.filter(it => it.consumedCount > 0), currentSort);
+
+    // Genre bar (pruned to genres present in this queue)
+    const activeGenrePills = Array.from(currentGenres).map((gid) => {
+      const lbl = genreTree.byId.get(gid)?.label || genreLabelsMap.get(gid) || gid;
+      return `<button type="button" class="queue-genre-chip active" data-genre-id="${escapeHtml(gid)}" title="Remove genre filter">${escapeHtml(lbl)} ×</button>`;
+    }).join('');
+
+    let genreBarHtml = '';
+    if (genreTree.roots.length > 0) {
+      const q = genreSearchText.trim().toLowerCase();
+      let visibleNodes;
+      let hasMoreRoots = false;
+      if (q) {
+        visibleNodes = Array.from(genreTree.byId.values())
+          .filter(n => n.label.toLowerCase().includes(q) || n.id.toLowerCase() === q)
+          .sort((a, b) => (b.count - a.count) || a.label.localeCompare(b.label))
+          .slice(0, 40);
+      } else {
+        const ROOT_LIMIT = 14;
+        hasMoreRoots = !showAllRootGenres && genreTree.roots.length > ROOT_LIMIT;
+        visibleNodes = showAllRootGenres ? genreTree.roots : genreTree.roots.slice(0, ROOT_LIMIT);
+      }
+      genreBarHtml = `
+        <div class="queue-genre-bar">
+          <div class="queue-genre-head">
+            <span class="small-id" style="font-weight:500;">Genres (${genreTree.byId.size})</span>
+            ${activeGenrePills ? `<div class="queue-genre-active">${activeGenrePills}<button type="button" class="btn-ghost queue-genre-clear" data-genre-clear="1">Clear</button></div>` : ''}
+            <input type="search" id="queueGenreSearch" class="queue-genre-search" placeholder="Search genres…" value="${escapeHtml(genreSearchText)}">
+          </div>
+          <div class="queue-genre-tree">${renderGenreTreeNodes(visibleNodes, 0)}${hasMoreRoots ? `<button type="button" class="btn-ghost queue-genre-more" data-genre-more="1">+${genreTree.roots.length - 14} more…</button>` : (showAllRootGenres && genreTree.roots.length > 14 ? `<button type="button" class="btn-ghost queue-genre-more" data-genre-less="1">Show fewer</button>` : '')}</div>
+        </div>`;
+    } else if (missingGenresCount > 0 || genreOntologyNodes === null) {
+      genreBarHtml = `<div class="queue-genre-bar"><span class="small-id">Loading genres for ${qidsInBucket.length} items…</span></div>`;
+    }
 
     const listViewClasses = `queue-item-list queue-view-${currentView} queue-size-${currentSize}`;
     const unconsumedHtml = unconsumed.length > 0
@@ -492,8 +787,63 @@ document.addEventListener('DOMContentLoaded', () => {
         <input type="search" id="queueFilterInput" class="queue-filter-input" placeholder="Filter queue…" value="${escapeHtml(currentFilter)}">
       </div>
 
+      ${genreBarHtml}
+
       ${unconsumedHtml}
       ${consumedHtml}`;
+
+    display.querySelectorAll('[data-genre-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const gid = btn.getAttribute('data-genre-id');
+        if (!gid) return;
+        if (currentGenres.has(gid)) currentGenres.delete(gid);
+        else currentGenres.add(gid);
+        syncGenresToUrl(currentGenres);
+        renderSingleQueue(display, bucket, ++lastRenderToken);
+      });
+    });
+
+    display.querySelectorAll('[data-genre-exp]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const gid = btn.getAttribute('data-genre-exp');
+        if (!gid) return;
+        if (expandedGenreNodes.has(gid)) expandedGenreNodes.delete(gid);
+        else expandedGenreNodes.add(gid);
+        renderSingleQueue(display, bucket, ++lastRenderToken);
+      });
+    });
+
+    display.querySelector('[data-genre-clear]')?.addEventListener('click', () => {
+      currentGenres.clear();
+      syncGenresToUrl(currentGenres);
+      renderSingleQueue(display, bucket, ++lastRenderToken);
+    });
+
+    display.querySelector('[data-genre-more]')?.addEventListener('click', () => {
+      showAllRootGenres = true;
+      renderSingleQueue(display, bucket, ++lastRenderToken);
+    });
+
+    display.querySelector('[data-genre-less]')?.addEventListener('click', () => {
+      showAllRootGenres = false;
+      renderSingleQueue(display, bucket, ++lastRenderToken);
+    });
+
+    const genreSearchInput = document.getElementById('queueGenreSearch');
+    if (genreSearchInput) {
+      genreSearchInput.addEventListener('input', (e) => {
+        genreSearchText = e.target.value || '';
+        const pos = genreSearchInput.selectionStart;
+        renderSingleQueue(display, bucket, ++lastRenderToken);
+        const nextEl = document.getElementById('queueGenreSearch');
+        if (nextEl) {
+          nextEl.focus();
+          if (typeof pos === 'number') nextEl.setSelectionRange(pos, pos);
+        }
+      });
+    }
 
     function applyQueueViewClasses() {
       display.querySelectorAll('.queue-item-list').forEach((el) => {
@@ -675,6 +1025,7 @@ document.addEventListener('DOMContentLoaded', () => {
     currentSort = readSortFromUrl();
     currentView = readStoredView();
     currentSize = readStoredSize();
+    currentGenres = readGenresFromUrl();
     currentFilter = '';
     renderQueues({ force: true });
   });
