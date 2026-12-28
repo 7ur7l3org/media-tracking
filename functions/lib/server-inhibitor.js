@@ -2,7 +2,8 @@
 // Zero-authorization runtime storage & cache inhibitor for Cloudflare Pages Functions.
 // Locks down globalThis.caches (non-configurable) and wraps KV / D1 / R2 bindings on context.env
 // (exempting only ASSETS and the telemetry sink YEW_TELEMETRY_DB itself).
-// Blocks ALL server-side cache/storage access and persists every violation into YEW_TELEMETRY_DB (D1).
+// Blocks ALL server-side cache/storage reads & writes with safe empty no-ops (always cold miss,
+// never persists, never crashes callers) and persists every violation into YEW_TELEMETRY_DB (D1).
 
 let globalCachesLocked = false;
 let activeReqUrl = '';
@@ -18,7 +19,7 @@ function parseStack(err) {
   const lines = raw
     .split('\n')
     .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith('Error') && !l.includes('server-inhibitor.js') && !l.includes('recordAndThrow') && !l.startsWith('at Proxy.'));
+    .filter((l) => l && !l.startsWith('Error') && !l.includes('server-inhibitor.js') && !l.includes('recordViolation') && !l.startsWith('at Proxy.'));
   return {
     caller: lines[0] || '',
     stack: lines.slice(0, 8).join('\n'),
@@ -53,7 +54,7 @@ function persistViolation(row) {
   }
 }
 
-function recordAndThrow(api, op, key, reqMeta = null) {
+function recordViolation(api, op, key, reqMeta = null) {
   activeBlockedCount++;
   const { caller, stack } = parseStack(new Error());
   const row = {
@@ -73,7 +74,6 @@ function recordAndThrow(api, op, key, reqMeta = null) {
   };
   console.log(JSON.stringify(row));
   persistViolation(row);
-  throw new Error(`[SERVER_INHIBITOR] Blocked ${api}.${op}${row.key ? `(${row.key})` : ''} — no server cache/storage is authorized`);
 }
 
 function makeBlockedCacheProxy(apiName) {
@@ -81,9 +81,21 @@ function makeBlockedCacheProxy(apiName) {
     get(_t, prop) {
       if (prop === Symbol.toStringTag) return 'BlockedCache';
       const op = String(prop);
+      if (op === 'match') {
+        return function (arg) {
+          recordViolation(apiName, 'match', typeof arg === 'string' ? arg : (arg?.url || null));
+          return Promise.resolve(undefined);
+        };
+      }
+      if (op === 'delete') {
+        return function (arg) {
+          recordViolation(apiName, 'delete', typeof arg === 'string' ? arg : (arg?.url || null));
+          return Promise.resolve(false);
+        };
+      }
       return function (arg) {
-        const key = typeof arg === 'string' ? arg : (arg?.url || null);
-        recordAndThrow(apiName, op, key);
+        recordViolation(apiName, op, typeof arg === 'string' ? arg : (arg?.url || null));
+        return Promise.resolve(undefined);
       };
     },
   });
@@ -96,8 +108,15 @@ function makeBlockedCachesGlobal() {
       if (prop === 'default') return defaultCache;
       if (prop === Symbol.toStringTag) return 'BlockedCacheStorage';
       const op = String(prop);
+      if (op === 'open') {
+        return function (name) {
+          recordViolation('caches', 'open', name || null);
+          return Promise.resolve(makeBlockedCacheProxy(`caches(${name || ''})`));
+        };
+      }
       return function (arg) {
-        recordAndThrow('caches', op, typeof arg === 'string' ? arg : (arg?.url || null));
+        recordViolation('caches', op, typeof arg === 'string' ? arg : (arg?.url || null));
+        return Promise.resolve(undefined);
       };
     },
   });
@@ -109,18 +128,33 @@ export function makeBlockedBindingProxy(bindingName, reqMeta = null) {
       if (prop === Symbol.toStringTag) return 'BlockedBinding';
       if (prop === 'then') return undefined;
       const op = String(prop);
+      if (op === 'get') {
+        return function (arg) {
+          recordViolation(`env.${bindingName}`, 'get', typeof arg === 'string' ? arg : null, reqMeta);
+          return Promise.resolve(null);
+        };
+      }
+      if (op === 'getWithMetadata') {
+        return function (arg) {
+          recordViolation(`env.${bindingName}`, 'getWithMetadata', typeof arg === 'string' ? arg : null, reqMeta);
+          return Promise.resolve({ value: null, metadata: null });
+        };
+      }
+      if (op === 'list') {
+        return function (arg) {
+          recordViolation(`env.${bindingName}`, 'list', arg?.prefix || null, reqMeta);
+          return Promise.resolve({ keys: [], list_complete: true });
+        };
+      }
       return function (arg) {
         const key = typeof arg === 'string' ? arg : (arg?.prefix || arg?.key || null);
-        recordAndThrow(`env.${bindingName}`, op, key, reqMeta);
+        recordViolation(`env.${bindingName}`, op, key, reqMeta);
+        return Promise.resolve(undefined);
       };
     },
   });
 }
 
-/**
- * Installs non-configurable globalThis.caches inhibitor once per isolate and wraps
- * storage bindings (YEW_CACHE / KV / D1 / R2) on context.env for the current request.
- */
 export function installServerInhibitor(context) {
   activeReqUrl = context?.request?.url || '';
   activeReqMethod = context?.request?.method || '';

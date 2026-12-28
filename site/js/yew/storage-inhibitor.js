@@ -1,8 +1,9 @@
 // site/js/yew/storage-inhibitor.js
 // Zero-authorization runtime storage & cache inhibitor for Window, SharedWorker, and ServiceWorker.
 // Must load FIRST before any other script. Locks down localStorage, sessionStorage, indexedDB,
-// caches, and document.cookie (non-configurable), blocks ALL access, and phones home every
-// violation with exact stack provenance via 5-second debounced POST /api/yew/telemetry.
+// caches, and document.cookie (non-configurable), blocks ALL reads/writes with safe empty no-ops
+// (no uncaught crashes so downstream code keeps running and every storage touch is exposed),
+// and phones home every violation with exact stack provenance via 5s debounced POST /api/yew/telemetry.
 
 (function installStorageInhibitor() {
   if (globalThis.__ueueStorageInhibitorInstalled) return;
@@ -20,7 +21,6 @@
           ? 'worker'
           : 'window';
 
-  // Capture native transport references before anything can tamper with them
   const nativeFetch = typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : null;
   const nativeSendBeacon =
     typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function'
@@ -76,7 +76,7 @@
     flushTimer = setTimeout(() => flushViolations(false), DEBOUNCE_MS);
   }
 
-  function recordAndThrow(api, op, key) {
+  function recordViolation(api, op, key) {
     const { caller, stack } = parseStack(new Error());
     const entry = {
       ts: new Date().toISOString(),
@@ -91,7 +91,7 @@
     try {
       console.warn(`[STORAGE_INHIBITOR:${runtime}] BLOCKED ${api}.${op}(${entry.key ?? ''}) @ ${caller}`);
     } catch {}
-    throw new Error(`[STORAGE_INHIBITOR] Blocked ${api}.${op}${entry.key ? `(${entry.key})` : ''} — no storage/cache is authorized`);
+    return entry;
   }
 
   function makeStorageProxy(apiName) {
@@ -100,31 +100,64 @@
       get(_t, prop) {
         if (prop === Symbol.toStringTag) return 'BlockedStorage';
         const op = String(prop);
-        if (op === 'getItem' || op === 'setItem' || op === 'removeItem' || op === 'key') {
-          return function (k) {
-            recordAndThrow(apiName, op, k);
-          };
+        if (op === 'getItem' || op === 'key') {
+          return function (k) { recordViolation(apiName, op, k); return null; };
+        }
+        if (op === 'setItem' || op === 'removeItem') {
+          return function (k) { recordViolation(apiName, op, k); };
         }
         if (op === 'clear') {
-          return function () {
-            recordAndThrow(apiName, 'clear', null);
-          };
+          return function () { recordViolation(apiName, 'clear', null); };
         }
         if (op === 'length') {
-          recordAndThrow(apiName, 'length', null);
+          recordViolation(apiName, 'length', null);
+          return 0;
         }
-        recordAndThrow(apiName, `get:${op}`, op);
+        recordViolation(apiName, `get:${op}`, op);
+        return undefined;
       },
       set(_t, prop) {
-        recordAndThrow(apiName, `set:${String(prop)}`, String(prop));
+        recordViolation(apiName, `set:${String(prop)}`, String(prop));
+        return true;
       },
       deleteProperty(_t, prop) {
-        recordAndThrow(apiName, `delete:${String(prop)}`, String(prop));
+        recordViolation(apiName, `delete:${String(prop)}`, String(prop));
+        return true;
       },
       ownKeys() {
-        recordAndThrow(apiName, 'ownKeys', null);
+        recordViolation(apiName, 'ownKeys', null);
+        return [];
       },
     });
+  }
+
+  function makeBlockedIdbRequest(op, dbName) {
+    const err = new Error(`[STORAGE_INHIBITOR] Blocked indexedDB.${op}(${dbName || ''})`);
+    const listeners = { error: [] };
+    const req = {
+      result: undefined,
+      error: err,
+      readyState: 'pending',
+      source: null,
+      transaction: null,
+      onerror: null,
+      onsuccess: null,
+      onupgradeneeded: null,
+      onblocked: null,
+      addEventListener(type, fn) {
+        if (listeners[type]) listeners[type].push(fn);
+      },
+      removeEventListener(type, fn) {
+        if (listeners[type]) listeners[type] = listeners[type].filter((f) => f !== fn);
+      },
+    };
+    queueMicrotask(() => {
+      req.readyState = 'done';
+      const ev = { type: 'error', target: req, currentTarget: req, preventDefault() {}, stopPropagation() {} };
+      try { if (typeof req.onerror === 'function') req.onerror(ev); } catch {}
+      for (const fn of listeners.error) { try { fn(ev); } catch {} }
+    });
+    return req;
   }
 
   function makeIndexedDbProxy() {
@@ -132,11 +165,30 @@
       get(_t, prop) {
         if (prop === Symbol.toStringTag) return 'BlockedIDBFactory';
         const op = String(prop);
+        if (op === 'databases') {
+          return function () { recordViolation('indexedDB', 'databases', null); return Promise.resolve([]); };
+        }
+        if (op === 'cmp') {
+          return function () { recordViolation('indexedDB', 'cmp', null); return 0; };
+        }
         return function (dbName) {
-          recordAndThrow('indexedDB', op, dbName);
+          recordViolation('indexedDB', op, dbName);
+          return makeBlockedIdbRequest(op, dbName);
         };
       },
     });
+  }
+
+  function makeDummyCache(cacheName) {
+    return {
+      match(req) { recordViolation(`caches(${cacheName})`, 'match', typeof req === 'string' ? req : req?.url); return Promise.resolve(undefined); },
+      matchAll(req) { recordViolation(`caches(${cacheName})`, 'matchAll', typeof req === 'string' ? req : req?.url); return Promise.resolve([]); },
+      put(req) { recordViolation(`caches(${cacheName})`, 'put', typeof req === 'string' ? req : req?.url); return Promise.resolve(undefined); },
+      add(req) { recordViolation(`caches(${cacheName})`, 'add', typeof req === 'string' ? req : req?.url); return Promise.resolve(undefined); },
+      addAll() { recordViolation(`caches(${cacheName})`, 'addAll', null); return Promise.resolve(undefined); },
+      delete(req) { recordViolation(`caches(${cacheName})`, 'delete', typeof req === 'string' ? req : req?.url); return Promise.resolve(false); },
+      keys() { recordViolation(`caches(${cacheName})`, 'keys', null); return Promise.resolve([]); },
+    };
   }
 
   function makeCachesProxy() {
@@ -144,9 +196,21 @@
       get(_t, prop) {
         if (prop === Symbol.toStringTag) return 'BlockedCacheStorage';
         const op = String(prop);
+        if (op === 'open') {
+          return function (name) { recordViolation('caches', 'open', name); return Promise.resolve(makeDummyCache(name || '')); };
+        }
+        if (op === 'match') {
+          return function (req) { recordViolation('caches', 'match', typeof req === 'string' ? req : req?.url); return Promise.resolve(undefined); };
+        }
+        if (op === 'keys') {
+          return function () { recordViolation('caches', 'keys', null); return Promise.resolve([]); };
+        }
+        if (op === 'has' || op === 'delete') {
+          return function (name) { recordViolation('caches', op, name); return Promise.resolve(false); };
+        }
         return function (arg) {
-          const key = typeof arg === 'string' ? arg : (arg?.url || null);
-          recordAndThrow('caches', op, key);
+          recordViolation('caches', op, typeof arg === 'string' ? arg : (arg?.url || null));
+          return Promise.resolve(undefined);
         };
       },
     });
@@ -161,9 +225,7 @@
         enumerable: true,
       });
     } catch (err) {
-      try {
-        console.error(`[STORAGE_INHIBITOR:${runtime}] Failed to lock global ${name}:`, err);
-      } catch {}
+      try { console.error(`[STORAGE_INHIBITOR:${runtime}] Failed to lock global ${name}:`, err); } catch {}
     }
   }
 
@@ -172,18 +234,16 @@
   if ('indexedDB' in globalThis) lockGlobal('indexedDB', makeIndexedDbProxy());
   if ('caches' in globalThis) lockGlobal('caches', makeCachesProxy());
 
-  // Lock document.cookie on Window too
   if (typeof Document !== 'undefined' && Document.prototype) {
     try {
       Object.defineProperty(Document.prototype, 'cookie', {
-        get() { recordAndThrow('document.cookie', 'get', null); },
-        set(val) { recordAndThrow('document.cookie', 'set', String(val || '').split('=')[0]); },
+        get() { recordViolation('document.cookie', 'get', null); return ''; },
+        set(val) { recordViolation('document.cookie', 'set', String(val || '').split('=')[0]); },
         configurable: false,
       });
     } catch {}
   }
 
-  // Ensure pending violations always flush on tab close / hide / reload
   if (typeof globalThis.addEventListener === 'function' && runtime === 'window') {
     globalThis.addEventListener('pagehide', () => flushViolations(true));
     if (typeof document !== 'undefined') {
