@@ -410,30 +410,20 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
     return null;
   }
 
+  function cacheResolvedCover(qid, c) {
+    if (!cache || !qid || !c?.url) return;
+    cache.set(`yew:cover:v5:${qid}`, {
+      thumbUrl: c.url,
+      fullUrl: c.url,
+      source: c.source || 'public',
+    }).catch(() => {});
+  }
+
   return {
     resolveCover,
     getCachedCoverUrl,
     resolveTvdbThumb,
-    resolveCoversBatch: async (entitiesByQid, opts = {}) => {
-      const adapterCache = cache ? {
-        async get(qid) {
-          const hit = await getCachedCoverUrl(qid);
-          return hit?.url ? { url: hit.url, source: hit.isTvdb ? 'tvdb' : 'cache' } : null;
-        },
-      } : null;
-      const res = await resolveCoversBatch(entitiesByQid, { transport, coverCache: adapterCache, ...opts });
-      if (cache && res) {
-        await Promise.all(Object.entries(res).map(([qid, c]) => {
-          if (!c?.url) return null;
-          return cache.set(`yew:cover:v5:${qid}`, {
-            thumbUrl: c.url,
-            fullUrl: c.url,
-            source: c.source || 'public',
-          }).catch(() => {});
-        }));
-      }
-      return res;
-    },
+    cacheResolvedCover,
   };
 }
 

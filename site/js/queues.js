@@ -252,9 +252,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const unique = Array.from(new Set(qids.filter(q => /^Q\d+$/.test(q))));
     if (!unique.length || !window.yew?.coverArt) return;
 
-    const applyCover = (qid, url) => {
+    const applyCover = (qid, coverObj) => {
+      const url = typeof coverObj === 'string' ? coverObj : coverObj?.url;
+      const fallbackUrl = typeof coverObj === 'string' ? '' : (coverObj?.fallbackUrl || '');
       if (!url) return;
-      coverUrlByQid.set(qid, url);
+      coverUrlByQid.set(qid, { url, fallbackUrl });
       if (renderToken !== lastRenderToken) return;
       container.querySelectorAll(`[data-cover-qid="${qid}"]`).forEach((slot) => {
         if (slot.querySelector('img')) return;
@@ -263,7 +265,19 @@ document.addEventListener('DOMContentLoaded', () => {
         img.alt = '';
         img.loading = 'lazy';
         img.decoding = 'async';
-        img.addEventListener('error', () => img.remove(), { once: true });
+        const tryFallback = () => {
+          if (fallbackUrl && img.src !== fallbackUrl) {
+            img.src = fallbackUrl;
+            coverUrlByQid.set(qid, { url: fallbackUrl, fallbackUrl: '' });
+          } else {
+            img.remove();
+          }
+        };
+        img.addEventListener('error', tryFallback);
+        img.addEventListener('load', () => {
+          // OpenLibrary returns 1x1 blank placeholder images with HTTP 200
+          if (img.naturalWidth <= 1 || img.naturalHeight <= 1) tryFallback();
+        });
         slot.appendChild(img);
         slot.classList.add('has-img');
       });
@@ -283,27 +297,24 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     }));
 
-    if (!missing.length || renderToken !== lastRenderToken || !window.yew.coverArt.resolveCoversBatch) return;
+    if (!missing.length || renderToken !== lastRenderToken) return;
 
-    // 2. Batch-resolve uncached covers in chunks of 25 via Wikidata API + unified resolveCoversBatch
-    for (let i = 0; i < Math.min(missing.length, 75); i += 25) {
+    // 2. Call the exact same edge-cached /api/yew/covers endpoint (shared cover-probe:v1 KV cache + 2-hop parent inheritance)
+    //    in batches of 25 with no arbitrary item cap.
+    for (let i = 0; i < missing.length; i += 25) {
       if (renderToken !== lastRenderToken) return;
       const chunk = missing.slice(i, i + 25);
       try {
-        const res = await fetch(
-          `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${chunk.join('|')}&props=claims|sitelinks&format=json&origin=*`
-        );
+        const res = await fetch(`/api/yew/covers?ids=${encodeURIComponent(chunk.join(','))}`);
         if (!res.ok) continue;
         const json = await res.json();
-        const entities = json?.entities || {};
-        const resolved = await window.yew.coverArt.resolveCoversBatch(entities, {
-          size: 'small',
-          thumbWidth: 240,
-          maxParentDepth: 1,
-        });
+        const covers = json?.covers || {};
         for (const qid of chunk) {
-          const c = resolved?.[qid];
-          if (c?.url) applyCover(qid, c.url);
+          const c = covers[qid];
+          if (c?.url) {
+            applyCover(qid, c);
+            window.yew.coverArt.cacheResolvedCover?.(qid, c);
+          }
         }
       } catch {}
     }
@@ -336,7 +347,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const repoTag = b.owner && b.repo ? `${b.owner}/${b.repo}` : b.repoLabel;
       const thumbsHtml = previewItems.length > 0
         ? `<div class="queue-card-thumbs">${previewItems.map((it) => {
-            const cachedUrl = coverUrlByQid.get(it.qid);
+            const cachedUrl = coverUrlByQid.get(it.qid)?.url;
             return `<span class="queue-mini-thumb${cachedUrl ? ' has-img' : ''}" data-cover-qid="${escapeHtml(it.qid)}" title="${escapeHtml(it.title)}">${cachedUrl ? `<img src="${escapeHtml(cachedUrl)}" alt="" loading="lazy" decoding="async">` : ''}</span>`;
           }).join('')}</div>`
         : '';
@@ -397,7 +408,7 @@ document.addEventListener('DOMContentLoaded', () => {
          </div>`
       : '';
 
-    const cachedThumbUrl = coverUrlByQid.get(item.qid);
+    const cachedThumbUrl = coverUrlByQid.get(item.qid)?.url;
     return `
       <div class="queue-item-card${item.consumedCount > 0 ? ' is-consumed' : ''}">
         <a class="queue-item-thumb${cachedThumbUrl ? ' has-img' : ''}" href="${escapeHtml(item.href)}" data-cover-qid="${escapeHtml(item.qid)}" aria-hidden="true" tabindex="-1">${cachedThumbUrl ? `<img src="${escapeHtml(cachedThumbUrl)}" alt="" loading="lazy" decoding="async">` : ''}</a>
