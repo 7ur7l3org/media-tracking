@@ -410,8 +410,12 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
     return null;
   }
 
+  const memCovers = new Map(); // qid -> { url, fallbackUrl }
+
   function cacheResolvedCover(qid, c) {
-    if (!cache || !qid || !c?.url) return;
+    if (!qid || !c?.url) return;
+    memCovers.set(qid, { url: c.url, fallbackUrl: c.fallbackUrl || '' });
+    if (!cache) return;
     cache.set(`yew:cover:v5:${qid}`, {
       thumbUrl: c.url,
       fullUrl: c.url,
@@ -419,11 +423,97 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
     }).catch(() => {});
   }
 
+  function getMemoryCachedCover(qid) {
+    return qid ? (memCovers.get(qid) || null) : null;
+  }
+
+  /**
+   * Single canonical DOM cover hydrator for all list/grid pages (Queues, Consumptions, etc.).
+   * Reads [data-cover-qid] slots, paints from memory/yewSwrCache first, then batches all
+   * remaining QIDs through /api/yew/covers (shared cover-probe:v1 KV cache + 2-hop inheritance),
+   * and handles both onerror and OpenLibrary 1x1 placeholder fallbackUrl swaps.
+   */
+  async function hydrateCoverSlots(container, { shouldContinue = null } = {}) {
+    if (!container || typeof document === 'undefined') return;
+    const slots = Array.from(container.querySelectorAll('[data-cover-qid]'));
+    const unique = Array.from(new Set(
+      slots.map(el => el.getAttribute('data-cover-qid') || '').filter(q => /^Q\d+$/.test(q))
+    ));
+    if (!unique.length) return;
+
+    const okToPaint = () => (typeof shouldContinue === 'function' ? shouldContinue() : true);
+
+    const applyCover = (qid, coverObj) => {
+      const url = typeof coverObj === 'string' ? coverObj : coverObj?.url;
+      const fallbackUrl = typeof coverObj === 'string' ? '' : (coverObj?.fallbackUrl || '');
+      if (!url) return;
+      memCovers.set(qid, { url, fallbackUrl });
+      if (!okToPaint()) return;
+      container.querySelectorAll(`[data-cover-qid="${qid}"]`).forEach((slot) => {
+        if (slot.querySelector('img')) return;
+        const img = document.createElement('img');
+        img.src = url;
+        img.alt = '';
+        img.loading = 'lazy';
+        img.decoding = 'async';
+        const tryFallback = () => {
+          if (fallbackUrl && img.src !== fallbackUrl) {
+            img.src = fallbackUrl;
+            memCovers.set(qid, { url: fallbackUrl, fallbackUrl: '' });
+          } else {
+            img.remove();
+          }
+        };
+        img.addEventListener('error', tryFallback);
+        img.addEventListener('load', () => {
+          if (img.naturalWidth <= 1 || img.naturalHeight <= 1) tryFallback();
+        });
+        slot.appendChild(img);
+        slot.classList.add('has-img');
+      });
+    };
+
+    const missing = [];
+    await Promise.all(unique.map(async (qid) => {
+      const mem = memCovers.get(qid);
+      if (mem) { applyCover(qid, mem); return; }
+      try {
+        const cached = await getCachedCoverUrl(qid);
+        if (cached?.url) applyCover(qid, cached.url);
+        else missing.push(qid);
+      } catch {
+        missing.push(qid);
+      }
+    }));
+
+    if (!missing.length || !okToPaint()) return;
+
+    for (let i = 0; i < missing.length; i += 25) {
+      if (!okToPaint()) return;
+      const chunk = missing.slice(i, i + 25);
+      try {
+        const res = await fetch(`/api/yew/covers?ids=${encodeURIComponent(chunk.join(','))}`);
+        if (!res.ok) continue;
+        const json = await res.json();
+        const covers = json?.covers || {};
+        for (const qid of chunk) {
+          const c = covers[qid];
+          if (c?.url) {
+            applyCover(qid, c);
+            cacheResolvedCover(qid, c);
+          }
+        }
+      } catch {}
+    }
+  }
+
   return {
     resolveCover,
     getCachedCoverUrl,
     resolveTvdbThumb,
     cacheResolvedCover,
+    getMemoryCachedCover,
+    hydrateCoverSlots,
   };
 }
 

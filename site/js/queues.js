@@ -9,7 +9,6 @@ document.addEventListener('DOMContentLoaded', () => {
   let currentFilter = '';
   let lastRenderToken = 0;
   let lastDataSignature = '';
-  const coverUrlByQid = new Map(); // in-memory QID -> URL so re-renders never flash or refetch
 
   function escapeHtml(s) {
     return String(s || '')
@@ -248,76 +247,10 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  async function hydrateCovers(container, qids, renderToken) {
-    const unique = Array.from(new Set(qids.filter(q => /^Q\d+$/.test(q))));
-    if (!unique.length || !window.yew?.coverArt) return;
-
-    const applyCover = (qid, coverObj) => {
-      const url = typeof coverObj === 'string' ? coverObj : coverObj?.url;
-      const fallbackUrl = typeof coverObj === 'string' ? '' : (coverObj?.fallbackUrl || '');
-      if (!url) return;
-      coverUrlByQid.set(qid, { url, fallbackUrl });
-      if (renderToken !== lastRenderToken) return;
-      container.querySelectorAll(`[data-cover-qid="${qid}"]`).forEach((slot) => {
-        if (slot.querySelector('img')) return;
-        const img = document.createElement('img');
-        img.src = url;
-        img.alt = '';
-        img.loading = 'lazy';
-        img.decoding = 'async';
-        const tryFallback = () => {
-          if (fallbackUrl && img.src !== fallbackUrl) {
-            img.src = fallbackUrl;
-            coverUrlByQid.set(qid, { url: fallbackUrl, fallbackUrl: '' });
-          } else {
-            img.remove();
-          }
-        };
-        img.addEventListener('error', tryFallback);
-        img.addEventListener('load', () => {
-          // OpenLibrary returns 1x1 blank placeholder images with HTTP 200
-          if (img.naturalWidth <= 1 || img.naturalHeight <= 1) tryFallback();
-        });
-        slot.appendChild(img);
-        slot.classList.add('has-img');
-      });
-    };
-
-    // 1. Instant pass from in-memory map + browser SWR / TVDB cover cache
-    const missing = [];
-    await Promise.all(unique.map(async (qid) => {
-      const mem = coverUrlByQid.get(qid);
-      if (mem) { applyCover(qid, mem); return; }
-      try {
-        const cached = await window.yew.coverArt.getCachedCoverUrl(qid);
-        if (cached?.url) applyCover(qid, cached.url);
-        else missing.push(qid);
-      } catch {
-        missing.push(qid);
-      }
-    }));
-
-    if (!missing.length || renderToken !== lastRenderToken) return;
-
-    // 2. Call the exact same edge-cached /api/yew/covers endpoint (shared cover-probe:v1 KV cache + 2-hop parent inheritance)
-    //    in batches of 25 with no arbitrary item cap.
-    for (let i = 0; i < missing.length; i += 25) {
-      if (renderToken !== lastRenderToken) return;
-      const chunk = missing.slice(i, i + 25);
-      try {
-        const res = await fetch(`/api/yew/covers?ids=${encodeURIComponent(chunk.join(','))}`);
-        if (!res.ok) continue;
-        const json = await res.json();
-        const covers = json?.covers || {};
-        for (const qid of chunk) {
-          const c = covers[qid];
-          if (c?.url) {
-            applyCover(qid, c);
-            window.yew.coverArt.cacheResolvedCover?.(qid, c);
-          }
-        }
-      } catch {}
-    }
+  function hydrateCovers(container, renderToken) {
+    window.yew?.coverArt?.hydrateCoverSlots?.(container, {
+      shouldContinue: () => renderToken === lastRenderToken,
+    });
   }
 
   function renderIndex(display, buckets, renderToken) {
@@ -347,7 +280,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const repoTag = b.owner && b.repo ? `${b.owner}/${b.repo}` : b.repoLabel;
       const thumbsHtml = previewItems.length > 0
         ? `<div class="queue-card-thumbs">${previewItems.map((it) => {
-            const cachedUrl = coverUrlByQid.get(it.qid)?.url;
+            const cachedUrl = window.yew?.coverArt?.getMemoryCachedCover?.(it.qid)?.url;
             return `<span class="queue-mini-thumb${cachedUrl ? ' has-img' : ''}" data-cover-qid="${escapeHtml(it.qid)}" title="${escapeHtml(it.title)}">${cachedUrl ? `<img src="${escapeHtml(cachedUrl)}" alt="" loading="lazy" decoding="async">` : ''}</span>`;
           }).join('')}</div>`
         : '';
@@ -379,7 +312,7 @@ document.addEventListener('DOMContentLoaded', () => {
       </div>
       <div class="queue-index-grid">${cardsHtml}</div>`;
 
-    hydrateCovers(display, previewQids, renderToken);
+    hydrateCovers(display, renderToken);
   }
 
   function renderItemRow(item, bucket, writable, myLogin) {
@@ -408,7 +341,7 @@ document.addEventListener('DOMContentLoaded', () => {
          </div>`
       : '';
 
-    const cachedThumbUrl = coverUrlByQid.get(item.qid)?.url;
+    const cachedThumbUrl = window.yew?.coverArt?.getMemoryCachedCover?.(item.qid)?.url;
     return `
       <div class="queue-item-card${item.consumedCount > 0 ? ' is-consumed' : ''}">
         <a class="queue-item-thumb${cachedThumbUrl ? ' has-img' : ''}" href="${escapeHtml(item.href)}" data-cover-qid="${escapeHtml(item.qid)}" aria-hidden="true" tabindex="-1">${cachedThumbUrl ? `<img src="${escapeHtml(cachedThumbUrl)}" alt="" loading="lazy" decoding="async">` : ''}</a>
@@ -540,7 +473,7 @@ document.addEventListener('DOMContentLoaded', () => {
       });
     });
 
-    hydrateCovers(display, [...unconsumed, ...consumed].map(it => it.qid), renderToken);
+    hydrateCovers(display, renderToken);
   }
 
   function renderDisambiguation(display, queueName, matches, renderToken) {

@@ -463,3 +463,22 @@ Deno.test('router parses and formats repo-scoped per-queue routes cleanly', asyn
   const legacy = parseQueueRoute('/queues.html', '?queue=equeue&repo=7ur7l3org__ueue-tracking-content-7ur');
   assert(legacy.kind === 'queue' && legacy.legacy === true && legacy.queueName === 'equeue' && legacy.repoSlug === '7ur7l3org__ueue-tracking-content-7ur', `bad legacy queue route: ${JSON.stringify(legacy)}`);
 });
+
+Deno.test('architecture guard: page scripts in site/js/*.js must never bypass cover-art.js with bespoke cover fetches', async () => {
+  const forbidden = [
+    { re: /\bresolveCoversBatch\b/, why: 'call yew.coverArt.hydrateCoverSlots() instead of resolveCoversBatch directly' },
+    { re: /\/api\/yew\/covers\b/, why: 'call yew.coverArt.hydrateCoverSlots() instead of fetching /api/yew/covers directly' },
+    { re: /covers\.openlibrary\.org|live\.metahub\.space|coverartarchive\.org/, why: 'cover provider URLs belong exclusively in site/js/yew/cover-art.js' },
+  ];
+  const violations = [];
+  for await (const entry of Deno.readDir(new URL('../site/js', import.meta.url))) {
+    if (!entry.isFile || !entry.name.endsWith('.js')) continue;
+    const text = await Deno.readTextFile(new URL(`../site/js/${entry.name}`, import.meta.url));
+    for (const rule of forbidden) {
+      if (rule.re.test(text)) {
+        violations.push(`site/js/${entry.name}: ${rule.why}`);
+      }
+    }
+  }
+  assert(violations.length === 0, `Cover-art single-path invariant violated:\n  - ${violations.join('\n  - ')}`);
+});
