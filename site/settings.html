@@ -228,7 +228,7 @@
       </div>
       <div class="small-id" style="margin-bottom:0.65rem;line-height:1.5;">
         Save &amp; track active read-only share links in your settings repo (links land on Home; open in incognito to navigate and share any subpage).
-        <br><strong>To create a GitHub PAT:</strong> open <a href="https://github.com/settings/personal-access-tokens/new?name=ueue-read-only-share&amp;contents=read" target="_blank" rel="noopener">Fine-Grained PAT ↗</a> → <strong>Only select repositories</strong> → tick <span id="shareMountedReposHint">your mounted tracking repo(s)</span> → <strong>Repository permissions → Contents: Read-only</strong> → paste below (repos are auto-detected from the PAT).
+        <br><strong>To create a GitHub PAT:</strong> open <a href="https://github.com/settings/personal-access-tokens/new?name=ueue-read-only-share&amp;contents=read" target="_blank" rel="noopener">Fine-Grained PAT ↗</a> → <strong>Only select repositories</strong> → tick the repo(s) to share <span id="shareMountedReposHint"></span> → <strong>Repository permissions → Contents: Read-only</strong> → paste below (repos are auto-detected from the PAT).
       </div>
       <div id="savedSharesList" style="margin-bottom:0.85rem;"></div>
       <div style="padding-top:0.75rem;border-top:1px solid var(--border);">
@@ -1042,9 +1042,9 @@
       const mounted = window.gitSync?.getMountedRepos?.() || [];
       const shortRepo = (u) => String(u || '').replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/i, '').replace(/\/+$/, '');
       if (!mounted.length) {
-        hint.textContent = 'your mounted tracking repo(s)';
+        hint.textContent = '';
       } else {
-        hint.innerHTML = mounted.map(r => `<code>${shortRepo(r.url)}</code>`).join(' and/or ');
+        hint.innerHTML = `(currently mounted: ${mounted.map(r => `<code>${shortRepo(r.url)}</code>`).join(', ')})`;
       }
       updateShareUrlPreview();
     }
