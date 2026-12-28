@@ -102,87 +102,39 @@ function getLoginSession() {
   } catch { return null; }
 }
 
-function normalizeShareRepoUrl(raw) {
-  const s = String(raw || "").trim().replace(/\/+$/, "").replace(/\.git$/i, "");
-  if (!s) return "";
-  if (/^https?:\/\//i.test(s)) return s;
-  if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(s)) return `https://github.com/${s}`;
-  return "";
-}
-
-// Pure URL-only read-only share parser (zero sessionStorage, zero history.replaceState).
-// The URL itself (#pat=... and/or ?repos=...) is the sole source of truth.
 function getUrlReadOnlyShare() {
-  if (typeof window === "undefined" || typeof location === "undefined") return null;
+  if (window.yew?.session?.parseUrlShareSession) {
+    return window.yew.session.parseUrlShareSession();
+  }
+  // Pre-module fallback before bridge.js finishes loading
   try {
-    const searchParams = new URLSearchParams(location.search || "");
-    const rawHash = (location.hash || "").replace(/^#/, "");
-    const hashParams = new URLSearchParams(rawHash);
-    const pat = (hashParams.get("pat") || hashParams.get("token") || "").trim();
-    const rawRepos = (searchParams.get("repos") || searchParams.get("repo") || "").trim();
+    const sp = new URLSearchParams(location.search || "");
+    const hp = new URLSearchParams((location.hash || "").replace(/^#/, ""));
+    const pat = (hp.get("pat") || hp.get("token") || "").trim();
+    const rawRepos = (sp.get("repos") || sp.get("repo") || "").trim();
+    if (!pat && !rawRepos) return null;
     const shareRepos = rawRepos
-      ? Array.from(new Set(rawRepos.split(",").map(normalizeShareRepoUrl).filter(Boolean)))
+      ? Array.from(new Set(rawRepos.split(",").map((r) => {
+          const s = String(r || "").trim().replace(/\/+$/, "").replace(/\.git$/i, "");
+          if (/^https?:\/\//i.test(s)) return s;
+          if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(s)) return `https://github.com/${s}`;
+          return "";
+        }).filter(Boolean)))
       : [];
-    if (!pat && shareRepos.length === 0) return null;
-    return {
-      token: pat,
-      authType: "pat",
-      storage: "url",
-      readOnlyShare: true,
-      repo: shareRepos[0] || "",
-      shareRepos,
-      rawRepos,
-    };
+    return { token: pat, authType: "pat", storage: "url", readOnlyShare: true, repo: shareRepos[0] || "", shareRepos, rawRepos };
   } catch {
     return null;
   }
 }
 
-function initUrlReadOnlyShare() {
+// Synchronous pre-paint attribute set to avoid nav flash before bridge.js mounts full share chrome
+(() => {
   const share = getUrlReadOnlyShare();
   if (!share) return;
   window.currentLogin = share;
   document.documentElement.setAttribute("data-logged-in", "1");
   document.documentElement.setAttribute("data-readonly-share", "1");
-
-  // Carry #pat=... (and ?repos=... if present) across internal same-origin link clicks
-  document.addEventListener("click", (ev) => {
-    if (ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
-    const a = ev.target?.closest?.("a[href]");
-    if (!a || a.target === "_blank" || a.hasAttribute("download")) return;
-    const rawHref = a.getAttribute("href") || "";
-    if (!rawHref || rawHref.startsWith("#") || rawHref.startsWith("javascript:") || rawHref.startsWith("mailto:")) return;
-    let dest;
-    try { dest = new URL(a.href, location.href); } catch { return; }
-    if (dest.origin !== location.origin) return;
-    if (share.rawRepos && !dest.searchParams.has("repos") && !dest.searchParams.has("repo")) {
-      dest.searchParams.set("repos", share.rawRepos);
-    }
-    if (share.token && !dest.hash) {
-      dest.hash = `pat=${encodeURIComponent(share.token)}`;
-    }
-    ev.preventDefault();
-    location.href = dest.toString();
-  });
-
-  const showBadge = () => {
-    const header = document.querySelector("header.site-header");
-    if (!header || document.getElementById("readOnlyShareBanner")) return;
-    const banner = document.createElement("span");
-    banner.id = "readOnlyShareBanner";
-    banner.className = "small-id";
-    banner.style.cssText = "margin-left:0.6rem;padding:0.15rem 0.45rem;border:1px solid var(--border,#444);border-radius:4px;font-size:0.75rem;";
-    banner.textContent = "read-only share";
-    header.appendChild(banner);
-  };
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", showBadge, { once: true });
-  } else {
-    showBadge();
-  }
-}
-
-initUrlReadOnlyShare();
+})();
 
 function clearAllLogin() {
   localStorage.removeItem("login_info");

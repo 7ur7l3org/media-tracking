@@ -18,32 +18,10 @@ function waitForYew() {
   return window.__yewReadyPromise;
 }
 
-// Trigger a full sync on page load ONLY when logged in (keeps core yew 100% auth-free).
+// Trigger unified page-load sync via yew/boot.js (shared across all pages)
 async function syncOnPageLoad() {
-  try {
-    const login = typeof getLogin === 'function' ? await getLogin() : null;
-    if (!login || !login.token) return;
-    window.currentLogin = login;
-    await waitForYew();
-    const prevImportsJson = JSON.stringify(window.yew?.settingsSync?.getLocalImports?.() || []);
-    const settingsTask = (login.settingsRepo && window.yew?.settingsSync?.syncSettingsRepo)
-      ? window.yew.settingsSync.syncSettingsRepo(login).catch(err => {
-          console.warn("Settings repo sync failed:", err);
-          return null;
-        })
-      : Promise.resolve(null);
-    const reposTask = (window.gitSync && typeof window.gitSync.syncRepo === 'function')
-      ? window.gitSync.syncRepo()
-      : Promise.resolve();
-    const [freshCfg] = await Promise.all([settingsTask, reposTask]);
-    // If remote settings added/changed imports, run one follow-up sync to pick up the new repo list
-    const nextImportsJson = JSON.stringify(freshCfg?.imports || window.yew?.settingsSync?.getLocalImports?.() || []);
-    if (freshCfg && nextImportsJson !== prevImportsJson && window.gitSync?.syncRepo) {
-      await window.gitSync.syncRepo({ force: true });
-    }
-  } catch (error) {
-    console.error("Sync failed:", error);
-  }
+  const yew = await waitForYew();
+  return yew?.boot?.syncOnPageLoad?.();
 }
 // Wait until #infoDisplay is in the DOM (arrives in Flush 1 right after #heroSlot/#entityHero, ~500ms, never waits for </html>!)
 function whenDocumentBodyReady(fn) {

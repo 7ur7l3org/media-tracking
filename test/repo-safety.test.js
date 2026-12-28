@@ -848,3 +848,28 @@ Deno.test('repo-core.js: readOnlyShare with #pat= only (no ?repos=) auto-discove
     globalThis.fetch = origFetch;
   }
 });
+
+Deno.test('session.js: getActiveSession cleanly isolates share vs user boundaries', async () => {
+  const { getActiveSession } = await import('../site/js/yew/session.js');
+
+  const user = getActiveSession({ search: '', hash: '' });
+  assertEquals(user.kind, 'user');
+  assertEquals(user.writable, true);
+  assertEquals(user.fsName, 'repoFS');
+  assertEquals(user.workerPrefix, 'ueue-repo-worker');
+  assertEquals(user.allowLocalStorageFallback, true);
+
+  const patShare = getActiveSession({ search: '', hash: '#pat=github_pat_abc123' });
+  assertEquals(patShare.kind, 'share');
+  assertEquals(patShare.writable, false);
+  assertEquals(patShare.fsName, 'ueue-share-fs');
+  assertEquals(patShare.workerPrefix, 'ueue-repo-worker-share');
+  assertEquals(patShare.allowLocalStorageFallback, false);
+  assertEquals(patShare.login?.token, 'github_pat_abc123');
+  assertEquals(patShare.login?.shareRepos, []);
+
+  const pubShare = getActiveSession({ search: '?repos=org/repoA,https://github.com/org/repoB.git', hash: '' });
+  assertEquals(pubShare.kind, 'share');
+  assertEquals(pubShare.login?.token, '');
+  assertEquals(pubShare.login?.shareRepos, ['https://github.com/org/repoA', 'https://github.com/org/repoB']);
+});

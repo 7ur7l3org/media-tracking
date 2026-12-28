@@ -14,20 +14,13 @@ let activeEntitySlice = null; // { qid, record, queueChoices, mediaCount, queueC
 window._entitySlice = null;
 
 async function getRepoClient() {
-  if (!window.yew?.repoClient) {
-    if (typeof window.waitForYew === 'function') {
-      await window.waitForYew();
-    } else {
-      await new Promise((resolve) => {
-        if (window.yew?.repoClient) return resolve();
-        window.addEventListener('ueue:yewReady', () => resolve(), { once: true });
-      });
-    }
+  if (!window.yew?.boot) {
+    await new Promise((resolve) => {
+      if (window.yew?.boot) return resolve();
+      window.addEventListener('ueue:yewReady', () => resolve(), { once: true });
+    });
   }
-  const rc = window.yew?.repoClient;
-  if (!rc) return null;
-  if (!rc.isSharedWorkerReady()) await rc.initRepoClient();
-  return rc;
+  return window.yew.boot.getReadyRepoClient();
 }
 
 async function loadEntityTrackingSlice(qid) {

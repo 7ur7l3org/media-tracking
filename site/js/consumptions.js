@@ -99,18 +99,14 @@ document.addEventListener("DOMContentLoaded", function() {
   renderConsumptions();
   document.addEventListener("backendUpdated", () => renderConsumptions());
 
-  queueMicrotask(async () => {
-    try {
-      const login = typeof getLogin === 'function' ? await getLogin() : null;
-      if (!login?.token && !(login?.readOnlyShare && login?.shareRepos?.length)) return;
-      window.currentLogin = login;
-      if (login.settingsRepo && window.yew?.settingsSync?.syncSettingsRepo) {
-        await window.yew.settingsSync.syncSettingsRepo(login).catch(() => {});
-      }
-      await window.gitSync?.syncRepo?.();
-    } catch (err) {
-      console.error('consumptions background sync failed:', err);
-      window.yew?.debug?.logOp?.(`CONSUMPTIONS sync ERR: ${err?.message || err}`);
+  // Unified page-load sync via yew/boot.js
+  (async () => {
+    if (!window.yew?.boot) {
+      await new Promise((resolve) => {
+        if (window.yew?.boot) return resolve();
+        window.addEventListener('ueue:yewReady', () => resolve(), { once: true });
+      });
     }
-  });
+    await window.yew.boot.syncOnPageLoad();
+  })();
 });

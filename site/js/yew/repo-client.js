@@ -5,6 +5,8 @@
 //   2. Direct in-tab host of the EXACT same repo-core.js ONLY if SharedWorker is absent (e.g. iOS Safari).
 // Zero parallel git/data implementations anywhere.
 
+import { getActiveSession } from './session.js';
+
 let worker = null;
 let port = null;
 let localCore = null;
@@ -18,52 +20,23 @@ const workerWispFlight = new Map(); // reqId -> { method, target, startedAt }
 let lastKnownRev = 0;
 let lastTabCount = 0;
 let workerVerTag = '';
+let workerIsShare = false;
 let cachedState = null;
 let cachedMountedRepos = [];
 let cachedRepoStatuses = {};
 let cachedDag = { repos: [], edges: [], cycles: [] };
 
-function readUrlReadOnlyShare() {
-  if (typeof location === 'undefined') return null;
-  try {
-    const sp = new URLSearchParams(location.search || '');
-    const hp = new URLSearchParams((location.hash || '').replace(/^#/, ''));
-    const pat = (hp.get('pat') || hp.get('token') || '').trim();
-    const rawRepos = (sp.get('repos') || sp.get('repo') || '').trim();
-    const shareRepos = rawRepos
-      ? Array.from(new Set(rawRepos.split(',').map((raw) => {
-          const s = String(raw || '').trim().replace(/\/+$/, '').replace(/\.git$/i, '');
-          if (!s) return '';
-          if (/^https?:\/\//i.test(s)) return s;
-          if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(s)) return `https://github.com/${s}`;
-          return '';
-        }).filter(Boolean)))
-      : [];
-    if (!pat && shareRepos.length === 0) return null;
-    return {
-      token: pat,
-      authType: 'pat',
-      storage: 'url',
-      readOnlyShare: true,
-      repo: shareRepos[0] || '',
-      shareRepos,
-    };
-  } catch {
-    return null;
-  }
-}
-
 function readTabConfigSnapshot() {
+  const session = getActiveSession();
   let gitTransport = 'cors';
   let wispUrl = '';
   let mountedReposCache = null;
   let localImports = null;
   let loginFallback = null;
   try {
-    const urlShare = readUrlReadOnlyShare();
     wispUrl = (localStorage.getItem('ueue.wispUrl') || '').trim();
-    if (urlShare) {
-      loginFallback = urlShare;
+    if (!session.allowLocalStorageFallback) {
+      loginFallback = session.login;
       gitTransport = localStorage.getItem('ueue.gitTransport') === 'cors' ? 'cors' : 'wisp';
       return { gitTransport, wispUrl, mountedReposCache: null, localImports: null, loginFallback };
     }
@@ -233,7 +206,7 @@ function handleWorkerMessage(msg) {
     if (msg.dag) cachedDag = msg.dag;
     if (Array.isArray(msg.mountedRepos)) {
       cachedMountedRepos = msg.mountedRepos;
-      if (!readUrlReadOnlyShare()) {
+      if (getActiveSession().allowLocalStorageFallback) {
         try {
           if (msg.mountedRepos.length > 0) localStorage.setItem('ueue.mountedRepos', JSON.stringify(msg.mountedRepos));
           else localStorage.removeItem('ueue.mountedRepos');
@@ -261,7 +234,7 @@ function handleWorkerMessage(msg) {
     cachedState = null;
     if (Array.isArray(msg.mountedRepos)) {
       cachedMountedRepos = msg.mountedRepos;
-      if (!readUrlReadOnlyShare()) {
+      if (getActiveSession().allowLocalStorageFallback) {
         try {
           if (msg.mountedRepos.length > 0) localStorage.setItem('ueue.mountedRepos', JSON.stringify(msg.mountedRepos));
         } catch {}
@@ -299,10 +272,11 @@ async function bootInTabCore() {
       }
     };
   }
-  const isShare = Boolean(readUrlReadOnlyShare());
+  const session = getActiveSession();
+  workerIsShare = session.kind === 'share';
   localCore = createRepoCore({
     LightningFS: window.LightningFS,
-    fsName: isShare ? 'ueue-share-fs' : 'repoFS',
+    fsName: session.fsName,
     ensureGitLoaded: async () => {
       if (gitScriptsLoaded && window.git) return;
       await loadClassicScript('/external/isomorphic-git@1.45.16_index.umd.min.js');
@@ -355,11 +329,13 @@ export function initRepoClient() {
     }
     try {
       const tSpawn = Date.now();
-      const isShare = Boolean(readUrlReadOnlyShare());
+      const session = getActiveSession();
+      const isShare = session.kind === 'share';
       const url = getWorkerScriptUrl(isShare);
       const verTag = getPageBuildTag() || 'dev';
-      workerVerTag = isShare ? `${verTag}-share` : verTag;
-      const workerName = isShare ? `ueue-repo-worker-share-${verTag}` : `ueue-repo-worker-${verTag}`;
+      workerVerTag = verTag;
+      workerIsShare = isShare;
+      const workerName = `${session.workerPrefix}-${verTag}`;
       worker = new SharedWorker(url, { name: workerName });
       port = worker.port;
       port.onmessage = (ev) => handleWorkerMessage(ev.data);
@@ -404,6 +380,7 @@ export function getWorkerInfo() {
     active: Boolean(ready && (port || localCore)),
     mode: transportMode,
     ver: workerVerTag || 'none',
+    isShare: workerIsShare,
     tabCount: lastTabCount,
     rev: lastKnownRev,
     error: initError,
@@ -419,7 +396,7 @@ export function getInFlight() {
 
 export function getMountedRepos() {
   if (cachedMountedRepos.length > 0) return cachedMountedRepos;
-  if (readUrlReadOnlyShare()) return [];
+  if (!getActiveSession().allowLocalStorageFallback) return [];
   try {
     const raw = localStorage.getItem('ueue.mountedRepos');
     if (raw) {

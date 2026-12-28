@@ -43,24 +43,18 @@ function updateGitSyncStatus(message, isError = false, color = null, logMessage 
   logGitOperation(fullLog);
 }
 
-async function getRepoClient() {
-  if (!window.yew?.repoClient) {
-    if (typeof window.waitForYew === 'function') {
-      await window.waitForYew();
-    } else {
-      await new Promise((resolve) => {
-        window.addEventListener('ueue:yewReady', () => resolve(), { once: true });
-      });
-    }
+async function ensureYewRepoClient() {
+  if (!window.yew?.boot) {
+    await new Promise((resolve) => {
+      if (window.yew?.boot) return resolve();
+      window.addEventListener('ueue:yewReady', () => resolve(), { once: true });
+    });
   }
-  const rc = window.yew?.repoClient;
-  if (!rc) throw new Error('repoClient not loaded');
-  if (!rc.isSharedWorkerReady()) await rc.initRepoClient();
-  return rc;
+  return window.yew.boot.getReadyRepoClient();
 }
 
 async function syncAllRepos(opts = {}) {
-  const rc = await getRepoClient();
+  const rc = await ensureYewRepoClient();
   await rc.pushConfigUpdate();
   const res = await rc.syncAll(opts);
   return res?.repos || [];
@@ -83,12 +77,12 @@ function getLastDag() {
 }
 
 async function verifyAllBranchesOnRemote() {
-  const rc = await getRepoClient();
+  const rc = await ensureYewRepoClient();
   return rc.verifyAllBranchesOnRemote();
 }
 
 async function clearLocalRepo(opts = {}) {
-  const rc = await getRepoClient();
+  const rc = await ensureYewRepoClient();
   return rc.clearLocalRepo(opts);
 }
 

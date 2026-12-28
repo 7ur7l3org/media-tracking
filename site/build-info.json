@@ -1,8 +1,8 @@
 {
-  "commit": "5cdd6d5",
-  "time": "2026-12-27 18:38",
-  "timestamp": 1798421923666,
-  "fingerprint": "f55f6a1c",
+  "commit": "ece8b30",
+  "time": "2026-12-27 18:43",
+  "timestamp": 1798422217504,
+  "fingerprint": "fad99499",
   "files": [
     "js/auth.js",
     "js/backend.js",
@@ -15,6 +15,7 @@
     "js/series.js",
     "js/theme.js",
     "js/wikidata.js",
+    "js/yew/boot.js",
     "js/yew/bridge.js",
     "js/yew/config.js",
     "js/yew/cover-art.js",
@@ -29,6 +30,7 @@
     "js/yew/repo-worker.js",
     "js/yew/repos.js",
     "js/yew/router.js",
+    "js/yew/session.js",
     "js/yew/settings-sync.js",
     "js/yew/sparql.js",
     "js/yew/ssr.js",

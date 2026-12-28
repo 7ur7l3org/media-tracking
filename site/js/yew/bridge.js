@@ -14,6 +14,8 @@ import * as repos from './repos.js';
 import * as router from './router.js';
 import * as render from './render.js';
 import * as repoClient from './repo-client.js';
+import * as session from './session.js';
+import * as boot from './boot.js';
 import { createMagicResolver, classifyMagicQuery, normalizeMagicInput } from './magic.js';
 
 function createIndexedDBSwrCache({ freshMs, maxStaleMs }) {
@@ -176,6 +178,8 @@ window.yew = {
   settingsSync,
   repos,
   repoClient,
+  session,
+  boot,
   router,
   render,
   magic,
@@ -185,13 +189,15 @@ window.yew = {
 };
 
 if (typeof window !== 'undefined') {
+  window.waitForYew = boot.waitForYew;
+  session.installShareNavigationCarry();
   window.__resolveYewReady?.(window.yew);
   window.dispatchEvent(new Event('ueue:yewReady'));
 }
 
-// Boot SharedWorker repo coordinator automatically when signed in
+// Boot SharedWorker repo coordinator automatically when signed in or viewing a URL share
 try {
-  if (typeof window !== 'undefined' && localStorage.getItem('ueue.hasLogin') === '1') {
+  if (typeof window !== 'undefined' && (session.getActiveSession().kind === 'share' || localStorage.getItem('ueue.hasLogin') === '1')) {
     repoClient.initRepoClient();
   }
 } catch {}
