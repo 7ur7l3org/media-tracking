@@ -467,7 +467,7 @@ Deno.test('router parses and formats repo-scoped per-queue routes cleanly', asyn
 Deno.test('architecture guard: page scripts in site/js/*.js must never bypass cover-art.js with bespoke cover fetches', async () => {
   const forbidden = [
     { re: /\bresolveCoversBatch\b/, why: 'call yew.coverArt.hydrateCoverSlots() instead of resolveCoversBatch directly' },
-    { re: /\/api\/yew\/covers\b/, why: 'call yew.coverArt.hydrateCoverSlots() instead of fetching /api/yew/covers directly' },
+    { re: /\/api\/yew\/covers\b|\$\{edgeBase\}\/covers\b/, why: 'call yew.coverArt.hydrateCoverSlots() instead of fetching /api/yew/covers directly' },
     { re: /covers\.openlibrary\.org|live\.metahub\.space|coverartarchive\.org/, why: 'cover provider URLs belong exclusively in site/js/yew/cover-art.js' },
     { re: /\bfallbackUrl\b|\bfallbackThumbUrl\b/, why: 'no fallbackUrl logic — single resolved cover URL per QID' },
   ];
@@ -480,6 +480,10 @@ Deno.test('architecture guard: page scripts in site/js/*.js must never bypass co
         violations.push(`site/js/${entry.name}: ${rule.why}`);
       }
     }
+  }
+  const coverArtSrc = await Deno.readTextFile(new URL('../site/js/yew/cover-art.js', import.meta.url));
+  if (/remaining\.length\s*>\s*1/.test(coverArtSrc)) {
+    violations.push('site/js/yew/cover-art.js: no N-based (remaining.length > 1) branching');
   }
   assert(violations.length === 0, `Cover-art single-path invariant violated:\n  - ${violations.join('\n  - ')}`);
 });

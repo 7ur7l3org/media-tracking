@@ -1,8 +1,8 @@
 {
-  "commit": "420c449",
-  "time": "2026-12-27 19:53",
-  "timestamp": 1798426389759,
-  "fingerprint": "3381fe38",
+  "commit": "3457b5b",
+  "time": "2026-12-27 20:16",
+  "timestamp": 1798427805898,
+  "fingerprint": "26e93df6",
   "files": [
     "js/auth.js",
     "js/backend.js",
@@ -35,6 +35,7 @@
     "js/yew/sparql.js",
     "js/yew/ssr.js",
     "js/yew/transport.js",
+    "js/yew/tvdb-covers.js",
     "js/yew/wisp-http.js",
     "styles.css"
   ]
