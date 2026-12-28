@@ -331,9 +331,33 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
         img.alt = '';
         img.loading = 'lazy';
         img.decoding = 'async';
-        img.addEventListener('error', () => {
+        let reprocessed = false;
+        img.addEventListener('error', async () => {
           reportDeadCoverUrl(url);
+          memCovers.delete(qid);
+          if (cache) cache.set(`${COVER_CACHE_PREFIX}${qid}`, null).catch(() => {});
           img.remove();
+          if (reprocessed || !okToPaint() || !transport) return;
+          reprocessed = true;
+          try {
+            const wdRes = await fetch(
+              `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${encodeURIComponent(qid)}&props=claims|sitelinks&format=json&origin=*`
+            );
+            if (!wdRes.ok) return;
+            const wdJson = await wdRes.json();
+            const resolved = await resolveCoversBatch(wdJson?.entities || {}, {
+              transport,
+              size: 'small',
+              thumbWidth: 240,
+              deadUrls: new Set([url]),
+              probeUrl: probeImageOk,
+            });
+            const fresh = resolved?.[qid];
+            if (fresh?.url && fresh.url !== url) {
+              cacheResolvedCover(qid, fresh);
+              applyCover(qid, fresh);
+            }
+          } catch {}
         }, { once: true });
         slot.appendChild(img);
         slot.classList.add('has-img');
