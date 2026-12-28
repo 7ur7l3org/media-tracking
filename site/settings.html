@@ -903,8 +903,14 @@
         window._lastDetectedPatRepos = [];
         renderSavedSharesUi();
         updateShareUrlPreview();
-        copyTextSync(url, notice, 'Saved to settings (push Settings to sync) & copied share URL!');
+        copyTextSync(url, notice, 'Copied share URL! Pushing to settings repo…');
+        if (window.currentLogin?.settingsRepo) {
+          doPushSettings().then(() => {
+            if (notice) notice.textContent = '✓ Copied share URL & pushed to settings repo!';
+          }).catch(() => {});
+        }
       });
+      window._doPushSettings = doPushSettings;
       document.getElementById('savePushSettingsBtn').addEventListener('click', doPushSettings);
       document.getElementById('bannerPushBtn').addEventListener('click', doPushSettings);
       document.getElementById('pullRemoteSettingsBtn').addEventListener('click', doPullSettings);
@@ -1031,7 +1037,12 @@
           window.yew?.settingsSync?.setLocalShares?.(next);
           markDirty(true);
           renderSavedSharesUi();
-          if (notice) notice.textContent = 'Removed share link locally (push Settings to sync; revoke PAT on GitHub if you want to invalidate it).';
+          if (notice) notice.textContent = 'Removed share link — pushing to settings repo…';
+          if (window.currentLogin?.settingsRepo && typeof window._doPushSettings === 'function') {
+            window._doPushSettings().then(() => {
+              if (notice) notice.textContent = '✓ Removed share link & pushed to settings repo (revoke PAT on GitHub if you want to invalidate it).';
+            }).catch(() => {});
+          }
         });
       });
     }
