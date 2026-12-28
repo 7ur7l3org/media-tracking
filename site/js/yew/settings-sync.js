@@ -158,10 +158,10 @@ export function getSettingsSyncStatus() {
   return lastSyncStatus;
 }
 
-function setStatus(msg, { silent = false } = {}) {
+function setStatus(msg) {
   lastSyncStatus = msg;
   if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent('ueue:settingsStatus', { detail: { msg, silent } }));
+    window.dispatchEvent(new CustomEvent('ueue:settingsStatus', { detail: { msg } }));
   }
 }
 
@@ -267,7 +267,7 @@ export async function loadLocalSettingsConfig() {
   return cachedConfig;
 }
 
-export async function syncSettingsRepo(login, { force = false, silent = false } = {}) {
+export async function syncSettingsRepo(login, { force = false } = {}) {
   const settingsRepo = login?.settingsRepo;
   if (!settingsRepo || !login?.token) return null;
   const rc = window.yew?.repoClient;
@@ -286,11 +286,11 @@ export async function syncSettingsRepo(login, { force = false, silent = false } 
       setSettingsDirty(false);
     }
     await rc.pushConfigUpdate();
-    setStatus(preserveLocal ? 'Unpushed local changes (remote not applied)' : 'Settings synced', { silent });
+    setStatus(preserveLocal ? 'Unpushed local changes (remote not applied)' : 'Settings synced');
   } else if (res.error) {
-    setStatus(`Settings sync error: ${res.error}`, { silent: false });
+    setStatus(`Settings sync error: ${res.error}`);
   } else {
-    setStatus('Settings repo connected (no ueue-config.json yet)', { silent });
+    setStatus('Settings repo connected (no ueue-config.json yet)');
   }
   return res.config || null;
 }
