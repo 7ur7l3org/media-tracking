@@ -47,12 +47,32 @@ export async function onRequestGet(context) {
     const t0 = Date.now();
     const store = createEdgeStore(context);
     const probeCache = await createCoverProbeCache(store, { maxProbes: 18 });
-    const covers = await resolveCoversForQids(qids, { deadUrls: probeCache.deadUrls, probeUrl: probeCache.probeUrl });
+    const covers = {};
+    const uncached = [];
+    for (const qid of qids) {
+      const hit = probeCache.getQidCover(qid);
+      if (hit?.url) covers[qid] = hit;
+      else uncached.push(qid);
+    }
+    if (uncached.length > 0) {
+      const fresh = await resolveCoversForQids(uncached, {
+        deadUrls: probeCache.deadUrls,
+        probeUrl: probeCache.probeUrl,
+      });
+      for (const [qid, cov] of Object.entries(fresh || {})) {
+        if (cov?.url) {
+          covers[qid] = cov;
+          probeCache.setQidCover(qid, cov);
+        }
+      }
+    }
     const tFlush0 = Date.now();
     await probeCache.flush();
     return jsonResp({
       covers,
       count: Object.keys(covers).length,
+      qidHits: qids.length - uncached.length,
+      qidFetched: uncached.length,
       probeStats: probeCache.stats(),
       flushMs: Date.now() - tFlush0,
       durationMs: Date.now() - t0,

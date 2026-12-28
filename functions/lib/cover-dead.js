@@ -33,20 +33,28 @@ export function isAllowedCoverUrl(rawUrl) {
   }
 }
 
-function pruneProbeMap(map, now = Date.now()) {
-  const clean = {};
-  for (const [u, entry] of Object.entries(map || {})) {
-    if (!isAllowedCoverUrl(u)) continue;
+function pruneProbeMap(raw, now = Date.now()) {
+  const urls = {};
+  const qids = {};
+  const rawQids = (raw && typeof raw._qids === 'object' && raw._qids) ? raw._qids : {};
+  for (const [u, entry] of Object.entries(raw || {})) {
+    if (u === '_qids' || !isAllowedCoverUrl(u)) continue;
     // Support both new `{ ok: 1|0, ts }` and legacy `ts` (dead-only) entries
     const ok = typeof entry === 'number' ? 0 : (entry?.ok ? 1 : 0);
     const ts = typeof entry === 'number' ? entry : entry?.ts;
     if (typeof ts !== 'number') continue;
     const ttl = ok ? PROBE_OK_TTL_MS : DEAD_COVER_TTL_MS;
     if ((now - ts) < ttl) {
-      clean[u] = { ok, ts };
+      urls[u] = { ok, ts };
     }
   }
-  return clean;
+  for (const [qid, entry] of Object.entries(rawQids)) {
+    if (!/^Q\d+$/.test(qid) || !entry || typeof entry.url !== 'string' || typeof entry.ts !== 'number') continue;
+    if ((now - entry.ts) >= PROBE_OK_TTL_MS) continue;
+    if (urls[entry.url]?.ok === 0) continue;
+    qids[qid] = entry;
+  }
+  return { urls, qids };
 }
 
 async function headCheckImage(url) {
@@ -69,17 +77,23 @@ async function headCheckImage(url) {
 export const COVER_PROBE_L1_TTL_SEC = 3600; // 1 hour in colo L1 (still updated immediately on flush/recordDead)
 
 async function loadRawProbeMap(store, { l1TtlSec = COVER_PROBE_L1_TTL_SEC } = {}) {
-  if (!store?.getJson) return { map: {}, tier: 'NO-STORE' };
+  if (!store?.getJson) return { map: {}, qids: {}, tier: 'NO-STORE' };
   const now = Date.now();
   try {
     const { value, tier } = await store.getJson(COVER_PROBE_KV_KEY, { l1TtlSec });
-    if (value && typeof value === 'object') return { map: pruneProbeMap(value, now), tier: tier || 'HIT' };
+    if (value && typeof value === 'object') {
+      const { urls, qids } = pruneProbeMap(value, now);
+      return { map: urls, qids, tier: tier || 'HIT' };
+    }
     // One-time fallback to legacy cover-dead:v1 if cover-probe:v1 hasn't been written yet
     const legacy = await store.getJson(DEAD_COVER_KV_KEY, { l1TtlSec }).catch(() => ({ value: null }));
-    if (legacy?.value && typeof legacy.value === 'object') return { map: pruneProbeMap(legacy.value, now), tier: `LEGACY-${legacy.tier || 'HIT'}` };
-    return { map: {}, tier: tier || 'MISS' };
+    if (legacy?.value && typeof legacy.value === 'object') {
+      const { urls, qids } = pruneProbeMap(legacy.value, now);
+      return { map: urls, qids, tier: `LEGACY-${legacy.tier || 'HIT'}` };
+    }
+    return { map: {}, qids: {}, tier: tier || 'MISS' };
   } catch (err) {
-    return { map: {}, tier: `ERR:${err?.message || err}` };
+    return { map: {}, qids: {}, tier: `ERR:${err?.message || err}` };
   }
 }
 
@@ -97,8 +111,9 @@ export async function loadDeadCoverUrls(store) {
  * helper + `deadUrls` Set + `flush()` writer (at most 1 KV write per request).
  */
 export async function createCoverProbeCache(store, { maxProbes = 20, headCheck = headCheckImage } = {}) {
-  const { map, tier: loadTier } = await loadRawProbeMap(store, { l1TtlSec: COVER_PROBE_L1_TTL_SEC });
+  const { map, qids, tier: loadTier } = await loadRawProbeMap(store, { l1TtlSec: COVER_PROBE_L1_TTL_SEC });
   const loadedCount = Object.keys(map).length;
+  const loadedQidCount = Object.keys(qids).length;
   const deadUrls = new Set();
   for (const [u, entry] of Object.entries(map)) {
     if (!entry.ok) deadUrls.add(u);
@@ -110,6 +125,39 @@ export async function createCoverProbeCache(store, { maxProbes = 20, headCheck =
   let lastFlush = null;
   const inFlight = new Map(); // url -> Promise<boolean>
   const probeDetails = []; // { url, status, ok, ms, cached }
+
+  const getQidCover = (qid) => {
+    if (!qid) return null;
+    const hit = qids[qid];
+    if (!hit?.url) return null;
+    if (deadUrls.has(hit.url) || map[hit.url]?.ok === 0) return null;
+    return {
+      url: hit.url,
+      source: hit.source || 'cache',
+      ...(hit.viaQid ? { viaQid: hit.viaQid } : {}),
+      ...(hit.viaLabel ? { viaLabel: hit.viaLabel } : {}),
+      ...(hit.viaPath ? { viaPath: hit.viaPath } : {}),
+      ...(hit.viaRel ? { viaRel: hit.viaRel } : {}),
+      ...(hit.inherited ? { inherited: true } : {}),
+    };
+  };
+
+  const setQidCover = (qid, cov) => {
+    if (!qid || !/^Q\d+$/.test(qid) || !cov?.url) return;
+    const prev = qids[qid];
+    if (prev && prev.url === cov.url && prev.source === (cov.source || 'public')) return;
+    qids[qid] = {
+      url: cov.url,
+      source: cov.source || 'public',
+      ts: Date.now(),
+      ...(cov.viaQid ? { viaQid: cov.viaQid } : {}),
+      ...(cov.viaLabel ? { viaLabel: cov.viaLabel } : {}),
+      ...(cov.viaPath ? { viaPath: cov.viaPath } : {}),
+      ...(cov.viaRel ? { viaRel: cov.viaRel } : {}),
+      ...(cov.inherited ? { inherited: true } : {}),
+    };
+    dirty = true;
+  };
 
   const probeUrl = async (url) => {
     if (!url || !isAllowedCoverUrl(url)) return false;
@@ -149,9 +197,10 @@ export async function createCoverProbeCache(store, { maxProbes = 20, headCheck =
       return false;
     }
     dirty = false;
-    const pruned = pruneProbeMap(map, Date.now());
+    const { urls: prunedUrls, qids: prunedQids } = pruneProbeMap({ ...map, _qids: qids }, Date.now());
+    const payload = { ...prunedUrls, _qids: prunedQids };
     try {
-      lastFlush = (await store.putJson(COVER_PROBE_KV_KEY, pruned, { l1TtlSec: COVER_PROBE_L1_TTL_SEC, kvTtlSec: 7 * 86400 })) || { ok: true };
+      lastFlush = (await store.putJson(COVER_PROBE_KV_KEY, payload, { l1TtlSec: COVER_PROBE_L1_TTL_SEC, kvTtlSec: 7 * 86400 })) || { ok: true };
     } catch (err) {
       lastFlush = { err: err?.message || String(err) };
     }
@@ -163,15 +212,19 @@ export async function createCoverProbeCache(store, { maxProbes = 20, headCheck =
     isKnown: (url) => Boolean(url && map[url]),
     isKnownOk: (url) => Boolean(url && map[url]?.ok === 1),
     isKnownDead: (url) => Boolean(url && map[url]?.ok === 0),
+    getQidCover,
+    setQidCover,
     probeUrl,
     flush,
     stats: () => ({
       loadTier,
       loadedCount,
+      loadedQidCount,
       probed: probesUsed,
       deferred: deferredCount,
       maxProbes,
       totalCached: Object.keys(map).length,
+      totalQidsCached: Object.keys(qids).length,
       flush: lastFlush,
       details: probeDetails,
     }),
@@ -184,11 +237,20 @@ export async function recordDeadCoverUrls(store, rawUrls, { probe = false } = {}
   if (!uniq.length) return { recorded: [], cleared: [] };
 
   const now = Date.now();
-  const { map } = await loadRawProbeMap(store, { l1TtlSec: 0 });
+  const { map, qids } = await loadRawProbeMap(store, { l1TtlSec: 0 });
 
   const recorded = [];
   const cleared = [];
   let changed = false;
+
+  const evictQidsForUrl = (deadUrl) => {
+    for (const [qid, entry] of Object.entries(qids)) {
+      if (entry?.url === deadUrl) {
+        delete qids[qid];
+        changed = true;
+      }
+    }
+  };
 
   if (probe) {
     const checks = await Promise.all(uniq.map(async (u) => [u, await headCheckImage(u)]));
@@ -196,6 +258,7 @@ export async function recordDeadCoverUrls(store, rawUrls, { probe = false } = {}
       if (res.status === 404 || res.status === 410 || (res.status >= 200 && res.status < 300 && !res.ok)) {
         if (map[u]?.ok !== 0) changed = true;
         map[u] = { ok: 0, ts: now };
+        evictQidsForUrl(u);
         recorded.push(u);
       } else if (res.ok) {
         if (map[u]?.ok !== 1) changed = true;
@@ -207,12 +270,13 @@ export async function recordDeadCoverUrls(store, rawUrls, { probe = false } = {}
     for (const u of uniq) {
       if (map[u]?.ok !== 0) changed = true;
       map[u] = { ok: 0, ts: now };
+      evictQidsForUrl(u);
       recorded.push(u);
     }
   }
 
   if (changed) {
-    await store.putJson(COVER_PROBE_KV_KEY, map, { l1TtlSec: COVER_PROBE_L1_TTL_SEC, kvTtlSec: 7 * 86400 }).catch(() => {});
+    await store.putJson(COVER_PROBE_KV_KEY, { ...map, _qids: qids }, { l1TtlSec: COVER_PROBE_L1_TTL_SEC, kvTtlSec: 7 * 86400 }).catch(() => {});
   }
   return { recorded, cleared };
 }

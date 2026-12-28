@@ -442,6 +442,16 @@ Deno.test('cover-probe KV cache: single KV read + <=1 KV write, enforces subrequ
   assert(headCalls === 0, `expected 0 HEAD calls on cached URLs, got ${headCalls}`);
   assert(await pc2.probeUrl('https://live.metahub.space/poster/medium/tt99999999/img') === true, 'deferred URL should now be probed');
   assert(headCalls === 1, `expected 1 HEAD call for newly probed URL, got ${headCalls}`);
+
+  // QID -> cover caching inside the same single KV key + eviction on recordDeadCoverUrls
+  pc2.setQidCover('Q143060156', { url: 'https://live.metahub.space/poster/medium/tt11041332/img', source: 'metahub', inherited: true });
+  await pc2.flush();
+  const pc3 = await createCoverProbeCache(store, { maxProbes: 2, headCheck: mockHead });
+  assert(pc3.getQidCover('Q143060156')?.url === 'https://live.metahub.space/poster/medium/tt11041332/img', 'QID cover should persist in single KV key');
+  const { recordDeadCoverUrls } = await import('../functions/lib/cover-dead.js');
+  await recordDeadCoverUrls(store, ['https://live.metahub.space/poster/medium/tt11041332/img']);
+  const pc4 = await createCoverProbeCache(store, { maxProbes: 2, headCheck: mockHead });
+  assert(pc4.getQidCover('Q143060156') === null, 'QID cover should be evicted when its URL is marked dead');
 });
 
 Deno.test('router parses and formats repo-scoped per-queue routes cleanly', async () => {
