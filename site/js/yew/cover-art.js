@@ -422,7 +422,23 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
       slots.map((el) => el.getAttribute('data-cover-qid')).filter((q) => /^Q\d+$/.test(q || ''))
     ));
     if (!unique.length) return;
+    const tHydrate0 = Date.now();
+    const logOp = (msg) => window.yew?.debug?.logOp?.(msg);
+    const recordSlot = (patch) => window.yew?.debug?.recordSlot?.('coverArt', patch);
     const okToPaint = () => (typeof shouldContinue === 'function' ? shouldContinue() : true);
+    let imgLoaded = 0;
+    let imgErrored = 0;
+    let imgTotal = 0;
+    const shortUrl = (u) => {
+      try { const p = new URL(u); return `${p.host}${p.pathname.slice(0, 48)}`; } catch { return String(u || '').slice(0, 60); }
+    };
+    const updateSlot = (status = 'ok', extra = '') => {
+      recordSlot({
+        status,
+        durationMs: Date.now() - tHydrate0,
+        detail: `${imgLoaded}/${imgTotal} imgs (${imgErrored} err) · ${unique.length} qids${extra ? ` · ${extra}` : ''}`,
+      });
+    };
 
     const applyCover = (qid, url) => {
       if (!url) return;
@@ -430,38 +446,66 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
       if (!okToPaint()) return;
       container.querySelectorAll(`[data-cover-qid="${qid}"]`).forEach((slot) => {
         if (slot.querySelector('img')) return;
+        imgTotal++;
+        const tImg0 = Date.now();
         const img = document.createElement('img');
         img.src = url;
         img.alt = '';
         img.loading = 'lazy';
         img.decoding = 'async';
-        img.addEventListener('error', () => { img.remove(); }, { once: true });
+        img.addEventListener('load', () => {
+          imgLoaded++;
+          const dt = Date.now() - tImg0;
+          if (dt >= 500) logOp(`COVERS img slow ${qid} ${shortUrl(url)} (${dt}ms, ${img.naturalWidth}x${img.naturalHeight})`);
+          updateSlot(imgLoaded + imgErrored >= imgTotal ? 'ok' : 'loading');
+        }, { once: true });
+        img.addEventListener('error', () => {
+          imgErrored++;
+          logOp(`COVERS img ERR ${qid} ${shortUrl(url)} (${Date.now() - tImg0}ms)`);
+          updateSlot('degraded', `err=${shortUrl(url)}`);
+          img.remove();
+        }, { once: true });
         slot.appendChild(img);
         slot.classList.add('has-img');
       });
     };
 
     const missing = [];
+    let memHits = 0;
     for (const qid of unique) {
       const mem = memCovers.get(qid);
-      if (mem?.url) applyCover(qid, mem.url);
+      if (mem?.url) { memHits++; applyCover(qid, mem.url); }
       else missing.push(qid);
     }
+    logOp(`COVERS hydrate(${unique.length} qids): mem=${memHits}, fetch=${missing.length}`);
+    recordSlot({ status: missing.length ? 'loading' : 'ok', detail: `mem=${memHits}, fetch=${missing.length}` });
     if (!missing.length || !okToPaint()) return;
 
     for (let i = 0; i < missing.length; i += 25) {
       if (!okToPaint()) return;
       const chunk = missing.slice(i, i + 25);
+      const tApi0 = Date.now();
       try {
         const res = await fetch(`/api/yew/covers?ids=${encodeURIComponent(chunk.join(','))}`);
-        if (!res.ok) continue;
+        const wallMs = Date.now() - tApi0;
+        if (!res.ok) {
+          logOp(`COVERS /api/yew/covers(${chunk.length}) -> HTTP ${res.status} (${wallMs}ms)`);
+          continue;
+        }
+        const edgeStatus = res.headers.get('X-Yew-Edge-Cache') || '?';
         const json = await res.json();
         const covers = json?.covers || {};
+        const ps = json?.probeStats || {};
+        let found = 0;
         for (const qid of chunk) {
-          if (covers[qid]?.url) applyCover(qid, covers[qid].url);
+          if (covers[qid]?.url) { found++; applyCover(qid, covers[qid].url); }
         }
-      } catch {}
+        logOp(`COVERS /api/yew/covers(${chunk.length}) -> 200 (wall=${wallMs}ms, srv=${json?.durationMs ?? '?'}ms, edge=${edgeStatus}, found=${found}/${chunk.length}, probed=${ps.probed ?? 0}, deferred=${ps.deferred ?? 0}, cached=${ps.totalCached ?? '?'})`);
+      } catch (err) {
+        logOp(`COVERS /api/yew/covers(${chunk.length}) ERR (${Date.now() - tApi0}ms): ${err?.message || err}`);
+      }
     }
+    updateSlot(imgLoaded + imgErrored >= imgTotal ? 'ok' : 'loading');
   }
 
   return { resolveCover, getCachedCoverUrl, resolveTvdbThumb, getMemoryCachedCover, hydrateCoverSlots };

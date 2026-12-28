@@ -527,16 +527,23 @@ document.addEventListener('DOMContentLoaded', () => {
           );
         }
         if (match) {
+          const tR0 = Date.now();
           renderSingleQueue(display, match, renderToken);
+          window.yew?.debug?.logOp?.(`QUEUES render(queue=${match.queueName}, items=${match.items.length}, ${Date.now() - tR0}ms)`);
+          window.yew?.debug?.recordSlot?.('queues', { status: 'ok', durationMs: Date.now() - tR0, detail: `${match.queueName} · ${match.items.length} items` });
           return;
         }
         const byName = buckets.filter(b => b.queueName.toLowerCase() === route.queueName.toLowerCase());
         if (byName.length === 1) {
+          const tR0 = Date.now();
           renderSingleQueue(display, byName[0], renderToken);
+          window.yew?.debug?.logOp?.(`QUEUES render(queue=${byName[0].queueName}, items=${byName[0].items.length}, ${Date.now() - tR0}ms)`);
+          window.yew?.debug?.recordSlot?.('queues', { status: 'ok', durationMs: Date.now() - tR0, detail: `${byName[0].queueName} · ${byName[0].items.length} items` });
           return;
         }
         if (byName.length > 1) {
           renderDisambiguation(display, route.queueName, byName, renderToken);
+          window.yew?.debug?.logOp?.(`QUEUES render(disambig=${route.queueName}, matches=${byName.length})`);
           return;
         }
         // Not found (may still be syncing on first load)
@@ -552,7 +559,10 @@ document.addEventListener('DOMContentLoaded', () => {
         return;
       }
 
+      const tR0 = Date.now();
       renderIndex(display, buckets, renderToken);
+      window.yew?.debug?.logOp?.(`QUEUES render(index, queues=${buckets.length}, ${Date.now() - tR0}ms)`);
+      window.yew?.debug?.recordSlot?.('queues', { status: 'ok', durationMs: Date.now() - tR0, detail: `${buckets.length} queues` });
     }).catch((err) => {
       console.error(err);
       display.innerHTML = '<p class="small-id">Error loading queues.</p>';
