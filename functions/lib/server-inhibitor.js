@@ -1,12 +1,16 @@
 // functions/lib/server-inhibitor.js
 // Zero-authorization runtime storage & cache inhibitor for Cloudflare Pages Functions.
-// Locks down globalThis.caches (non-configurable) and wraps KV / D1 / R2 bindings on context.env,
-// blocking ALL server-side cache/storage access and emitting structured JSON provenance to
-// Cloudflare Workers logs (`STORAGE_VIOLATION`) for live `wrangler pages deployment tail`.
+// Locks down globalThis.caches (non-configurable) and wraps KV / D1 / R2 bindings on context.env
+// (exempting only ASSETS and the telemetry sink YEW_TELEMETRY_DB itself).
+// Blocks ALL server-side cache/storage access and persists every violation into YEW_TELEMETRY_DB (D1).
 
 let globalCachesLocked = false;
 let activeReqUrl = '';
 let activeReqMethod = '';
+let activeReqColo = '';
+let activeReqUa = '';
+let activeTelemetryDb = null;
+let activeWaitUntil = null;
 let activeBlockedCount = 0;
 
 function parseStack(err) {
@@ -14,33 +18,62 @@ function parseStack(err) {
   const lines = raw
     .split('\n')
     .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith('Error') && !l.includes('server-inhibitor.js'));
+    .filter((l) => l && !l.startsWith('Error') && !l.includes('server-inhibitor.js') && !l.includes('recordAndThrow') && !l.startsWith('at Proxy.'));
   return {
     caller: lines[0] || '',
     stack: lines.slice(0, 8).join('\n'),
   };
 }
 
+function persistViolation(row) {
+  const db = activeTelemetryDb;
+  if (!db?.prepare) return;
+  const p = db
+    .prepare(
+      'INSERT INTO violations (ts, side, runtime, method, page_url, api, op, key, caller, stack, colo, ua) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    )
+    .bind(
+      row.ts,
+      row.side,
+      row.runtime,
+      row.method || '',
+      row.pageUrl || '',
+      row.api,
+      row.op,
+      row.key,
+      row.caller || '',
+      row.stack || '',
+      row.colo || '',
+      row.ua || ''
+    )
+    .run()
+    .catch(() => {});
+  if (typeof activeWaitUntil === 'function') {
+    try { activeWaitUntil(p); } catch {}
+  }
+}
+
 function recordAndThrow(api, op, key, reqMeta = null) {
   activeBlockedCount++;
   const { caller, stack } = parseStack(new Error());
-  const url = reqMeta?.url || activeReqUrl || '';
-  const method = reqMeta?.method || activeReqMethod || '';
-  const keyStr = key !== undefined && key !== null ? String(key).slice(0, 200) : null;
-  console.log(JSON.stringify({
+  const row = {
     kind: 'STORAGE_VIOLATION',
     side: 'server',
     runtime: 'cloudflare-pages',
     ts: new Date().toISOString(),
-    method,
-    pageUrl: url,
+    method: reqMeta?.method || activeReqMethod || '',
+    pageUrl: reqMeta?.url || activeReqUrl || '',
     api,
     op,
-    key: keyStr,
+    key: key !== undefined && key !== null ? String(key).slice(0, 200) : null,
     caller,
     stack,
-  }));
-  throw new Error(`[SERVER_INHIBITOR] Blocked ${api}.${op}${keyStr ? `(${keyStr})` : ''} — no server cache/storage is authorized`);
+    colo: activeReqColo || '',
+    ua: activeReqUa || '',
+  };
+  console.log(JSON.stringify(row));
+  persistViolation(row);
+  throw new Error(`[SERVER_INHIBITOR] Blocked ${api}.${op}${row.key ? `(${row.key})` : ''} — no server cache/storage is authorized`);
 }
 
 function makeBlockedCacheProxy(apiName) {
@@ -74,7 +107,7 @@ export function makeBlockedBindingProxy(bindingName, reqMeta = null) {
   return new Proxy(Object.create(null), {
     get(_t, prop) {
       if (prop === Symbol.toStringTag) return 'BlockedBinding';
-      if (prop === 'then') return undefined; // never look like a Promise
+      if (prop === 'then') return undefined;
       const op = String(prop);
       return function (arg) {
         const key = typeof arg === 'string' ? arg : (arg?.prefix || arg?.key || null);
@@ -91,6 +124,10 @@ export function makeBlockedBindingProxy(bindingName, reqMeta = null) {
 export function installServerInhibitor(context) {
   activeReqUrl = context?.request?.url || '';
   activeReqMethod = context?.request?.method || '';
+  activeReqColo = context?.request?.cf?.colo || '';
+  activeReqUa = (context?.request?.headers?.get?.('user-agent') || '').slice(0, 160);
+  activeTelemetryDb = context?.env?.YEW_TELEMETRY_DB || null;
+  activeWaitUntil = typeof context?.waitUntil === 'function' ? context.waitUntil.bind(context) : null;
   activeBlockedCount = 0;
 
   if (!globalCachesLocked && typeof globalThis !== 'undefined') {
@@ -116,7 +153,7 @@ export function installServerInhibitor(context) {
   const env = context?.env;
   if (env && typeof env === 'object') {
     for (const key of Object.keys(env)) {
-      if (key === 'ASSETS') continue; // static asset fetcher is NOT a cache
+      if (key === 'ASSETS' || key === 'YEW_TELEMETRY_DB') continue;
       const val = env[key];
       const looksLikeStorage =
         key === 'YEW_CACHE' ||

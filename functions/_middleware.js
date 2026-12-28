@@ -171,7 +171,8 @@ function injectNoIndex(response) {
 export async function onRequest(context) {
   const res = await handleRequest(context);
   const ct = res?.headers?.get?.('content-type') || '';
-  if (res && ct.includes('text/html') && typeof HTMLRewriter !== 'undefined') {
+  const path = new URL(context.request.url).pathname;
+  if (res && ct.includes('text/html') && path !== '/api/yew/telemetry' && typeof HTMLRewriter !== 'undefined') {
     return new HTMLRewriter()
       .on('head', {
         element(el) {
