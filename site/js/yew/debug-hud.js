@@ -211,21 +211,16 @@ export function initDebugHud({ sparql, onEvent = null }) {
     const isPending = Boolean(autoDiagDir && diagDirPendingHandle && !diagDirHandle);
     const isActive = Boolean(autoDiagDir && diagDirHandle);
     for (const link of links) {
-      link.style.borderRadius = '4px';
-      link.style.transition = 'background-color 450ms ease';
-      if (isPending) {
-        link.style.backgroundColor = 'rgba(239, 68, 68, 0.18)';
-      } else if (isActive) {
-        link.style.backgroundColor = 'rgba(34, 211, 238, 0.14)';
-      } else {
-        link.style.backgroundColor = '';
-      }
+      link.style.backgroundColor = '';
       const head = link.querySelector('svg circle');
       if (!head) continue;
       if (isPending) {
         try { diagLedAnims.get(head)?.cancel(); } catch {}
         head.style.stroke = '#ef4444';
         head.style.fill = 'rgba(239, 68, 68, 0.35)';
+      } else if (isActive) {
+        head.style.stroke = '#22d3ee';
+        head.style.fill = '';
       } else {
         head.style.stroke = '';
         head.style.fill = '';
@@ -279,15 +274,15 @@ export function initDebugHud({ sparql, onEvent = null }) {
     for (const head of heads) {
       if (typeof head.animate !== 'function') continue;
       if (head.ownerSVGElement) head.ownerSVGElement.style.overflow = 'visible';
-      head.style.stroke = '';
+      const settleStroke = (autoDiagDir && diagDirHandle) ? '#22d3ee' : (getComputedStyle(head).color || 'rgb(180, 180, 180)');
+      head.style.stroke = (autoDiagDir && diagDirHandle) ? '#22d3ee' : '';
       head.style.fill = '';
-      const baseStroke = getComputedStyle(head).color || 'rgb(180, 180, 180)';
       try { diagLedAnims.get(head)?.cancel(); } catch {}
       const anim = head.animate([
         { stroke: bright, fill: fillPeak, filter: `drop-shadow(0 0 5px ${bright})`, offset: 0 },
         { stroke: '#06b6d4', fill: 'rgba(6, 182, 212, 0.3)', filter: 'drop-shadow(0 0 2px #22d3ee)', offset: 0.18 },
         { stroke: '#22d3ee', fill: 'rgba(34, 211, 238, 0.6)', filter: 'drop-shadow(0 0 4px #22d3ee)', offset: 0.32 },
-        { stroke: baseStroke, fill: 'rgba(34, 211, 238, 0)', filter: 'drop-shadow(0 0 0px rgba(34, 211, 238, 0))', offset: 1 },
+        { stroke: settleStroke, fill: 'rgba(34, 211, 238, 0)', filter: 'drop-shadow(0 0 0px rgba(34, 211, 238, 0))', offset: 1 },
       ], {
         duration: 900,
         easing: 'ease-out',
