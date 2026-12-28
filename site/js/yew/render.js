@@ -322,7 +322,7 @@ export function renderPropertySectionsHtml({
           const itemSup = `<sup class="id-sup"><a href="https://www.wikidata.org/wiki/${val.qid}" target="_blank" rel="noopener">${val.qid}</a><span class="sqid-link">·<a href="https://sqid.toolforge.org/#/view?id=${val.qid}" target="_blank" rel="noopener">sqid</a></span></sup>`;
           const itemSlug = buildEntitySlug(itemLabel) || '';
           const itemHref = formatEntityPath(val.qid, { slug: itemSlug });
-          cellContent += `<a href="${escHtml(itemHref)}">${escHtml(itemLabel)}</a>${itemSup}, `;
+          cellContent += `<a href="${escHtml(itemHref)}" rel="nofollow">${escHtml(itemLabel)}</a>${itemSup}, `;
           plainParts.push(itemLabel);
         } else {
           const disp = val.isHtml ? String(val.display || '') : escHtml(val.display || '');
