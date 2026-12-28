@@ -6,6 +6,27 @@
 
 document.addEventListener('DOMContentLoaded', () => {
   const VALID_SORTS = new Set(['votes', 'recent', 'oldest', 'title']);
+  const VALID_VIEWS = new Set(['cards', 'list']);
+  const VALID_SIZES = new Set(['s', 'm', 'l']);
+  const QUEUE_VIEW_KEY = 'ueue.queueView';
+  const QUEUE_SIZE_KEY = 'ueue.queueSize';
+
+  function readStoredView() {
+    try {
+      const v = (localStorage.getItem(QUEUE_VIEW_KEY) || '').toLowerCase();
+      return VALID_VIEWS.has(v) ? v : 'list';
+    } catch { return 'list'; }
+  }
+  function readStoredSize() {
+    try {
+      const s = (localStorage.getItem(QUEUE_SIZE_KEY) || '').toLowerCase();
+      return VALID_SIZES.has(s) ? s : 'm';
+    } catch { return 'm'; }
+  }
+  function saveStoredPref(key, val) {
+    try { localStorage.setItem(key, val); } catch {}
+  }
+
   function readSortFromUrl() {
     const raw = (new URLSearchParams(location.search || '').get('sort') || '').toLowerCase();
     return VALID_SORTS.has(raw) ? raw : 'votes';
@@ -23,6 +44,8 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   let currentSort = readSortFromUrl(); // 'votes' | 'recent' | 'oldest' | 'title'
+  let currentView = readStoredView();  // 'list' | 'cards' (localStorage only, never URL)
+  let currentSize = readStoredSize();  // 's' | 'm' | 'l' (localStorage only, never URL)
   let currentFilter = '';
   let lastRenderToken = 0;
   let lastDataSignature = '';
@@ -390,14 +413,15 @@ document.addEventListener('DOMContentLoaded', () => {
     const unconsumed = sortItems(filtered.filter(it => it.consumedCount === 0), currentSort);
     const consumed = sortItems(filtered.filter(it => it.consumedCount > 0), currentSort);
 
+    const listViewClasses = `queue-item-list queue-view-${currentView} queue-size-${currentSize}`;
     const unconsumedHtml = unconsumed.length > 0
-      ? `<div class="queue-item-list">${unconsumed.map(it => renderItemRow(it, bucket, writable, myLogin)).join('')}</div>`
+      ? `<div class="${listViewClasses}">${unconsumed.map(it => renderItemRow(it, bucket, writable, myLogin)).join('')}</div>`
       : `<p class="small-id">${currentFilter ? 'No matching unconsumed items.' : 'All caught up — no unconsumed items in this queue!'}</p>`;
 
     const consumedHtml = consumed.length > 0
       ? `<details class="queue-consumed-section">
            <summary class="small-id" style="cursor:pointer;padding:0.5rem 0;">Completed / Consumed (${consumed.length})</summary>
-           <div class="queue-item-list">${consumed.map(it => renderItemRow(it, bucket, writable, myLogin)).join('')}</div>
+           <div class="${listViewClasses}">${consumed.map(it => renderItemRow(it, bucket, writable, myLogin)).join('')}</div>
          </details>`
       : '';
 
@@ -408,6 +432,21 @@ document.addEventListener('DOMContentLoaded', () => {
       ['title', 'A–Z'],
     ].map(([k, lbl]) =>
       `<button type="button" class="repo-filter-btn${currentSort === k ? ' active' : ''}" data-queue-sort="${k}">${lbl}</button>`
+    ).join('');
+
+    const viewBtns = [
+      ['cards', 'Cards'],
+      ['list', 'List'],
+    ].map(([v, lbl]) =>
+      `<button type="button" class="repo-filter-btn${currentView === v ? ' active' : ''}" data-queue-view="${v}">${lbl}</button>`
+    ).join('');
+
+    const sizeBtns = [
+      ['s', 'S'],
+      ['m', 'M'],
+      ['l', 'L'],
+    ].map(([s, lbl]) =>
+      `<button type="button" class="repo-filter-btn${currentSize === s ? ' active' : ''}" data-queue-size="${s}" title="${lbl} cards">${lbl}</button>`
     ).join('');
 
     display.innerHTML = `
@@ -433,11 +472,50 @@ document.addEventListener('DOMContentLoaded', () => {
 
       <div class="queue-controls">
         <div class="queue-sort-group">${sortBtns}</div>
+        <div class="queue-view-controls">
+          <div class="queue-view-group">${viewBtns}</div>
+          <div class="queue-size-group" style="${currentView === 'cards' ? '' : 'display:none;'}">${sizeBtns}</div>
+        </div>
         <input type="search" id="queueFilterInput" class="queue-filter-input" placeholder="Filter queue…" value="${escapeHtml(currentFilter)}">
       </div>
 
       ${unconsumedHtml}
       ${consumedHtml}`;
+
+    function applyQueueViewClasses() {
+      display.querySelectorAll('.queue-item-list').forEach((el) => {
+        el.classList.remove('queue-view-cards', 'queue-view-list', 'queue-size-s', 'queue-size-m', 'queue-size-l');
+        el.classList.add(`queue-view-${currentView}`, `queue-size-${currentSize}`);
+      });
+      display.querySelectorAll('[data-queue-view]').forEach((b) => {
+        b.classList.toggle('active', b.getAttribute('data-queue-view') === currentView);
+      });
+      display.querySelectorAll('[data-queue-size]').forEach((b) => {
+        b.classList.toggle('active', b.getAttribute('data-queue-size') === currentSize);
+      });
+      const sizeGroup = display.querySelector('.queue-size-group');
+      if (sizeGroup) sizeGroup.style.display = currentView === 'cards' ? '' : 'none';
+    }
+
+    display.querySelectorAll('[data-queue-view]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const v = btn.getAttribute('data-queue-view');
+        if (!VALID_VIEWS.has(v)) return;
+        currentView = v;
+        saveStoredPref(QUEUE_VIEW_KEY, currentView);
+        applyQueueViewClasses();
+      });
+    });
+
+    display.querySelectorAll('[data-queue-size]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const s = btn.getAttribute('data-queue-size');
+        if (!VALID_SIZES.has(s)) return;
+        currentSize = s;
+        saveStoredPref(QUEUE_SIZE_KEY, currentSize);
+        applyQueueViewClasses();
+      });
+    });
 
     document.getElementById('copyQueueUrlBtn')?.addEventListener('click', () => {
       const url = `${location.origin}${buildQueueHref(bucket)}`;
