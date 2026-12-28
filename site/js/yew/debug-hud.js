@@ -208,16 +208,18 @@ export function initDebugHud({ sparql, onEvent = null }) {
     const heads = document.querySelectorAll('.nav-user-link svg circle');
     if (!heads.length) return;
     diagLedTick++;
-    const bright = diagLedTick % 2 === 0 ? '#4ade80' : '#22c55e';
-    const fillPeak = diagLedTick % 2 === 0 ? 'rgba(74, 222, 128, 0.92)' : 'rgba(34, 197, 94, 0.55)';
+    const bright = diagLedTick % 2 === 0 ? '#67e8f9' : '#22d3ee';
+    const fillPeak = diagLedTick % 2 === 0 ? 'rgba(103, 232, 249, 0.95)' : 'rgba(34, 211, 238, 0.65)';
     for (const head of heads) {
       if (typeof head.animate !== 'function') continue;
+      if (head.ownerSVGElement) head.ownerSVGElement.style.overflow = 'visible';
+      const baseStroke = getComputedStyle(head).color || 'rgb(180, 180, 180)';
       try { diagLedAnims.get(head)?.cancel(); } catch {}
       const anim = head.animate([
-        { stroke: bright, fill: fillPeak, filter: `drop-shadow(0 0 4px ${bright})`, offset: 0 },
-        { stroke: '#16a34a', fill: 'rgba(22, 163, 74, 0.25)', filter: 'drop-shadow(0 0 2px #22c55e)', offset: 0.18 },
-        { stroke: '#22c55e', fill: 'rgba(34, 197, 94, 0.5)', filter: 'drop-shadow(0 0 3px #22c55e)', offset: 0.32 },
-        { stroke: 'currentColor', fill: 'rgba(34, 197, 94, 0)', filter: 'drop-shadow(0 0 0px transparent)', offset: 1 },
+        { stroke: bright, fill: fillPeak, filter: `drop-shadow(0 0 5px ${bright})`, offset: 0 },
+        { stroke: '#06b6d4', fill: 'rgba(6, 182, 212, 0.3)', filter: 'drop-shadow(0 0 2px #22d3ee)', offset: 0.18 },
+        { stroke: '#22d3ee', fill: 'rgba(34, 211, 238, 0.6)', filter: 'drop-shadow(0 0 4px #22d3ee)', offset: 0.32 },
+        { stroke: baseStroke, fill: 'rgba(34, 211, 238, 0)', filter: 'drop-shadow(0 0 0px rgba(34, 211, 238, 0))', offset: 1 },
       ], {
         duration: 900,
         easing: 'ease-out',
