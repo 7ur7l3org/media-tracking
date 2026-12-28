@@ -188,18 +188,19 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
     const qid = entity.id || '_single';
     const det = getDeterministicCoverFromClaims(entity, { size: 'large' });
 
-    // SINGLE unified isomorphic cover resolver (direct + 2-hop parent inheritance)
+    // SINGLE unified isomorphic cover resolver:
+    // metahub/steam/archive/library > tvmaze/tvdb > wikipedia (*wiki) > commons > 2-hop parent
     if (transport) {
       const batch = await resolveCoversBatch(
         { [qid]: entity },
-        { transport, size: 'large', thumbWidth: 600, probeUrl: probeImageOk }
+        { transport, size: 'large', thumbWidth: 600, probeUrl: probeImageOk, tvdbProvider: tvdb, tvdbKey }
       ).catch(() => ({}));
       const base = batch[qid];
-      const bg = (det?.backgroundUrl && await probeImageOk(det.backgroundUrl)) ? det.backgroundUrl : null;
+      const bg = base?.backgroundUrl || ((det?.backgroundUrl && await probeImageOk(det.backgroundUrl)) ? det.backgroundUrl : null);
       if (base?.url) {
         return {
           thumbUrl: base.url,
-          fullUrl: (!base.inherited && base.source === det?.source && det?.fullUrl) ? det.fullUrl : base.url,
+          fullUrl: (!base.inherited && base.source === det?.source && det?.fullUrl) ? det.fullUrl : (base.fullUrl || base.url),
           backgroundUrl: bg,
           source: base.source,
           sourceUrl: (!base.inherited && base.source === det?.source ? det?.sourceUrl : base.sourceUrl) || undefined,
@@ -219,25 +220,6 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
           sourceUrl: det?.sourceUrl || undefined,
         };
       }
-    }
-
-    // Optional TVMaze / user-keyed TVDB gap-fillers
-    if (transport) {
-      try {
-        const hit = await tvdb.fetchTvmazeArtwork(entity);
-        if (hit) return hit;
-      } catch {}
-    }
-    if (tvdbKey && transport) {
-      const synced = typeof window !== 'undefined' ? window.yew?.settingsSync?.getSyncedTvdbCover?.(entity.id) : null;
-      if (synced) return synced;
-      try {
-        const hit = await tvdb.fetchTvdbArtwork(entity, tvdbKey);
-        if (hit) {
-          if (typeof window !== 'undefined') window.yew?.settingsSync?.recordTvdbCover?.(entity.id, hit);
-          return hit;
-        }
-      } catch {}
     }
 
     return null;
@@ -444,7 +426,7 @@ export async function resolvePublicCover(entity, { transport, probeUrl = null } 
  *   4. Wikimedia Commons P18 / P154 — 0 HTTP calls
  * Returns: { [qid]: { url, source } }
  */
-export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, coverCache = null, size = 'small', thumbWidth = 240, deadUrls = null, maxParentDepth = 2, probeUrl = null, _visited = null } = {}) {
+export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, coverCache = null, size = 'small', thumbWidth = 240, deadUrls = null, maxParentDepth = 2, probeUrl = null, tvdbProvider = null, tvdbKey = '', _visited = null } = {}) {
   const covers = {};
   const entries = Object.entries(entitiesByQid || {}).filter(([, e]) => e && e.missing === undefined);
   if (!entries.length) return covers;
@@ -590,9 +572,13 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
     }
   }
 
-  // Assemble final { url, source } via the SINGLE shared pickCoverCandidates()
-  // Run probeUrl checks in parallel across the batch so Home (N=50) and Entity (N=1) share
-  // the exact same fast probe-and-inherit path.
+  // Assemble final { url, source } in exact priority order:
+  //   1. Deterministic (Steam / Metahub / CoverArtArchive / OpenLibrary)
+  //   2. TVmaze (public, keyless) / user-keyed TVDB (when enabled)
+  //   3. Wikipedia pageimages (enwiki / alphabetical *wiki)
+  //   4. Wikimedia Commons (P18 / P154)
+  const tvProvider = tvdbProvider || (transport ? createTvdbCoverProvider({ transport }) : null);
+  const entByQid = new Map(remaining);
   const candEntries = remaining.map(([qid, ent]) => [
     qid,
     pickCoverCandidates({
@@ -605,27 +591,62 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
     }),
   ]);
 
-  if (probeUrl) {
-    await Promise.all(candEntries.map(async ([qid, cands]) => {
-      for (const cand of cands) {
-        if (!cand.url) continue;
-        // Wikipedia pageimages URLs come directly from Wikipedia's live API; only HEAD-probe
-        // deterministic/Commons URLs so every call (1 QID or 50 QIDs) behaves identically.
-        const isWikiApiUrl = String(cand.source || '').endsWith('wiki');
-        const ok = isWikiApiUrl ? true : await probeUrl(cand.url);
-        if (ok) {
-          covers[qid] = { url: cand.url, source: cand.source };
-          return;
-        }
+  const tryTvmazeOrTvdb = async (qid, ent) => {
+    if (!tvProvider || !ent) return null;
+    try {
+      const m = await tvProvider.fetchTvmazeArtwork(ent);
+      if (m?.thumbUrl && !(deadUrls && deadUrls.has(m.thumbUrl))) {
+        return { url: m.thumbUrl, fullUrl: m.fullUrl || m.thumbUrl, backgroundUrl: m.backgroundUrl || null, source: m.source };
       }
-    }));
-  } else {
-    for (const [qid, cands] of candEntries) {
-      if (cands[0]?.url) {
-        covers[qid] = { url: cands[0].url, source: cands[0].source };
+    } catch {}
+    if (tvdbKey) {
+      const synced = typeof window !== 'undefined' ? window.yew?.settingsSync?.getSyncedTvdbCover?.(qid) : null;
+      if (synced?.thumbUrl && !(deadUrls && deadUrls.has(synced.thumbUrl))) {
+        return { url: synced.thumbUrl, fullUrl: synced.fullUrl || synced.thumbUrl, backgroundUrl: synced.backgroundUrl || null, source: synced.source };
+      }
+      try {
+        const t = await tvProvider.fetchTvdbArtwork(ent, tvdbKey);
+        if (t?.thumbUrl && !(deadUrls && deadUrls.has(t.thumbUrl))) {
+          if (typeof window !== 'undefined') window.yew?.settingsSync?.recordTvdbCover?.(qid, t);
+          return { url: t.thumbUrl, fullUrl: t.fullUrl || t.thumbUrl, backgroundUrl: t.backgroundUrl || null, source: t.source };
+        }
+      } catch {}
+    }
+    return null;
+  };
+
+  await Promise.all(candEntries.map(async ([qid, cands]) => {
+    const detCands = cands.filter(c => !String(c.source || '').endsWith('wiki') && c.source !== 'commons');
+    const wikiAndCommons = cands.filter(c => String(c.source || '').endsWith('wiki') || c.source === 'commons');
+
+    // Tier 1: Deterministic (Steam / Metahub / CAA / OpenLibrary)
+    for (const cand of detCands) {
+      if (!cand.url) continue;
+      const ok = probeUrl ? await probeUrl(cand.url) : true;
+      if (ok) {
+        covers[qid] = { url: cand.url, source: cand.source };
+        return;
       }
     }
-  }
+
+    // Tier 2: TVmaze / user-keyed TVDB (right before Wikipedia & Commons)
+    const tvHit = await tryTvmazeOrTvdb(qid, entByQid.get(qid));
+    if (tvHit?.url) {
+      covers[qid] = tvHit;
+      return;
+    }
+
+    // Tier 3 & 4: Wikipedia (*wiki) -> Commons
+    for (const cand of wikiAndCommons) {
+      if (!cand.url) continue;
+      const isWikiApiUrl = String(cand.source || '').endsWith('wiki');
+      const ok = (!probeUrl || isWikiApiUrl) ? true : await probeUrl(cand.url);
+      if (ok) {
+        covers[qid] = { url: cand.url, source: cand.source };
+        return;
+      }
+    }
+  }));
 
   // SINGLE parent walk (P4908 season -> P179 series -> P361 part of), up to maxParentDepth hops,
   // shared by Home, Search, and Entity pages (ZERO duplicate parent-walk code!).
@@ -667,6 +688,8 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
           thumbWidth,
           deadUrls,
           probeUrl,
+          tvdbProvider: tvProvider,
+          tvdbKey,
           maxParentDepth: maxParentDepth - 1,
           _visited: nextVisited,
         });
