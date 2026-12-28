@@ -267,17 +267,15 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
     const okToPaint = () => (typeof shouldContinue === 'function' ? shouldContinue() : true);
     let imgLoaded = 0;
     let imgErrored = 0;
-    let imgSlow = 0;
     let imgTotal = 0;
     const shortUrl = (u) => {
       try { const p = new URL(u); return `${p.host}${p.pathname.slice(0, 48)}`; } catch { return String(u || '').slice(0, 60); }
     };
     const updateSlot = (status = 'ok', extra = '') => {
-      const slowPart = imgSlow ? `, ${imgSlow} slow` : '';
       recordSlot({
         status,
         durationMs: Date.now() - tHydrate0,
-        detail: `${imgLoaded}/${imgTotal} imgs (${imgErrored} err${slowPart}) · ${unique.length} qids${extra ? ` · ${extra}` : ''}`,
+        detail: `${imgLoaded}/${imgTotal} imgs (${imgErrored} err) · ${unique.length} qids${extra ? ` · ${extra}` : ''}`,
       });
     };
 
@@ -298,8 +296,8 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
         img.addEventListener('load', () => {
           imgLoaded++;
           const dt = Date.now() - tImg0;
-          if (dt >= 500) imgSlow++;
-          if (imgLoaded + imgErrored >= imgTotal) updateSlot(imgErrored ? 'degraded' : 'ok');
+          if (dt >= 500) logOp(`COVERS img slow ${qid} ${shortUrl(url)} (${dt}ms, ${img.naturalWidth}x${img.naturalHeight})`);
+          updateSlot(imgLoaded + imgErrored >= imgTotal ? 'ok' : 'loading');
         }, { once: true });
         let reprocessed = false;
         img.addEventListener('error', async () => {
