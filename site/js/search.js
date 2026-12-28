@@ -312,7 +312,7 @@ function renderUnifiedSearchState(state) {
   }
 }
 
-function paintSearchThumb(qid, url, seq, upgrade = false, fallbackUrl = null) {
+function paintSearchThumb(qid, url, seq, upgrade = false) {
   if (seq !== searchSeq || !url) return;
   const el = document.querySelector(`#searchResults .search-thumb[data-thumb-qid="${qid}"]`);
   if (!el) return;
@@ -331,10 +331,6 @@ function paintSearchThumb(qid, url, seq, upgrade = false, fallbackUrl = null) {
   }, { once: true });
   img.addEventListener('error', () => {
     img.remove();
-    if (fallbackUrl && fallbackUrl !== url) {
-      paintSearchThumb(qid, fallbackUrl, seq, upgrade, null);
-      return;
-    }
     if (!el.querySelector('img')) el.classList.add('no-thumb');
   }, { once: true });
   img.src = url;
@@ -376,7 +372,7 @@ async function hydrateSearchThumbs(qids, claimsData, seq) {
         const covers = data?.covers || {};
         for (const q of missingEdge) {
           if (covers[q]?.url) {
-            paintSearchThumb(q, covers[q].url, seq, false, covers[q].fallbackUrl || null);
+            paintSearchThumb(q, covers[q].url, seq, false);
           } else {
             const el = document.querySelector(`#searchResults .search-thumb[data-thumb-qid="${q}"]`);
             if (el && !el.querySelector('img')) el.classList.add('no-thumb');

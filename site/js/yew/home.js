@@ -1043,7 +1043,6 @@ async function reconcileWarmCovers(rawSlice, items, { probeUrl, deadUrls, fetchJ
       if (cov?.inherited && cov?.url) {
         rawSlice.inheritedCovers[qid] = {
           url: cov.url,
-          ...(cov.fallbackUrl ? { fallbackUrl: cov.fallbackUrl } : {}),
           ...(cov.viaQid ? { viaQid: cov.viaQid } : {}),
         };
         mutated = true;
@@ -1105,11 +1104,8 @@ export async function fetchRecentlyReleased({
       const views30d = views30dMap[x.enTitle] || 0;
       let cov = pickCoverFromSources({ entity: e, wiki: wikiThumbs[x.enTitle] || altWikiThumbs[x.qid] || '', thumbWidth: 320, size: 'small', deadUrls });
       const inh = inheritedCovers[x.qid];
-      if (inh?.url) {
-        const inhUrl = (deadUrls && deadUrls.has(inh.url)) ? (inh.fallbackUrl && !deadUrls.has(inh.fallbackUrl) ? inh.fallbackUrl : '') : inh.url;
-        const inhFb = (inh.fallbackUrl && inh.fallbackUrl !== inhUrl && !(deadUrls && deadUrls.has(inh.fallbackUrl))) ? inh.fallbackUrl : '';
-        if (!cov.url && inhUrl) cov = { url: inhUrl, fallbackUrl: inhFb };
-        else if (cov.url && !cov.fallbackUrl && inhUrl && inhUrl !== cov.url) cov = { ...cov, fallbackUrl: inhUrl };
+      if (!cov.url && inh?.url && !(deadUrls && deadUrls.has(inh.url))) {
+        cov = { url: inh.url };
       }
       return {
         qid: x.qid,
@@ -1121,7 +1117,6 @@ export async function fetchRecentlyReleased({
         extent: extractExtentText(e),
         genres: x.genres,
         thumbUrl: cov.url,
-        fallbackThumbUrl: cov.fallbackUrl,
         views30d,
       };
     });
@@ -1252,15 +1247,13 @@ ORDER BY DESC(?maxDate) DESC(?item)`;
       if (inhSrc?.url) {
         inheritedCovers[qid] = {
           url: inhSrc.url,
-          ...(inhSrc.fallbackUrl ? { fallbackUrl: inhSrc.fallbackUrl } : {}),
           ...(inhSrc.viaQid ? { viaQid: inhSrc.viaQid } : {}),
         };
       }
       if (cov?.inherited) continue;
-      const wikiUrl = String(cov?.source || '').endsWith('wiki')
-        ? cov.url
-        : (String(cov?.fallbackSource || '').endsWith('wiki') ? cov.fallbackUrl : '');
-      if (wikiUrl) altWikiThumbs[qid] = wikiUrl;
+      if (cov?.url && String(cov.source || '').endsWith('wiki')) {
+        altWikiThumbs[qid] = cov.url;
+      }
     }
 
     const rawSlice = {
@@ -1494,11 +1487,8 @@ export async function fetchWikipediaTrending({
       const e = ents[item.qid] || {};
       let cov = pickCoverFromSources({ entity: e, wiki: item.enWikiThumb || item.thumbUrl || altWikiThumbs[item.qid] || '', thumbWidth: 320, size: 'small', deadUrls });
       const inh = inheritedCovers[item.qid];
-      if (inh?.url) {
-        const inhUrl = (deadUrls && deadUrls.has(inh.url)) ? (inh.fallbackUrl && !deadUrls.has(inh.fallbackUrl) ? inh.fallbackUrl : '') : inh.url;
-        const inhFb = (inh.fallbackUrl && inh.fallbackUrl !== inhUrl && !(deadUrls && deadUrls.has(inh.fallbackUrl))) ? inh.fallbackUrl : '';
-        if (!cov.url && inhUrl) cov = { url: inhUrl, fallbackUrl: inhFb };
-        else if (cov.url && !cov.fallbackUrl && inhUrl && inhUrl !== cov.url) cov = { ...cov, fallbackUrl: inhUrl };
+      if (!cov.url && inh?.url && !(deadUrls && deadUrls.has(inh.url))) {
+        cov = { url: inh.url };
       }
       return {
         ...item,
@@ -1506,7 +1496,6 @@ export async function fetchWikipediaTrending({
         extent: extractExtentText(e),
         releaseDate: extractReleaseIso(e),
         thumbUrl: cov.url,
-        fallbackThumbUrl: cov.fallbackUrl,
       };
     });
     return {
@@ -1677,15 +1666,13 @@ SELECT DISTINCT ?item ?p31Label ?gLabel ?isExcl WHERE {
       if (inhSrc?.url) {
         inheritedCovers[qid] = {
           url: inhSrc.url,
-          ...(inhSrc.fallbackUrl ? { fallbackUrl: inhSrc.fallbackUrl } : {}),
           ...(inhSrc.viaQid ? { viaQid: inhSrc.viaQid } : {}),
         };
       }
       if (cov?.inherited) continue;
-      const wikiUrl = String(cov?.source || '').endsWith('wiki')
-        ? cov.url
-        : (String(cov?.fallbackSource || '').endsWith('wiki') ? cov.fallbackUrl : '');
-      if (wikiUrl) altWikiThumbs[qid] = wikiUrl;
+      if (cov?.url && String(cov.source || '').endsWith('wiki')) {
+        altWikiThumbs[qid] = cov.url;
+      }
     }
 
     const rawSlice = {
@@ -1914,7 +1901,6 @@ SELECT DISTINCT ?item ?p31 ?p31Label WHERE {
         genres: [],
         timestamp: tsByQid.get(qid) || '',
         thumbUrl: cov?.url || '',
-        fallbackThumbUrl: cov?.fallbackUrl || '',
         path: formatEntityPath(qid, { slug: buildEntitySlug(label, year) }),
       };
     };
@@ -2019,14 +2005,9 @@ export function renderHomeCardHtml(item, { badgeText = '', badgeSubText = '', sc
         ${item.description ? `<span class="home-typo-desc">${escHtml(item.description)}</span>` : ''}
       </div>`;
   const recDead = `(window.__ueueDeadImgs=window.__ueueDeadImgs||[]).push(this.currentSrc||this.src);`;
-  const onErr = item.fallbackThumbUrl
-    ? `${recDead}if(this.dataset.fb){this.src=this.dataset.fb;delete this.dataset.fb;}else{var p=this.previousElementSibling;this.remove();if(p)p.style.display='';}`
-    : `${recDead}var p=this.previousElementSibling;this.remove();if(p)p.style.display='';`;
-  const fbAttr = item.fallbackThumbUrl
-    ? ` data-fb="${escHtml(item.fallbackThumbUrl)}" onerror="${onErr}"`
-    : ` onerror="${onErr}"`;
+  const onErr = `${recDead}var p=this.previousElementSibling;this.remove();if(p)p.style.display='';`;
   const posterInner = item.thumbUrl
-    ? `${typoCoverHtml(true)}<img src="${escHtml(item.thumbUrl)}" alt="" loading="eager"${fbAttr}>`
+    ? `${typoCoverHtml(true)}<img src="${escHtml(item.thumbUrl)}" alt="" loading="eager" onerror="${onErr}">`
     : typoCoverHtml(false);
 
   const viewAttrs = item.views

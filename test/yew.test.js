@@ -469,6 +469,7 @@ Deno.test('architecture guard: page scripts in site/js/*.js must never bypass co
     { re: /\bresolveCoversBatch\b/, why: 'call yew.coverArt.hydrateCoverSlots() instead of resolveCoversBatch directly' },
     { re: /\/api\/yew\/covers\b/, why: 'call yew.coverArt.hydrateCoverSlots() instead of fetching /api/yew/covers directly' },
     { re: /covers\.openlibrary\.org|live\.metahub\.space|coverartarchive\.org/, why: 'cover provider URLs belong exclusively in site/js/yew/cover-art.js' },
+    { re: /\bfallbackUrl\b|\bfallbackThumbUrl\b/, why: 'no fallbackUrl logic — single resolved cover URL per QID' },
   ];
   const violations = [];
   for await (const entry of Deno.readDir(new URL('../site/js', import.meta.url))) {

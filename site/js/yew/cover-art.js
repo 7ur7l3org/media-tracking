@@ -31,8 +31,9 @@ function firstStringClaim(entity, pid) {
 /**
  * SINGLE authoritative cover-priority selector used by Entity pages, Search (/api/yew/covers), and Home (home.js).
  * Priority: Deterministic (Metahub/Steam/CAA/OL) -> Wikipedia (enwiki / *wiki) -> Commons (P18/P154).
+ * Returns the ordered live candidates list (and top { url, source }).
  */
-export function pickCoverFromSources({ entity, wiki = null, det = undefined, thumbWidth = 320, size = 'small', deadUrls = null } = {}) {
+export function pickCoverCandidates({ entity, wiki = null, det = undefined, thumbWidth = 320, size = 'small', deadUrls = null } = {}) {
   const isDead = (u) => Boolean(u && deadUrls?.has?.(u));
   const resolvedDet = det !== undefined ? det : getDeterministicCoverFromClaims(entity, { size });
   const p18 = firstStringClaim(entity, 'P18') || firstStringClaim(entity, 'P154');
@@ -40,35 +41,22 @@ export function pickCoverFromSources({ entity, wiki = null, det = undefined, thu
   const wikiUrl = typeof wiki === 'string' ? wiki : (wiki?.url || wiki?.thumbUrl || '');
   const wikiSource = typeof wiki === 'string' ? 'wiki' : (wiki?.source || 'wiki');
 
-  const detUrl = (resolvedDet?.thumbUrl && !isDead(resolvedDet.thumbUrl)) ? resolvedDet.thumbUrl : '';
-  const liveWikiUrl = (wikiUrl && !isDead(wikiUrl)) ? wikiUrl : '';
-  const liveCommonsUrl = (commonsUrl && !isDead(commonsUrl)) ? commonsUrl : '';
+  const out = [];
+  if (resolvedDet?.thumbUrl && !isDead(resolvedDet.thumbUrl)) {
+    out.push({ url: resolvedDet.thumbUrl, source: resolvedDet.source });
+  }
+  if (wikiUrl && !isDead(wikiUrl)) {
+    out.push({ url: wikiUrl, source: wikiSource });
+  }
+  if (commonsUrl && !isDead(commonsUrl)) {
+    out.push({ url: commonsUrl, source: 'commons' });
+  }
+  return out;
+}
 
-  if (detUrl) {
-    return {
-      url: detUrl,
-      fallbackUrl: liveWikiUrl || liveCommonsUrl || '',
-      fallbackSource: liveWikiUrl ? wikiSource : (liveCommonsUrl ? 'commons' : ''),
-      source: resolvedDet.source,
-    };
-  }
-  if (liveWikiUrl) {
-    return {
-      url: liveWikiUrl,
-      fallbackUrl: liveCommonsUrl || '',
-      fallbackSource: liveCommonsUrl ? 'commons' : '',
-      source: wikiSource,
-    };
-  }
-  if (liveCommonsUrl) {
-    return {
-      url: liveCommonsUrl,
-      fallbackUrl: '',
-      fallbackSource: '',
-      source: 'commons',
-    };
-  }
-  return { url: '', fallbackUrl: '', fallbackSource: '', source: '' };
+export function pickCoverFromSources(opts = {}) {
+  const cands = pickCoverCandidates(opts);
+  return cands[0] || { url: '', source: '' };
 }
 
 /**
@@ -381,7 +369,7 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
     for (const k of keys) {
       const hit = await cache.get(k);
       const url = hit?.data?.thumbUrl || hit?.data?.fullUrl || hit?.data?.backgroundUrl;
-      if (url) return { url, fallbackUrl: hit?.data?.fallbackUrl || '', isTvdb: k.includes(':tvdb:') };
+      if (url) return { url, isTvdb: k.includes(':tvdb:') };
     }
     return null;
   }
@@ -412,16 +400,15 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
     return null;
   }
 
-  const memCovers = new Map(); // qid -> { url, fallbackUrl }
+  const memCovers = new Map(); // qid -> { url }
 
   function cacheResolvedCover(qid, c) {
     if (!qid || !c?.url) return;
-    memCovers.set(qid, { url: c.url, fallbackUrl: c.fallbackUrl || '' });
+    memCovers.set(qid, { url: c.url });
     if (!cache) return;
     cache.set(`${COVER_CACHE_PREFIX}${qid}`, {
       thumbUrl: c.url,
       fullUrl: c.url,
-      fallbackUrl: c.fallbackUrl || '',
       source: c.source || 'public',
     }).catch(() => {});
   }
@@ -433,8 +420,7 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
   /**
    * Single canonical DOM cover hydrator for all list/grid pages (Queues, Consumptions, etc.).
    * Reads [data-cover-qid] slots, paints from memory/yewSwrCache first, then batches all
-   * remaining QIDs through /api/yew/covers (shared cover-probe:v1 KV cache + 2-hop inheritance),
-   * and handles both onerror and OpenLibrary 1x1 placeholder fallbackUrl swaps.
+   * remaining QIDs through /api/yew/covers (shared cover-probe:v1 KV cache + 2-hop inheritance).
    */
   async function hydrateCoverSlots(container, { shouldContinue = null } = {}) {
     if (!container || typeof document === 'undefined') return;
@@ -530,10 +516,10 @@ export async function resolvePublicCover(entity, { transport, probeUrl = null } 
  * Single batched public cover resolver shared by Search (/api/yew/covers) and Home (home.js).
  * Waterfall (zero per-item HTTP fan-out!):
  *   1. Deterministic claim URLs (Metahub P345, Steam P1733, CoverArtArchive P436, OpenLibrary P648/P212) — 0 HTTP calls
- *   2. Batched enwiki pageimages (up to 50 titles per call) — also serves as fallbackUrl for Tier 1
+ *   2. Batched enwiki pageimages (up to 50 titles per call)
  *   3. Batched other *wiki pageimages (grouped by language, parallel) for any items still missing art (e.g. zhwiki/jawiki)
  *   4. Wikimedia Commons P18 / P154 — 0 HTTP calls
- * Returns: { [qid]: { url, fallbackUrl?, source } }
+ * Returns: { [qid]: { url, source } }
  */
 export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, coverCache = null, size = 'small', thumbWidth = 240, deadUrls = null, maxParentDepth = 2, probeUrl = null, _visited = null } = {}) {
   const covers = {};
@@ -681,12 +667,12 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
     }
   }
 
-  // Assemble final { url, fallbackUrl, source } via the SINGLE shared pickCoverFromSources()
+  // Assemble final { url, source } via the SINGLE shared pickCoverCandidates()
   // Run probeUrl checks in parallel across the batch so Home (N=50) and Entity (N=1) share
   // the exact same fast probe-and-inherit path.
-  const pickedEntries = remaining.map(([qid, ent]) => [
+  const candEntries = remaining.map(([qid, ent]) => [
     qid,
-    pickCoverFromSources({
+    pickCoverCandidates({
       entity: ent,
       wiki: wikiThumbByQid.get(qid) || null,
       det: detByQid.get(qid) || null,
@@ -697,40 +683,23 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
   ]);
 
   if (probeUrl) {
-    await Promise.all(pickedEntries.map(async ([qid, picked]) => {
-      if (!picked.url) return;
-      // Wikipedia pageimages URLs come directly from Wikipedia's live API; only HEAD-probe
-      // deterministic/Commons URLs (or single-entity mode) so we never waste subrequest budget.
-      const isWikiApiUrl = String(picked.source || '').endsWith('wiki');
-      const primaryOk = (isWikiApiUrl && remaining.length > 1) ? true : await probeUrl(picked.url);
-      if (primaryOk) {
-        covers[qid] = {
-          url: picked.url,
-          fallbackUrl: picked.fallbackUrl || undefined,
-          fallbackSource: picked.fallbackSource || undefined,
-          source: picked.source,
-          sourceUrl: picked.sourceUrl || undefined,
-        };
-      } else if (picked.fallbackUrl) {
-        const fbIsWiki = String(picked.fallbackSource || '').endsWith('wiki');
-        if ((fbIsWiki && remaining.length > 1) || await probeUrl(picked.fallbackUrl)) {
-          covers[qid] = {
-            url: picked.fallbackUrl,
-            source: picked.fallbackSource || 'wiki',
-          };
+    await Promise.all(candEntries.map(async ([qid, cands]) => {
+      for (const cand of cands) {
+        if (!cand.url) continue;
+        // Wikipedia pageimages URLs come directly from Wikipedia's live API; only HEAD-probe
+        // deterministic/Commons URLs (or single-entity mode) so we never waste subrequest budget.
+        const isWikiApiUrl = String(cand.source || '').endsWith('wiki');
+        const ok = (isWikiApiUrl && remaining.length > 1) ? true : await probeUrl(cand.url);
+        if (ok) {
+          covers[qid] = { url: cand.url, source: cand.source };
+          return;
         }
       }
     }));
   } else {
-    for (const [qid, picked] of pickedEntries) {
-      if (picked.url) {
-        covers[qid] = {
-          url: picked.url,
-          fallbackUrl: picked.fallbackUrl || undefined,
-          fallbackSource: picked.fallbackSource || undefined,
-          source: picked.source,
-          sourceUrl: picked.sourceUrl || undefined,
-        };
+    for (const [qid, cands] of candEntries) {
+      if (cands[0]?.url) {
+        covers[qid] = { url: cands[0].url, source: cands[0].source };
       }
     }
   }
@@ -800,8 +769,6 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
               const baseSource = String(pc.source || '').replace(/\s*\(via [^)]+\)/i, '');
               covers[qid] = {
                 url: pc.url,
-                fallbackUrl: pc.fallbackUrl || undefined,
-                fallbackSource: pc.fallbackSource || undefined,
                 source: `${baseSource} (via ${relLabel} ${viaQid})`,
                 sourceUrl: pc.sourceUrl || undefined,
                 viaDepth: hopDepth,
