@@ -10,45 +10,23 @@ document.addEventListener('DOMContentLoaded', () => {
   const VALID_SIZES = new Set(['s', 'm', 'l']);
   const QUEUE_VIEW_KEY = 'ueue.queueView';
   const QUEUE_SIZE_KEY = 'ueue.queueSize';
-  const GENRE_CACHE_KEY = 'ueue.itemGenres.v1';
 
-  // In-memory + localStorage per-QID P136 genre cache + session ontology tree cache
+  // In-memory per-QID P136 genre map + session ontology tree (no localStorage persistence, no server cache of private QIDs)
   const itemGenresMap = new Map(); // qid -> string[] (direct P136 genre QIDs)
   const genreLabelsMap = new Map(); // genreQid -> string
   let genreOntologyNodes = null; // Array<[id, label, parentId, ...]>
   let genreOntologyPromise = null;
   let genreFetchInFlight = null;
 
-  (function loadGenreCache() {
-    try {
-      const raw = localStorage.getItem(GENRE_CACHE_KEY);
-      if (!raw) return;
-      const parsed = JSON.parse(raw);
-      if (parsed?.items && typeof parsed.items === 'object') {
-        for (const [k, v] of Object.entries(parsed.items)) {
-          if (Array.isArray(v)) itemGenresMap.set(k, v);
-        }
-      }
-      if (parsed?.labels && typeof parsed.labels === 'object') {
-        for (const [k, v] of Object.entries(parsed.labels)) {
-          if (typeof v === 'string' && v) genreLabelsMap.set(k, v);
-        }
-      }
-    } catch {}
-  })();
-
-  function saveGenreCache() {
-    try {
-      const itemsObj = {};
-      let count = 0;
-      for (const [k, v] of itemGenresMap.entries()) {
-        itemsObj[k] = v;
-        if (++count >= 5000) break;
-      }
-      const labelsObj = {};
-      for (const [k, v] of genreLabelsMap.entries()) labelsObj[k] = v;
-      localStorage.setItem(GENRE_CACHE_KEY, JSON.stringify({ items: itemsObj, labels: labelsObj }));
-    } catch {}
+  function slugifyQidParam(qid, label) {
+    const slug = String(label || '')
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 64);
+    return (slug && slug !== qid.toLowerCase()) ? `${slug}.${qid}` : qid;
   }
 
   async function ensureGenreOntology() {
@@ -117,7 +95,6 @@ document.addEventListener('DOMContentLoaded', () => {
     for (const [qid, set] of foundByItem.entries()) {
       itemGenresMap.set(qid, Array.from(set));
     }
-    saveGenreCache();
     const dt = Date.now() - t0;
     window.yew?.debug?.logOp?.(`GENRES fetched ${missing.length} qids (${chunks.length} batch) in ${dt}ms`);
     window.yew?.debug?.recordSlot?.('genres', { status: 'ok', durationMs: dt, detail: `${missing.length} qids` });
@@ -191,11 +168,13 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function readGenresFromUrl() {
-    const raw = new URLSearchParams(location.search || '').get('genre') || '';
+    const sp = new URLSearchParams(location.search || '');
     const out = new Set();
-    for (const part of raw.split(',')) {
-      const q = part.trim().toUpperCase();
-      if (/^Q\d+$/.test(q)) out.add(q);
+    for (const raw of sp.getAll('genre')) {
+      for (const part of raw.split(',')) {
+        const m = part.trim().match(/(?:^|\.)(Q\d+)$/i);
+        if (m) out.add(m[1].toUpperCase());
+      }
     }
     return out;
   }
@@ -203,12 +182,31 @@ document.addEventListener('DOMContentLoaded', () => {
   function syncGenresToUrl(genreSet) {
     try {
       const u = new URL(location.href);
+      u.searchParams.delete('genre');
       const list = Array.from(genreSet).sort();
-      if (list.length > 0) u.searchParams.set('genre', list.join(','));
-      else u.searchParams.delete('genre');
+      for (const qid of list) {
+        u.searchParams.append('genre', slugifyQidParam(qid, genreLabelsMap.get(qid) || ''));
+      }
       const next = `${u.pathname}${u.search}${u.hash}`;
       if (next !== `${location.pathname}${location.search}${location.hash}`) {
         history.pushState(null, '', next);
+      }
+    } catch {}
+  }
+
+  function readFilterFromUrl() {
+    return (new URLSearchParams(location.search || '').get('q') || '').trim();
+  }
+
+  function syncFilterToUrl(q) {
+    try {
+      const u = new URL(location.href);
+      const clean = String(q || '').trim();
+      if (clean) u.searchParams.set('q', clean);
+      else u.searchParams.delete('q');
+      const next = `${u.pathname}${u.search}${u.hash}`;
+      if (next !== `${location.pathname}${location.search}${location.hash}`) {
+        history.replaceState(null, '', next);
       }
     } catch {}
   }
@@ -269,7 +267,7 @@ document.addEventListener('DOMContentLoaded', () => {
   let genreDetailsOpen = false;
   let expandedGenreNodes = new Set();
   let genreSearchText = '';
-  let currentFilter = '';
+  let currentFilter = readFilterFromUrl();
   let lastRenderToken = 0;
   let lastDataSignature = '';
 
@@ -679,46 +677,88 @@ document.addEventListener('DOMContentLoaded', () => {
       });
     }
 
-    let filtered = filterItems(bucket.items, currentFilter);
-    if (currentGenres.size > 0) {
-      filtered = filtered.filter((it) => {
-        const gSet = genreTree.itemAllGenres.get(it.qid);
-        if (!gSet || gSet.size === 0) return false;
-        for (const sel of currentGenres) {
-          if (gSet.has(sel)) return true;
-        }
-        return false;
+    // Auto-expand ancestors of any genres pre-selected via URL
+    for (const sel of currentGenres) {
+      let cur = genreTree.byId.get(sel)?.parentId || '';
+      const seen = new Set();
+      while (cur && !seen.has(cur)) {
+        seen.add(cur);
+        expandedGenreNodes.add(cur);
+        cur = genreTree.byId.get(cur)?.parentId || '';
+      }
+    }
+
+    function buildActiveGenreNote() {
+      const activeLabels = Array.from(currentGenres).map(g => genreTree.byId.get(g)?.label || genreLabelsMap.get(g) || g);
+      return activeLabels.length
+        ? ` · ${activeLabels.length <= 3 ? activeLabels.join(', ') : `${activeLabels.slice(0, 3).join(', ')} +${activeLabels.length - 3}`}`
+        : '';
+    }
+
+    function buildItemsHtml() {
+      let filtered = filterItems(bucket.items, currentFilter);
+      if (currentGenres.size > 0) {
+        filtered = filtered.filter((it) => {
+          const gSet = genreTree.itemAllGenres.get(it.qid);
+          if (!gSet || gSet.size === 0) return false;
+          for (const sel of currentGenres) {
+            if (gSet.has(sel)) return true;
+          }
+          return false;
+        });
+      }
+      const unconsumed = sortItems(filtered.filter(it => it.consumedCount === 0), currentSort);
+      const consumed = sortItems(filtered.filter(it => it.consumedCount > 0), currentSort);
+      const listViewClasses = `queue-item-list queue-view-${currentView} queue-size-${currentSize}`;
+      const unconsumedHtml = unconsumed.length > 0
+        ? `<div class="${listViewClasses}">${unconsumed.map(it => renderItemRow(it, bucket, writable, myLogin)).join('')}</div>`
+        : `<p class="small-id">${(currentFilter || currentGenres.size > 0) ? 'No matching unconsumed items.' : 'All caught up — no unconsumed items in this queue!'}</p>`;
+      const consumedHtml = consumed.length > 0
+        ? `<details class="queue-consumed-section">
+             <summary class="small-id" style="cursor:pointer;padding:0.5rem 0;">Completed / Consumed (${consumed.length})</summary>
+             <div class="${listViewClasses}">${consumed.map(it => renderItemRow(it, bucket, writable, myLogin)).join('')}</div>
+           </details>`
+        : '';
+      return `${unconsumedHtml}${consumedHtml}`;
+    }
+
+    function bindItemActions(scopeEl) {
+      scopeEl.querySelectorAll('.queue-act-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const act = btn.getAttribute('data-act');
+          const qid = btn.getAttribute('data-qid');
+          if (!qid) return;
+          btn.disabled = true;
+          try {
+            if (act === 'vote' && typeof window.addNewQueueVote === 'function') {
+              await window.addNewQueueVote(qid, bucket.queueName, '', bucket.repoSlug);
+            } else if (act === 'consume' && typeof window.addNewConsumption === 'function') {
+              await window.addNewConsumption(qid, '', bucket.repoSlug);
+            }
+          } catch (err) {
+            console.error('Queue quick action failed:', err);
+            btn.disabled = false;
+          }
+        });
       });
     }
-    const unconsumed = sortItems(filtered.filter(it => it.consumedCount === 0), currentSort);
-    const consumed = sortItems(filtered.filter(it => it.consumedCount > 0), currentSort);
+
+    function refreshItemsInPlace() {
+      const wrap = document.getElementById('queueItemsWrap');
+      if (!wrap) return;
+      const tok = ++lastRenderToken;
+      wrap.innerHTML = buildItemsHtml();
+      bindItemActions(wrap);
+      hydrateCovers(wrap, tok);
+      const noteEl = display.querySelector('#queueGenreDetails .home-facets-active-note');
+      if (noteEl) noteEl.textContent = buildActiveGenreNote();
+    }
 
     // Exact homepage-style collapsible ontology filter tree, pruned strictly to genres in this queue
-    const activeLabels = Array.from(currentGenres).map(g => genreTree.byId.get(g)?.label || genreLabelsMap.get(g) || g);
-    const activeNote = activeLabels.length
-      ? ` · ${activeLabels.length <= 3 ? activeLabels.join(', ') : `${activeLabels.slice(0, 3).join(', ')} +${activeLabels.length - 3}`}`
-      : '';
+    const activeNote = buildActiveGenreNote();
 
     let genreBarHtml = '';
     if (genreTree.roots.length > 0) {
-      const q = genreSearchText.trim().toLowerCase();
-      const searchHits = q
-        ? Array.from(genreTree.byId.values())
-            .filter(n => n.label.toLowerCase().includes(q) || n.id.toLowerCase() === q)
-            .sort((a, b) => (b.count - a.count) || a.label.localeCompare(b.label))
-            .slice(0, 25)
-        : [];
-      const searchResultsHtml = q
-        ? (searchHits.length > 0
-            ? searchHits.map((n) => {
-                const parentLbl = n.parentId && genreTree.byId.get(n.parentId)?.label;
-                const crumb = parentLbl ? `${parentLbl} › ` : '';
-                const subTxt = n.children.length ? ` · ${n.children.length} sub` : '';
-                return `<button type="button" class="home-ont-pick" data-genre-pick="${escapeHtml(n.id)}"><strong>${escapeHtml(n.label)}</strong> <span class="home-ont-tot">${n.count}</span> <span class="small-id">${escapeHtml(crumb)}${escapeHtml(n.id)}${escapeHtml(subTxt)}</span></button>`;
-              }).join('')
-            : `<div class="small-id" style="padding:0.35rem 0.5rem;">No matching genres in this queue.</div>`)
-        : '';
-
       genreBarHtml = `
         <div class="home-ont-filters-wrap" style="margin:0.35rem 0 0.85rem;">
           <details class="home-facets-details" id="queueGenreDetails"${genreDetailsOpen ? ' open' : ''}>
@@ -729,13 +769,13 @@ document.addEventListener('DOMContentLoaded', () => {
             <div class="home-facets-form">
               <div class="home-ont-search-row">
                 <input type="text" id="queueGenreSearch" class="home-ont-search-input" placeholder="Search genres in this queue (e.g. horror, comedy, Q200092)…" value="${escapeHtml(genreSearchText)}" autocomplete="off">
-                <div class="home-ont-search-results" id="queueGenreResults"${q ? '' : ' hidden'}>${searchResultsHtml}</div>
+                <div class="home-ont-search-results" id="queueGenreResults" hidden></div>
               </div>
               <div class="home-facets-actions">
                 <span class="small-id">0 checked = all · tap row to expand · ${genreTree.roots.length} roots (${genreTree.byId.size} total)</span>
                 <button type="button" class="home-facet-action-btn" data-genre-clear="1">clear</button>
               </div>
-              <div class="home-ont-tree">${renderGenreTreeRows(genreTree.roots)}</div>
+              <div class="home-ont-tree" id="queueGenreTree">${renderGenreTreeRows(genreTree.roots)}</div>
             </div>
           </details>
         </div>`;
@@ -750,18 +790,6 @@ document.addEventListener('DOMContentLoaded', () => {
           </details>
         </div>`;
     }
-
-    const listViewClasses = `queue-item-list queue-view-${currentView} queue-size-${currentSize}`;
-    const unconsumedHtml = unconsumed.length > 0
-      ? `<div class="${listViewClasses}">${unconsumed.map(it => renderItemRow(it, bucket, writable, myLogin)).join('')}</div>`
-      : `<p class="small-id">${currentFilter ? 'No matching unconsumed items.' : 'All caught up — no unconsumed items in this queue!'}</p>`;
-
-    const consumedHtml = consumed.length > 0
-      ? `<details class="queue-consumed-section">
-           <summary class="small-id" style="cursor:pointer;padding:0.5rem 0;">Completed / Consumed (${consumed.length})</summary>
-           <div class="${listViewClasses}">${consumed.map(it => renderItemRow(it, bucket, writable, myLogin)).join('')}</div>
-         </details>`
-      : '';
 
     const sortBtns = [
       ['votes', 'Most votes'],
@@ -815,8 +843,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
       ${genreBarHtml}
 
-      ${unconsumedHtml}
-      ${consumedHtml}`;
+      <div id="queueItemsWrap">${buildItemsHtml()}</div>`;
 
     const genreDetailsEl = document.getElementById('queueGenreDetails');
     if (genreDetailsEl) {
@@ -825,75 +852,133 @@ document.addEventListener('DOMContentLoaded', () => {
       });
     }
 
-    display.querySelectorAll('[data-genre-check]').forEach((cb) => {
-      cb.addEventListener('change', () => {
+    const treeEl = document.getElementById('queueGenreTree');
+    function toggleExpandNodeInPlace(gid) {
+      if (!treeEl || !gid) return;
+      const node = genreTree.byId.get(gid);
+      if (!node || node.children.length === 0) return;
+      const row = treeEl.querySelector(`[data-ont-node="${gid}"]`);
+      if (!row) return;
+      const expBtn = row.querySelector(`:scope > .home-ont-row-head > [data-genre-exp="${gid}"]`);
+      const kidsEl = row.querySelector(':scope > .home-ont-kids');
+      if (!kidsEl) return;
+      const willOpen = !expandedGenreNodes.has(gid);
+      if (willOpen) {
+        expandedGenreNodes.add(gid);
+        if (!kidsEl.innerHTML.trim()) kidsEl.innerHTML = renderGenreTreeRows(node.children);
+        kidsEl.hidden = false;
+        if (expBtn) {
+          expBtn.classList.add('is-open');
+          expBtn.textContent = `▾ ${node.children.length}`;
+        }
+      } else {
+        expandedGenreNodes.delete(gid);
+        kidsEl.hidden = true;
+        if (expBtn) {
+          expBtn.classList.remove('is-open');
+          expBtn.textContent = `▸ ${node.children.length}`;
+        }
+      }
+    }
+
+    if (treeEl) {
+      treeEl.addEventListener('change', (e) => {
+        const cb = e.target.closest('input[data-genre-check]');
+        if (!cb) return;
         const gid = cb.getAttribute('data-genre-check');
         if (!gid) return;
         if (cb.checked) currentGenres.add(gid);
         else currentGenres.delete(gid);
         syncGenresToUrl(currentGenres);
-        renderSingleQueue(display, bucket, ++lastRenderToken);
+        refreshItemsInPlace();
       });
-    });
 
-    display.querySelectorAll('[data-genre-exp]').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        const gid = btn.getAttribute('data-genre-exp');
-        if (!gid) return;
-        if (expandedGenreNodes.has(gid)) expandedGenreNodes.delete(gid);
-        else expandedGenreNodes.add(gid);
-        renderSingleQueue(display, bucket, ++lastRenderToken);
+      treeEl.addEventListener('click', (e) => {
+        const expBtn = e.target.closest('[data-genre-exp]');
+        if (expBtn) {
+          e.preventDefault();
+          e.stopPropagation();
+          toggleExpandNodeInPlace(expBtn.getAttribute('data-genre-exp'));
+          return;
+        }
+        const head = e.target.closest('.home-ont-row-head');
+        if (head && !e.target.closest('label, input, button')) {
+          const btn = head.querySelector('[data-genre-exp]');
+          if (btn) toggleExpandNodeInPlace(btn.getAttribute('data-genre-exp'));
+        }
       });
-    });
+    }
 
-    display.querySelectorAll('.home-ont-row-head').forEach((head) => {
-      head.addEventListener('click', (e) => {
-        if (e.target.closest('label, input, button')) return;
-        const expBtn = head.querySelector('[data-genre-exp]');
-        if (expBtn) expBtn.click();
+    const genreSearchInput = document.getElementById('queueGenreSearch');
+    const genreResultsEl = document.getElementById('queueGenreResults');
+    function updateGenreSearchDropdown() {
+      if (!genreResultsEl) return;
+      const q = genreSearchText.trim().toLowerCase();
+      if (!q) {
+        genreResultsEl.hidden = true;
+        genreResultsEl.innerHTML = '';
+        return;
+      }
+      const searchHits = Array.from(genreTree.byId.values())
+        .filter(n => n.label.toLowerCase().includes(q) || n.id.toLowerCase() === q)
+        .sort((a, b) => (b.count - a.count) || a.label.localeCompare(b.label))
+        .slice(0, 25);
+      genreResultsEl.innerHTML = searchHits.length > 0
+        ? searchHits.map((n) => {
+            const parentLbl = n.parentId && genreTree.byId.get(n.parentId)?.label;
+            const crumb = parentLbl ? `${parentLbl} › ` : '';
+            const subTxt = n.children.length ? ` · ${n.children.length} sub` : '';
+            return `<button type="button" class="home-ont-pick" data-genre-pick="${escapeHtml(n.id)}"><strong>${escapeHtml(n.label)}</strong> <span class="home-ont-tot">${n.count}</span> <span class="small-id">${escapeHtml(crumb)}${escapeHtml(n.id)}${escapeHtml(subTxt)}</span></button>`;
+          }).join('')
+        : `<div class="small-id" style="padding:0.35rem 0.5rem;">No matching genres in this queue.</div>`;
+      genreResultsEl.hidden = false;
+    }
+
+    if (genreSearchInput) {
+      genreSearchInput.addEventListener('input', (e) => {
+        genreSearchText = e.target.value || '';
+        updateGenreSearchDropdown();
       });
-    });
+    }
 
-    display.querySelectorAll('[data-genre-pick]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const gid = btn.getAttribute('data-genre-pick');
+    if (genreResultsEl) {
+      genreResultsEl.addEventListener('click', (e) => {
+        const pickBtn = e.target.closest('[data-genre-pick]');
+        if (!pickBtn) return;
+        const gid = pickBtn.getAttribute('data-genre-pick');
         if (!gid) return;
         currentGenres.add(gid);
-        // Expand ancestors so the picked genre is visible in the tree
+        // Expand ancestor chain top-down in-place so the picked node is visible & checked
+        const chain = [];
         let cur = genreTree.byId.get(gid)?.parentId || '';
         const seen = new Set();
         while (cur && !seen.has(cur)) {
           seen.add(cur);
-          expandedGenreNodes.add(cur);
+          chain.unshift(cur);
           cur = genreTree.byId.get(cur)?.parentId || '';
         }
+        for (const ancId of chain) {
+          if (!expandedGenreNodes.has(ancId)) toggleExpandNodeInPlace(ancId);
+        }
+        const cb = treeEl?.querySelector(`input[data-genre-check="${gid}"]`);
+        if (cb) {
+          cb.checked = true;
+          cb.closest('.home-ont-row')?.scrollIntoView?.({ block: 'nearest' });
+        }
         genreSearchText = '';
+        if (genreSearchInput) genreSearchInput.value = '';
+        updateGenreSearchDropdown();
         syncGenresToUrl(currentGenres);
-        renderSingleQueue(display, bucket, ++lastRenderToken);
+        refreshItemsInPlace();
       });
-    });
+    }
 
     display.querySelector('[data-genre-clear]')?.addEventListener('click', () => {
       currentGenres.clear();
+      treeEl?.querySelectorAll('input[data-genre-check]:checked').forEach(cb => { cb.checked = false; });
       syncGenresToUrl(currentGenres);
-      renderSingleQueue(display, bucket, ++lastRenderToken);
+      refreshItemsInPlace();
     });
-
-    const genreSearchInput = document.getElementById('queueGenreSearch');
-    if (genreSearchInput) {
-      genreSearchInput.addEventListener('input', (e) => {
-        genreSearchText = e.target.value || '';
-        const pos = genreSearchInput.selectionStart;
-        renderSingleQueue(display, bucket, ++lastRenderToken);
-        const nextEl = document.getElementById('queueGenreSearch');
-        if (nextEl) {
-          nextEl.focus();
-          if (typeof pos === 'number') nextEl.setSelectionRange(pos, pos);
-        }
-      });
-    }
 
     function applyQueueViewClasses() {
       display.querySelectorAll('.queue-item-list').forEach((el) => {
@@ -936,7 +1021,10 @@ document.addEventListener('DOMContentLoaded', () => {
       btn.addEventListener('click', () => {
         currentSort = btn.getAttribute('data-queue-sort') || 'votes';
         syncSortToUrl(currentSort);
-        renderSingleQueue(display, bucket, ++lastRenderToken);
+        display.querySelectorAll('[data-queue-sort]').forEach((b) => {
+          b.classList.toggle('active', b.getAttribute('data-queue-sort') === currentSort);
+        });
+        refreshItemsInPlace();
       });
     });
 
@@ -944,36 +1032,16 @@ document.addEventListener('DOMContentLoaded', () => {
     if (filterInput) {
       filterInput.addEventListener('input', (e) => {
         currentFilter = e.target.value || '';
-        const pos = filterInput.selectionStart;
-        renderSingleQueue(display, bucket, ++lastRenderToken);
-        const nextInput = document.getElementById('queueFilterInput');
-        if (nextInput) {
-          nextInput.focus();
-          if (typeof pos === 'number') nextInput.setSelectionRange(pos, pos);
-        }
+        syncFilterToUrl(currentFilter);
+        refreshItemsInPlace();
       });
     }
 
-    display.querySelectorAll('.queue-act-btn').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const act = btn.getAttribute('data-act');
-        const qid = btn.getAttribute('data-qid');
-        if (!qid) return;
-        btn.disabled = true;
-        try {
-          if (act === 'vote' && typeof window.addNewQueueVote === 'function') {
-            await window.addNewQueueVote(qid, bucket.queueName, '', bucket.repoSlug);
-          } else if (act === 'consume' && typeof window.addNewConsumption === 'function') {
-            await window.addNewConsumption(qid, '', bucket.repoSlug);
-          }
-        } catch (err) {
-          console.error('Queue quick action failed:', err);
-          btn.disabled = false;
-        }
-      });
-    });
-
-    hydrateCovers(display, renderToken);
+    const itemsWrap = document.getElementById('queueItemsWrap');
+    if (itemsWrap) {
+      bindItemActions(itemsWrap);
+      hydrateCovers(itemsWrap, renderToken);
+    }
   }
 
   function renderDisambiguation(display, queueName, matches, renderToken) {
@@ -1076,7 +1144,7 @@ document.addEventListener('DOMContentLoaded', () => {
     currentView = readStoredView();
     currentSize = readStoredSize();
     currentGenres = readGenresFromUrl();
-    currentFilter = '';
+    currentFilter = readFilterFromUrl();
     renderQueues({ force: true });
   });
 
