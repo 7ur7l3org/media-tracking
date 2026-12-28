@@ -8,6 +8,62 @@ const INLINE_DEBUG_KEY = 'ueue.debug.inline';
 const EDGE_CACHE_KEY = 'ueue.edgeCache';
 const WDLOG_KEY = 'ueue.debug.wdlog';
 const ERUDA_KEY = 'ueue.eruda';
+const AUTO_DIAG_DIR_KEY = 'ueue.debug.autoSaveDir';
+
+function buildDiagFilename(urlStr, startedAt = new Date()) {
+  const pad = (n) => String(n).padStart(2, '0');
+  const ts = `${startedAt.getFullYear()}-${pad(startedAt.getMonth() + 1)}-${pad(startedAt.getDate())}T${pad(startedAt.getHours())}-${pad(startedAt.getMinutes())}-${pad(startedAt.getSeconds())}`;
+  let slug = 'page';
+  try {
+    const u = new URL(urlStr, typeof location !== 'undefined' ? location.origin : 'https://ueue.7ur.it');
+    const cleanPath = (u.pathname || '/').replace(/^\/+|\/+$/g, '') || 'home';
+    const cleanSearch = (u.search || '').replace(/^\?/, '');
+    const raw = [u.host, cleanPath, cleanSearch].filter(Boolean).join('__');
+    slug = raw.replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/_+/g, '_').replace(/^_+|_+$/g, '').slice(0, 120) || 'page';
+  } catch {}
+  return `${ts}_${slug}.txt`;
+}
+
+function openDiagDirDb() {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') return reject(new Error('no indexedDB'));
+    const req = indexedDB.open('ueueDiagFolder', 1);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains('handles')) {
+        req.result.createObjectStore('handles');
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || new Error('idb open failed'));
+  });
+}
+
+async function loadSavedDiagDirHandle() {
+  try {
+    const db = await openDiagDirDb();
+    return await new Promise((resolve) => {
+      const tx = db.transaction('handles', 'readonly');
+      const req = tx.objectStore('handles').get('dir');
+      req.onsuccess = () => { db.close(); resolve(req.result || null); };
+      req.onerror = () => { db.close(); resolve(null); };
+    });
+  } catch {
+    return null;
+  }
+}
+
+async function saveDiagDirHandle(handle) {
+  try {
+    const db = await openDiagDirDb();
+    await new Promise((resolve) => {
+      const tx = db.transaction('handles', 'readwrite');
+      if (handle) tx.objectStore('handles').put(handle, 'dir');
+      else tx.objectStore('handles').delete('dir');
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onerror = () => { db.close(); resolve(); };
+    });
+  } catch {}
+}
 
 function readBool(key, paramName) {
   try {
@@ -135,7 +191,108 @@ export function initDebugHud({ sparql, onEvent = null }) {
   let locksSnapshot = null; // { held: [...], pending: [...] }
   let lastNotice = '';
   let diagDirHandle = null;
+  let diagDirPendingHandle = null; // restored from IDB, awaiting one-tap permission
   let diagDirName = '';
+  let autoDiagDir = (() => {
+    try { return localStorage.getItem(AUTO_DIAG_DIR_KEY) !== '0'; } catch { return true; }
+  })();
+  let diagSessionUrlKey = '';
+  let diagSessionFilename = '';
+  let diagWriteInFlight = false;
+  let diagWriteDirty = false;
+
+  function getCurrentDiagFilename() {
+    const urlKey = `${location.origin}${location.pathname}${location.search}`;
+    if (!diagSessionFilename || diagSessionUrlKey !== urlKey) {
+      diagSessionUrlKey = urlKey;
+      diagSessionFilename = buildDiagFilename(urlKey, new Date());
+    }
+    return diagSessionFilename;
+  }
+
+  async function flushDiagToFolder({ manual = false } = {}) {
+    if (!diagDirHandle) return false;
+    if (diagWriteInFlight) {
+      diagWriteDirty = true;
+      return true;
+    }
+    diagWriteInFlight = true;
+    try {
+      do {
+        diagWriteDirty = false;
+        const filename = getCurrentDiagFilename();
+        const text = await buildFullDiagnosticReport();
+        const fh = await diagDirHandle.getFileHandle(filename, { create: true });
+        const w = await fh.createWritable();
+        await w.write(text);
+        await w.close();
+        if (manual) {
+          lastNotice = `Saved ${filename} (${text.length} chars) to ${diagDirName}/`;
+        }
+      } while (diagWriteDirty && diagDirHandle && (autoDiagDir || manual));
+      return true;
+    } catch (err) {
+      if (manual) {
+        lastNotice = `Save to folder failed: ${err?.message || err}`;
+      }
+      if (err?.name === 'NotAllowedError' || err?.name === 'SecurityError') {
+        diagDirPendingHandle = diagDirHandle;
+        diagDirHandle = null;
+      }
+      return false;
+    } finally {
+      diagWriteInFlight = false;
+    }
+  }
+
+  function triggerAutoDiagWrite() {
+    if (!autoDiagDir || !diagDirHandle) return;
+    flushDiagToFolder({ manual: false });
+  }
+
+  async function pickOrRegrantDiagDir() {
+    if (typeof window.showDirectoryPicker !== 'function') {
+      lastNotice = 'File System Access API (showDirectoryPicker) is not supported in this browser.';
+      return false;
+    }
+    if (!diagDirHandle && diagDirPendingHandle) {
+      try {
+        const perm = await diagDirPendingHandle.requestPermission({ mode: 'readwrite' });
+        if (perm === 'granted') {
+          diagDirHandle = diagDirPendingHandle;
+          diagDirPendingHandle = null;
+          diagDirName = diagDirHandle.name || 'folder';
+          return true;
+        }
+      } catch {}
+    }
+    if (!diagDirHandle) {
+      diagDirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+      diagDirPendingHandle = null;
+      diagDirName = diagDirHandle.name || 'folder';
+      await saveDiagDirHandle(diagDirHandle);
+    }
+    return Boolean(diagDirHandle);
+  }
+
+  async function restoreSavedDiagDir() {
+    if (typeof window.showDirectoryPicker !== 'function') return;
+    const saved = await loadSavedDiagDirHandle();
+    if (!saved) return;
+    try {
+      const perm = await saved.queryPermission({ mode: 'readwrite' });
+      diagDirName = saved.name || 'folder';
+      if (perm === 'granted') {
+        diagDirHandle = saved;
+        diagDirPendingHandle = null;
+        render();
+        if (autoDiagDir) triggerAutoDiagWrite();
+      } else {
+        diagDirPendingHandle = saved;
+        render();
+      }
+    } catch {}
+  }
   let cacheStats = null;
   let codeFingerprint = '…';
   let expectedFingerprint = '';
@@ -162,6 +319,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
     });
     if (errorsLog.length > 40) errorsLog.shift();
     if (open) render();
+    triggerAutoDiagWrite();
   }
 
   if (typeof window !== 'undefined' && !window.__ueueErrHooked) {
@@ -673,6 +831,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
     }
     render();
     computeCodeFingerprint();
+    restoreSavedDiagDir();
     if (showDrawer && open) { refreshCacheStats(); refreshLocksSnapshot().then(render); }
   }
 
@@ -712,8 +871,17 @@ export function initDebugHud({ sparql, onEvent = null }) {
     const diagToggleHtml = !isSettingsPage
       ? `<span style="margin:0 4px;">//</span><button type="button" class="btn-ghost" data-act="toggle-debug" title="${open ? 'Hide diagnostics' : 'Show diagnostics'}" aria-label="Toggle diagnostics" style="padding:1px 4px;${open ? 'color:var(--accent);' : ''}">${diagIcon}</button>`
       : '';
-    const localDiagBtn = (typeof window !== 'undefined' && typeof window.showDirectoryPicker === 'function')
-      ? `<button type="button" data-act="save-diag-dir" title="Write ueue-diagnostics.txt directly to a local Android/desktop folder (readable from Termux without copy-paste)">📁 ${diagDirName ? `Save to ${diagDirName}/` : 'Save Diag to Folder'}</button>`
+    const supportsDirPicker = typeof window !== 'undefined' && typeof window.showDirectoryPicker === 'function';
+    const localDiagLabel = diagDirHandle
+      ? `Save to ${diagDirName}/`
+      : diagDirPendingHandle
+        ? `Re-grant ${diagDirName}/`
+        : 'Save Diag to Folder';
+    const localDiagBtn = supportsDirPicker
+      ? `<button type="button" data-act="save-diag-dir" title="Write timestamped URL diagnostics directly to a local folder (readable from Termux without copy-paste)">📁 ${localDiagLabel}</button>`
+      : '';
+    const autoDiagToggle = supportsDirPicker
+      ? `<label style="cursor:pointer;" title="Automatically write diagnostics to the linked local folder as events arrive"><input type="checkbox" data-act="auto-diag-dir" ${autoDiagDir ? 'checked' : ''}> Auto-save diag</label>`
       : '';
     summaryEl.innerHTML = `<span class="small-id" style="letter-spacing:0.06em;">debug</span>${staleWarn} <button type="button" data-act="copy-all-diag" style="margin-left:8px;font-weight:500;">Copy ALL Diagnostics</button> ${localDiagBtn} <button type="button" data-act="copy-art-diag" style="margin-left:4px;">Copy Art</button>`;
     colophonEl.innerHTML = (codeFingerprint && codeFingerprint !== '…')
@@ -752,6 +920,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
       <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;">
         <button type="button" data-act="copy-all-diag" style="font-weight:600;border-color:var(--accent);color:var(--accent);">📋 Copy ALL Diagnostics</button>
         ${localDiagBtn}
+        ${autoDiagToggle}
         <button type="button" data-act="copy-art-diag" title="Copy cover art & image loading diagnostics only">🎨 Copy Art</button>
         <button type="button" data-act="refresh-diag" title="Refresh caches & cross-tab locks snapshot">↻ Refresh</button>
         <label style="cursor:pointer;"><input type="checkbox" data-act="inline-debug" ${inlineDebug ? 'checked' : ''}> Show inline debug info</label>
@@ -1028,32 +1197,40 @@ export function initDebugHud({ sparql, onEvent = null }) {
       btn.addEventListener('click', async (e) => {
         e.preventDefault();
         e.stopPropagation();
-        if (typeof window.showDirectoryPicker !== 'function') {
-          lastNotice = 'File System Access API (showDirectoryPicker) is not supported in this browser.';
-          render();
-          return;
-        }
         try {
-          if (!diagDirHandle) {
-            diagDirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
-            diagDirName = diagDirHandle.name || 'folder';
-          }
-          const text = await buildFullDiagnosticReport();
-          const fh = await diagDirHandle.getFileHandle('ueue-diagnostics.txt', { create: true });
-          const w = await fh.createWritable();
-          await w.write(text);
-          await w.close();
-          lastNotice = `Saved ueue-diagnostics.txt (${text.length} chars) to ${diagDirName}/`;
-          window.yew?.debug?.logOp?.(`DIAG saved ueue-diagnostics.txt (${text.length} chars) -> ${diagDirName}/`);
+          const ok = await pickOrRegrantDiagDir();
+          if (!ok) { render(); return; }
+          await flushDiagToFolder({ manual: true });
         } catch (err) {
           if (err?.name === 'AbortError') return;
           diagDirHandle = null;
+          diagDirPendingHandle = null;
           diagDirName = '';
           lastNotice = `Save to folder failed: ${err?.message || err}`;
-          window.yew?.debug?.logOp?.(`DIAG save-folder ERR: ${err?.message || err}`);
         }
         render();
       });
+    });
+    container.querySelector('[data-act="auto-diag-dir"]')?.addEventListener('change', async (e) => {
+      autoDiagDir = e.target.checked;
+      writeBool(AUTO_DIAG_DIR_KEY, autoDiagDir);
+      if (autoDiagDir) {
+        try {
+          if (!diagDirHandle) await pickOrRegrantDiagDir();
+          if (diagDirHandle) {
+            await flushDiagToFolder({ manual: true });
+          } else {
+            lastNotice = 'Auto-save diag enabled (pick a folder to start writing)';
+          }
+        } catch (err) {
+          if (err?.name !== 'AbortError') {
+            lastNotice = `Auto-save folder failed: ${err?.message || err}`;
+          }
+        }
+      } else {
+        lastNotice = 'Auto-save diag disabled (manual Save button still works)';
+      }
+      render();
     });
     container.querySelector('[data-act="edge-cache"]')?.addEventListener('change', (e) => {
       writeBool(EDGE_CACHE_KEY, e.target.checked);
@@ -1163,11 +1340,13 @@ export function initDebugHud({ sparql, onEvent = null }) {
       slots.set(name, { ...info, at: Date.now() });
       if (onEvent) onEvent({ type: 'slot', name, ...info, url: location.pathname + location.search });
       render();
+      triggerAutoDiagWrite();
     },
     logOp(line, customTs = null) {
       opsLog.push({ ts: customTs || `${tsNow()} ${relMs()}`.trim(), line });
       if (opsLog.length > 200) opsLog.shift();
       render();
+      triggerAutoDiagWrite();
     },
     recordError,
     isInlineDebugEnabled() {
