@@ -6,3 +6,8 @@ pages_build_output_dir = "site"
 [[kv_namespaces]]
 binding = "YEW_CACHE"
 id = "976ba36d09de4be2b5cb64c2b798ee8b"
+
+[[d1_databases]]
+binding = "YEW_TELEMETRY_DB"
+database_name = "ueue-telemetry"
+database_id = "13e1f0bd-6ea8-45d6-a710-a61361b195eb"
