@@ -243,23 +243,14 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
     return null;
   }
 
-  const COVER_CACHE_PREFIX = 'yew:cover:v6:';
+  const memCovers = new Map(); // tab-lifetime QID -> { url } (no cross-reload stale cache)
 
   async function resolveCover(entity) {
-    const qid = entity?.id;
     const tvdbKey = (typeof getTvdbKey === 'function' ? getTvdbKey() : '')?.trim() || '';
-    const cacheKey = qid ? `${COVER_CACHE_PREFIX}${tvdbKey ? 'tvdb:' : ''}${qid}` : null;
-    if (cache && cacheKey) {
-      const hit = await cache.get(cacheKey);
-      if (hit && (hit.fresh || hit.stale)) {
-        if (hit.stale) {
-          resolveFresh(entity, tvdbKey).then(fresh => cache.set(cacheKey, fresh)).catch(() => {});
-        }
-        return hit.data;
-      }
-    }
     const fresh = await resolveFresh(entity, tvdbKey);
-    if (cache && cacheKey) await cache.set(cacheKey, fresh);
+    if (entity?.id && fresh?.thumbUrl) {
+      memCovers.set(entity.id, { url: fresh.thumbUrl });
+    }
     return fresh;
   }
 
@@ -273,31 +264,15 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
         if (url) return { url, isTvdb: true };
       }
     }
-    if (!cache) return null;
-    const keys = tvdbKey
-      ? [`${COVER_CACHE_PREFIX}tvdb:${qid}`, `${COVER_CACHE_PREFIX}${qid}`]
-      : [`${COVER_CACHE_PREFIX}${qid}`];
-    for (const k of keys) {
-      const hit = await cache.get(k);
-      const url = hit?.data?.thumbUrl || hit?.data?.fullUrl || hit?.data?.backgroundUrl;
-      if (url) return { url, isTvdb: k.includes(':tvdb:') };
-    }
-    return null;
+    const mem = memCovers.get(qid);
+    return mem?.url ? { url: mem.url, isTvdb: false } : null;
   }
 
   const resolveTvdbThumb = tvdb.resolveTvdbThumb;
 
-  const memCovers = new Map(); // qid -> { url }
-
   function cacheResolvedCover(qid, c) {
     if (!qid || !c?.url) return;
     memCovers.set(qid, { url: c.url });
-    if (!cache) return;
-    cache.set(`${COVER_CACHE_PREFIX}${qid}`, {
-      thumbUrl: c.url,
-      fullUrl: c.url,
-      source: c.source || 'public',
-    }).catch(() => {});
   }
 
   function getMemoryCachedCover(qid) {
@@ -305,9 +280,10 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
   }
 
   /**
-   * Single canonical DOM cover hydrator for all list/grid pages (Queues, Consumptions, etc.).
-   * Reads [data-cover-qid] slots, paints from memory/yewSwrCache first, then batches all
-   * remaining QIDs through /api/yew/covers (shared cover-probe:v1 KV cache + 2-hop inheritance).
+   * Single canonical DOM cover hydrator for all list/grid pages (Queues, Search, etc.).
+   * Reads [data-cover-qid] slots, paints from tab-lifetime memCovers first, then resolves
+   * remaining QIDs via /api/yew/covers (backed directly by cover-probe:v1 KV) and falls through
+   * to the exact same isomorphic resolveCoversBatch() in the browser if CF probe budget deferred.
    */
   async function hydrateCoverSlots(container, { shouldContinue = null } = {}) {
     if (!container || typeof document === 'undefined') return;
@@ -335,7 +311,6 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
         img.addEventListener('error', async () => {
           reportDeadCoverUrl(url);
           memCovers.delete(qid);
-          if (cache) cache.set(`${COVER_CACHE_PREFIX}${qid}`, null).catch(() => {});
           img.remove();
           if (reprocessed || !okToPaint() || !transport) return;
           reprocessed = true;

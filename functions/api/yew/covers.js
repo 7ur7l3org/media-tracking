@@ -7,8 +7,6 @@ import { resolveCoversBatch } from '../../../site/js/yew/cover-art.js';
 import { createEdgeStore } from '../../lib/edge-store.js';
 import { createCoverProbeCache } from '../../lib/cover-dead.js';
 
-const EDGE_FRESH_S = 86400;        // 24 hours fresh at Cloudflare edge
-const EDGE_STALE_S = 604800;       // 7 days stale-while-revalidate
 const MAX_IDS = 25;
 const USER_AGENT = 'ueue-yew-edge/1.0 (https://ueue.7ur.it)';
 
@@ -18,7 +16,7 @@ function jsonResp(body, status = 200, extraHeaders = {}) {
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       'Access-Control-Allow-Origin': '*',
-      'Cache-Control': `public, max-age=${EDGE_FRESH_S}, stale-while-revalidate=${EDGE_STALE_S}`,
+      'Cache-Control': 'no-store',
       ...extraHeaders,
     },
   });
@@ -42,23 +40,8 @@ export async function onRequestGet(context) {
   )).slice(0, MAX_IDS).sort();
 
   if (!qids.length) {
-    return jsonResp({ error: 'Provide ?ids=Q1,Q2,...' }, 400, { 'Cache-Control': 'no-store' });
+    return jsonResp({ error: 'Provide ?ids=Q1,Q2,...' }, 400);
   }
-
-  // Canonical edge cache key (sorted QIDs)
-  const cacheUrl = new URL(url.origin + '/api/yew/covers');
-  cacheUrl.searchParams.set('ids', qids.join(','));
-  const cacheKey = new Request(cacheUrl.toString(), { method: 'GET' });
-  const cache = caches.default;
-
-  try {
-    const hit = await cache.match(cacheKey);
-    if (hit) {
-      const headers = new Headers(hit.headers);
-      headers.set('X-Yew-Edge-Cache', 'HIT');
-      return new Response(hit.body, { status: hit.status, headers });
-    }
-  } catch {}
 
   try {
     const t0 = Date.now();
@@ -66,17 +49,12 @@ export async function onRequestGet(context) {
     const probeCache = await createCoverProbeCache(store, { maxProbes: 18 });
     const covers = await resolveCoversForQids(qids, { deadUrls: probeCache.deadUrls, probeUrl: probeCache.probeUrl });
     context.waitUntil(probeCache.flush());
-    const payload = {
+    return jsonResp({
       covers,
       count: Object.keys(covers).length,
       probeStats: probeCache.stats(),
       durationMs: Date.now() - t0,
-    };
-    const resp = jsonResp(payload, 200, { 'X-Yew-Edge-Cache': 'MISS' });
-    try {
-      context.waitUntil(cache.put(cacheKey, resp.clone()));
-    } catch {}
-    return resp;
+    }, 200);
   } catch (err) {
     return jsonResp({ error: err?.message || String(err), covers: {} }, 502, { 'Cache-Control': 'no-store' });
   }
