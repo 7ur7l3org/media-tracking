@@ -8,6 +8,8 @@ document.addEventListener('DOMContentLoaded', () => {
   let currentSort = 'votes'; // 'votes' | 'recent' | 'oldest' | 'title'
   let currentFilter = '';
   let lastRenderToken = 0;
+  let lastDataSignature = '';
+  const coverUrlByQid = new Map(); // in-memory QID -> URL so re-renders never flash or refetch
 
   function escapeHtml(s) {
     return String(s || '')
@@ -251,7 +253,9 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!unique.length || !window.yew?.coverArt) return;
 
     const applyCover = (qid, url) => {
-      if (!url || renderToken !== lastRenderToken) return;
+      if (!url) return;
+      coverUrlByQid.set(qid, url);
+      if (renderToken !== lastRenderToken) return;
       container.querySelectorAll(`[data-cover-qid="${qid}"]`).forEach((slot) => {
         if (slot.querySelector('img')) return;
         const img = document.createElement('img');
@@ -265,9 +269,11 @@ document.addEventListener('DOMContentLoaded', () => {
       });
     };
 
-    // 1. Instant pass from browser SWR / TVDB cover cache
+    // 1. Instant pass from in-memory map + browser SWR / TVDB cover cache
     const missing = [];
     await Promise.all(unique.map(async (qid) => {
+      const mem = coverUrlByQid.get(qid);
+      if (mem) { applyCover(qid, mem); return; }
       try {
         const cached = await window.yew.coverArt.getCachedCoverUrl(qid);
         if (cached?.url) applyCover(qid, cached.url);
@@ -329,9 +335,10 @@ document.addEventListener('DOMContentLoaded', () => {
       const ago = fmtAgo(b.latestVoteMs);
       const repoTag = b.owner && b.repo ? `${b.owner}/${b.repo}` : b.repoLabel;
       const thumbsHtml = previewItems.length > 0
-        ? `<div class="queue-card-thumbs">${previewItems.map(it =>
-            `<span class="queue-mini-thumb" data-cover-qid="${escapeHtml(it.qid)}" title="${escapeHtml(it.title)}"></span>`
-          ).join('')}</div>`
+        ? `<div class="queue-card-thumbs">${previewItems.map((it) => {
+            const cachedUrl = coverUrlByQid.get(it.qid);
+            return `<span class="queue-mini-thumb${cachedUrl ? ' has-img' : ''}" data-cover-qid="${escapeHtml(it.qid)}" title="${escapeHtml(it.title)}">${cachedUrl ? `<img src="${escapeHtml(cachedUrl)}" alt="" loading="lazy" decoding="async">` : ''}</span>`;
+          }).join('')}</div>`
         : '';
       const previewTitles = previewItems.length > 0
         ? `<div class="queue-card-preview small-id">${previewItems.map(it => escapeHtml(it.title)).join(' · ')}</div>`
@@ -390,9 +397,10 @@ document.addEventListener('DOMContentLoaded', () => {
          </div>`
       : '';
 
+    const cachedThumbUrl = coverUrlByQid.get(item.qid);
     return `
       <div class="queue-item-card${item.consumedCount > 0 ? ' is-consumed' : ''}">
-        <a class="queue-item-thumb" href="${escapeHtml(item.href)}" data-cover-qid="${escapeHtml(item.qid)}" aria-hidden="true" tabindex="-1"></a>
+        <a class="queue-item-thumb${cachedThumbUrl ? ' has-img' : ''}" href="${escapeHtml(item.href)}" data-cover-qid="${escapeHtml(item.qid)}" aria-hidden="true" tabindex="-1">${cachedThumbUrl ? `<img src="${escapeHtml(cachedThumbUrl)}" alt="" loading="lazy" decoding="async">` : ''}</a>
         <div class="queue-item-body">
           <div class="queue-item-head">
             <div class="queue-item-title-wrap">${titleLink} ${consumedBadge}</div>
@@ -548,7 +556,7 @@ document.addEventListener('DOMContentLoaded', () => {
       <div class="queue-index-grid">${cards}</div>`;
   }
 
-  function renderQueues() {
+  function renderQueues({ force = false } = {}) {
     const display = document.getElementById('queuesDisplay');
     if (!display) return;
     const renderToken = ++lastRenderToken;
@@ -557,6 +565,14 @@ document.addEventListener('DOMContentLoaded', () => {
       if (renderToken !== lastRenderToken) return;
       const buckets = buildDistinctQueues(data);
       const route = getQueueRoute();
+      const sig = JSON.stringify([
+        route.kind,
+        route.repoSlug,
+        route.queueName,
+        buckets.map(b => [b.key, b.totalVotes, b.unconsumedCount, b.consumedCount, b.latestVoteMs]),
+      ]);
+      if (!force && sig === lastDataSignature) return;
+      lastDataSignature = sig;
 
       if (route.kind === 'queue' && route.queueName) {
         let match = null;
@@ -599,12 +615,11 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  renderQueues();
+  renderQueues({ force: true });
   document.addEventListener('backendUpdated', () => renderQueues());
-  window.addEventListener('ueue:reposStatus', () => renderQueues());
   window.addEventListener('popstate', () => {
     currentFilter = '';
-    renderQueues();
+    renderQueues({ force: true });
   });
 
   // Unified page-load sync via yew/boot.js
