@@ -134,6 +134,8 @@ export function initDebugHud({ sparql, onEvent = null }) {
   const errorsLog = [];    // [{ ts, kind, message, stack }]
   let locksSnapshot = null; // { held: [...], pending: [...] }
   let lastNotice = '';
+  let diagDirHandle = null;
+  let diagDirName = '';
   let cacheStats = null;
   let codeFingerprint = '…';
   let expectedFingerprint = '';
@@ -710,7 +712,10 @@ export function initDebugHud({ sparql, onEvent = null }) {
     const diagToggleHtml = !isSettingsPage
       ? `<span style="margin:0 4px;">//</span><button type="button" class="btn-ghost" data-act="toggle-debug" title="${open ? 'Hide diagnostics' : 'Show diagnostics'}" aria-label="Toggle diagnostics" style="padding:1px 4px;${open ? 'color:var(--accent);' : ''}">${diagIcon}</button>`
       : '';
-    summaryEl.innerHTML = `<span class="small-id" style="letter-spacing:0.06em;">debug</span>${staleWarn} <button type="button" data-act="copy-all-diag" style="margin-left:8px;font-weight:500;">Copy ALL Diagnostics</button> <button type="button" data-act="copy-art-diag" style="margin-left:4px;">Copy Art</button>`;
+    const localDiagBtn = (typeof window !== 'undefined' && typeof window.showDirectoryPicker === 'function')
+      ? `<button type="button" data-act="save-diag-dir" title="Write ueue-diagnostics.txt directly to a local Android/desktop folder (readable from Termux without copy-paste)">📁 ${diagDirName ? `Save to ${diagDirName}/` : 'Save Diag to Folder'}</button>`
+      : '';
+    summaryEl.innerHTML = `<span class="small-id" style="letter-spacing:0.06em;">debug</span>${staleWarn} <button type="button" data-act="copy-all-diag" style="margin-left:8px;font-weight:500;">Copy ALL Diagnostics</button> ${localDiagBtn} <button type="button" data-act="copy-art-diag" style="margin-left:4px;">Copy Art</button>`;
     colophonEl.innerHTML = (codeFingerprint && codeFingerprint !== '…')
       ? `<span title="Build timestamp, live JS SHA-256 roll-up, and git commit">${versionPartsHtml}</span> <button type="button" class="btn-ghost" data-act="copy-code" title="Copy version info" aria-label="Copy version info" style="padding:1px 4px;margin-left:2px;">${copyIcon}</button>${diagToggleHtml}${deployLine}${staleLine}`
       : '';
@@ -746,6 +751,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
     const toolsBar = `
       <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;">
         <button type="button" data-act="copy-all-diag" style="font-weight:600;border-color:var(--accent);color:var(--accent);">📋 Copy ALL Diagnostics</button>
+        ${localDiagBtn}
         <button type="button" data-act="copy-art-diag" title="Copy cover art & image loading diagnostics only">🎨 Copy Art</button>
         <button type="button" data-act="refresh-diag" title="Refresh caches & cross-tab locks snapshot">↻ Refresh</button>
         <label style="cursor:pointer;"><input type="checkbox" data-act="inline-debug" ${inlineDebug ? 'checked' : ''}> Show inline debug info</label>
@@ -1017,6 +1023,35 @@ export function initDebugHud({ sparql, onEvent = null }) {
       if (window.currentEntity && window.renderEntity) {
         window.renderEntity(window.currentEntity, window.currentEntity.id, false);
       }
+    });
+    container.querySelectorAll('[data-act="save-diag-dir"]').forEach((btn) => {
+      btn.addEventListener('click', async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof window.showDirectoryPicker !== 'function') {
+          lastNotice = 'File System Access API (showDirectoryPicker) is not supported in this browser.';
+          render();
+          return;
+        }
+        try {
+          if (!diagDirHandle) {
+            diagDirHandle = await window.showDirectoryPicker({ id: 'ueue-diag', mode: 'readwrite' });
+            diagDirName = diagDirHandle.name || 'folder';
+          }
+          const text = buildFullDiagnosticsText();
+          const fh = await diagDirHandle.getFileHandle('ueue-diagnostics.txt', { create: true });
+          const w = await fh.createWritable();
+          await w.write(text);
+          await w.close();
+          lastNotice = `Saved ueue-diagnostics.txt (${text.length} chars) to ${diagDirName}/`;
+        } catch (err) {
+          if (err?.name === 'AbortError') return;
+          diagDirHandle = null;
+          diagDirName = '';
+          lastNotice = `Save to folder failed: ${err?.message || err}`;
+        }
+        render();
+      });
     });
     container.querySelector('[data-act="edge-cache"]')?.addEventListener('change', (e) => {
       writeBool(EDGE_CACHE_KEY, e.target.checked);

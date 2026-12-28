@@ -1,16 +1,24 @@
 // Stamp site/build-info.json with the exact SHA-256 fingerprint formula used by site/js/yew/debug-hud.js
-const indexHtml = await Deno.readTextFile("site/index.html");
-const scriptSrcs = [
-  ...[...indexHtml.matchAll(/<script[^>]+src="\/?(js\/[^"?]+)/g)].map(m => m[1]),
-  ...[...indexHtml.matchAll(/'\/?(js\/[^'?]+\.js)'/g)].map(m => m[1]),
-];
+// Auto-discovers ALL site/js/**/*.js + site/styles.css and stamps ?v=<fingerprint> on EVERY local JS/CSS
+// tag across ALL site/*.html pages so unversioned/stale assets are architecturally impossible.
 
-const yewFiles = [];
-for await (const e of Deno.readDir("site/js/yew")) {
-  if (e.isFile && e.name.endsWith(".js")) yewFiles.push("js/yew/" + e.name);
+async function collectJsFiles(dir, prefix) {
+  const out = [];
+  for await (const e of Deno.readDir(dir)) {
+    const full = `${dir}/${e.name}`;
+    const rel = `${prefix}/${e.name}`;
+    if (e.isDirectory) {
+      out.push(...await collectJsFiles(full, rel));
+    } else if (e.isFile && e.name.endsWith(".js")) {
+      out.push(rel);
+    }
+  }
+  return out;
 }
 
-const files = Array.from(new Set([...scriptSrcs, ...yewFiles, "styles.css"])).sort();
+const jsFiles = await collectJsFiles("site/js", "js");
+const files = Array.from(new Set([...jsFiles, "styles.css"])).sort();
+
 const parts = await Promise.all(files.map(async (f) => {
   const txt = await Deno.readTextFile("site/" + f);
   return `${f}\n${txt}\n`;
@@ -30,20 +38,27 @@ const commit = new TextDecoder().decode((await proc.output()).stdout).trim();
 const info = { commit, time, timestamp: Date.now(), fingerprint, files };
 await Deno.writeTextFile("site/build-info.json", JSON.stringify(info, null, 2) + "\n");
 
-// Auto-stamp ?v=<fingerprint> on app assets across HTML pages so 1-year Browser Cache TTL never serves stale JS/CSS!
+// Auto-stamp ?v=<fingerprint> on EVERY local JS/CSS tag across ALL site/*.html pages!
 const stampHtml = async (path) => {
-  let html = await Deno.readTextFile(path);
+  const html = await Deno.readTextFile(path);
   const next = html
-    .replace(/(styles\.css\?v=)[A-Za-z0-9_-]+/g, `$1${fingerprint}`)
-    .replace(/(js\/theme\.js\?v=)[A-Za-z0-9_-]+/g, `$1${fingerprint}`)
-    .replace(/(js\/yew\/bridge\.js\?v=)[A-Za-z0-9_-]+/g, `$1${fingerprint}`)
+    // <script ... src="/js/foo.js" or src="js/foo.js?v=old">
+    .replace(/(<script\b[^>]*\bsrc=["']\/?js\/[^"'?]+\.js)(?:\?v=[A-Za-z0-9_-]+)?(["'])/gi, `$1?v=${fingerprint}$2`)
+    // <link ... href="/styles.css" or href="styles.css?v=old">
+    .replace(/(<link\b[^>]*\bhref=["']\/?styles\.css)(?:\?v=[A-Za-z0-9_-]+)?(["'])/gi, `$1?v=${fingerprint}$2`)
+    // <link rel="modulepreload" href="/js/yew/bridge.js?v=old">
+    .replace(/(<link\b[^>]*\bhref=["']\/?js\/[^"'?]+\.js)(?:\?v=[A-Za-z0-9_-]+)?(["'])/gi, `$1?v=${fingerprint}$2`)
+    // Inline script loader `var v = '?v=...';`
     .replace(/(var v = '\?v=)[A-Za-z0-9_-]+(';)/g, `$1${fingerprint}$2`);
   if (next !== html) {
     await Deno.writeTextFile(path, next);
   }
 };
-for (const page of ["site/index.html", "site/queues.html", "site/consumptions.html", "site/settings.html"]) {
-  await stampHtml(page);
+
+for await (const e of Deno.readDir("site")) {
+  if (e.isFile && e.name.endsWith(".html")) {
+    await stampHtml(`site/${e.name}`);
+  }
 }
 
 console.log("Stamped site/build-info.json & HTML ?v=:", { commit, time, fingerprint, fileCount: files.length });

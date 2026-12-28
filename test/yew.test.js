@@ -463,3 +463,31 @@ Deno.test('router parses and formats repo-scoped per-queue routes cleanly', asyn
   const legacy = parseQueueRoute('/queues.html', '?queue=equeue&repo=7ur7l3org__ueue-tracking-content-7ur');
   assert(legacy.kind === 'queue' && legacy.legacy === true && legacy.queueName === 'equeue' && legacy.repoSlug === '7ur7l3org__ueue-tracking-content-7ur', `bad legacy queue route: ${JSON.stringify(legacy)}`);
 });
+
+Deno.test('architecture guard: every local JS/CSS tag in site/*.html must have ?v= and every site/js/**/*.js must be in build-info.json', async () => {
+  const violations = [];
+  const buildInfo = JSON.parse(await Deno.readTextFile(new URL('../site/build-info.json', import.meta.url)));
+  const stampedSet = new Set(buildInfo.files || []);
+  const walkJs = async (dirUrl, prefix) => {
+    for await (const e of Deno.readDir(dirUrl)) {
+      if (e.isDirectory) await walkJs(new URL(`${e.name}/`, dirUrl), `${prefix}/${e.name}`);
+      else if (e.isFile && e.name.endsWith('.js')) {
+        const rel = `${prefix}/${e.name}`;
+        if (!stampedSet.has(rel)) violations.push(`site/${rel} missing from site/build-info.json files`);
+      }
+    }
+  };
+  await walkJs(new URL('../site/js/', import.meta.url), 'js');
+  if (!stampedSet.has('styles.css')) violations.push('site/styles.css missing from site/build-info.json files');
+  for await (const e of Deno.readDir(new URL('../site', import.meta.url))) {
+    if (!e.isFile || !e.name.endsWith('.html')) continue;
+    const html = await Deno.readTextFile(new URL(`../site/${e.name}`, import.meta.url));
+    for (const m of html.matchAll(/<script\b[^>]*\bsrc=["'](\/?js\/[^"']+\.js(?:\?[^"']*)?)["']/gi)) {
+      if (!/\?v=[A-Za-z0-9_-]+$/.test(m[1])) violations.push(`site/${e.name}: unversioned script src="${m[1]}"`);
+    }
+    for (const m of html.matchAll(/<link\b[^>]*\bhref=["'](\/?styles\.css(?:\?[^"']*)?)["']/gi)) {
+      if (!/\?v=[A-Za-z0-9_-]+$/.test(m[1])) violations.push(`site/${e.name}: unversioned stylesheet href="${m[1]}"`);
+    }
+  }
+  assert(violations.length === 0, `Asset cache-busting guard failed:\n  - ${violations.join('\n  - ')}`);
+});
