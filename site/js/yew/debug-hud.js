@@ -1035,20 +1035,22 @@ export function initDebugHud({ sparql, onEvent = null }) {
         }
         try {
           if (!diagDirHandle) {
-            diagDirHandle = await window.showDirectoryPicker({ id: 'ueue-diag', mode: 'readwrite' });
+            diagDirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
             diagDirName = diagDirHandle.name || 'folder';
           }
-          const text = buildFullDiagnosticsText();
+          const text = await buildFullDiagnosticReport();
           const fh = await diagDirHandle.getFileHandle('ueue-diagnostics.txt', { create: true });
           const w = await fh.createWritable();
           await w.write(text);
           await w.close();
           lastNotice = `Saved ueue-diagnostics.txt (${text.length} chars) to ${diagDirName}/`;
+          logOp(`DIAG saved ueue-diagnostics.txt (${text.length} chars) -> ${diagDirName}/`);
         } catch (err) {
           if (err?.name === 'AbortError') return;
           diagDirHandle = null;
           diagDirName = '';
           lastNotice = `Save to folder failed: ${err?.message || err}`;
+          logOp(`DIAG save-folder ERR: ${err?.message || err}`);
         }
         render();
       });
