@@ -446,11 +446,10 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
 
     const okToPaint = () => (typeof shouldContinue === 'function' ? shouldContinue() : true);
 
-    const applyCover = (qid, coverObj, fromCache = false) => {
+    const applyCover = (qid, coverObj) => {
       const url = typeof coverObj === 'string' ? coverObj : coverObj?.url;
-      const fallbackUrl = typeof coverObj === 'string' ? '' : (coverObj?.fallbackUrl || '');
       if (!url) return;
-      memCovers.set(qid, { url, fallbackUrl });
+      memCovers.set(qid, { url });
       if (!okToPaint()) return;
       container.querySelectorAll(`[data-cover-qid="${qid}"]`).forEach((slot) => {
         if (slot.querySelector('img')) return;
@@ -459,33 +458,7 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
         img.alt = '';
         img.loading = 'lazy';
         img.decoding = 'async';
-        let healed = false;
-        const tryFallback = () => {
-          if (fallbackUrl && img.src !== fallbackUrl) {
-            img.src = fallbackUrl;
-            memCovers.set(qid, { url: fallbackUrl, fallbackUrl: '' });
-          } else if (fromCache && !healed) {
-            healed = true;
-            fetch(`/api/yew/covers?ids=${encodeURIComponent(qid)}`)
-              .then(r => (r.ok ? r.json() : null))
-              .then((j) => {
-                const fresh = j?.covers?.[qid];
-                if (fresh?.url && fresh.url !== img.src) {
-                  cacheResolvedCover(qid, fresh);
-                  img.src = fresh.url;
-                } else {
-                  img.remove();
-                }
-              })
-              .catch(() => img.remove());
-          } else {
-            img.remove();
-          }
-        };
-        img.addEventListener('error', tryFallback);
-        img.addEventListener('load', () => {
-          if (img.naturalWidth <= 1 || img.naturalHeight <= 1) tryFallback();
-        });
+        img.addEventListener('error', () => img.remove(), { once: true });
         slot.appendChild(img);
         slot.classList.add('has-img');
       });
@@ -494,10 +467,10 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
     const missing = [];
     await Promise.all(unique.map(async (qid) => {
       const mem = memCovers.get(qid);
-      if (mem) { applyCover(qid, mem, true); return; }
+      if (mem) { applyCover(qid, mem); return; }
       try {
         const cached = await getCachedCoverUrl(qid);
-        if (cached?.url) applyCover(qid, cached, true);
+        if (cached?.url) applyCover(qid, cached);
         else missing.push(qid);
       } catch {
         missing.push(qid);
