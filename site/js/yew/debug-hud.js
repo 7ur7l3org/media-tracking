@@ -200,6 +200,31 @@ export function initDebugHud({ sparql, onEvent = null }) {
   let diagSessionFilename = '';
   let diagWriteInFlight = false;
   let diagWriteDirty = false;
+  const diagLedAnims = new WeakMap();
+  let diagLedTick = 0;
+
+  function pulseDiagWriteLed() {
+    if (typeof document === 'undefined') return;
+    const heads = document.querySelectorAll('.nav-user-link svg circle');
+    if (!heads.length) return;
+    diagLedTick++;
+    const bright = diagLedTick % 2 === 0 ? '#4ade80' : '#22c55e';
+    const fillPeak = diagLedTick % 2 === 0 ? 'rgba(74, 222, 128, 0.92)' : 'rgba(34, 197, 94, 0.55)';
+    for (const head of heads) {
+      if (typeof head.animate !== 'function') continue;
+      try { diagLedAnims.get(head)?.cancel(); } catch {}
+      const anim = head.animate([
+        { stroke: bright, fill: fillPeak, filter: `drop-shadow(0 0 4px ${bright})`, offset: 0 },
+        { stroke: '#16a34a', fill: 'rgba(22, 163, 74, 0.25)', filter: 'drop-shadow(0 0 2px #22c55e)', offset: 0.18 },
+        { stroke: '#22c55e', fill: 'rgba(34, 197, 94, 0.5)', filter: 'drop-shadow(0 0 3px #22c55e)', offset: 0.32 },
+        { stroke: 'currentColor', fill: 'rgba(34, 197, 94, 0)', filter: 'drop-shadow(0 0 0px transparent)', offset: 1 },
+      ], {
+        duration: 900,
+        easing: 'ease-out',
+      });
+      diagLedAnims.set(head, anim);
+    }
+  }
 
   function getCurrentDiagFilename() {
     const urlKey = `${location.origin}${location.pathname}${location.search}`;
@@ -220,12 +245,14 @@ export function initDebugHud({ sparql, onEvent = null }) {
     try {
       do {
         diagWriteDirty = false;
+        pulseDiagWriteLed();
         const filename = getCurrentDiagFilename();
         const text = await buildFullDiagnosticReport();
         const fh = await diagDirHandle.getFileHandle(filename, { create: true });
         const w = await fh.createWritable();
         await w.write(text);
         await w.close();
+        pulseDiagWriteLed();
         if (manual) {
           lastNotice = `Saved ${filename} (${text.length} chars) to ${diagDirName}/`;
         }
