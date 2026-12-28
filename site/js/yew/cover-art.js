@@ -369,7 +369,8 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
             stillMissing.push(qid);
           }
         }
-        logOp(`COVERS /api/yew/covers(${chunk.length}) -> 200 (wall=${wallMs}ms, srv=${json?.durationMs ?? '?'}ms, found=${found}/${chunk.length}, probed=${ps.probed ?? 0}, deferred=${ps.deferred ?? 0}, kv=${ps.totalCached ?? '?'})`);
+        const fl = ps.flush ? ` flush=${JSON.stringify(ps.flush)}` : '';
+        logOp(`COVERS /api/yew/covers(${chunk.length}) -> 200 (wall=${wallMs}ms, srv=${json?.durationMs ?? '?'}ms, found=${found}/${chunk.length}, tier=${ps.loadTier || '?'}, kv=${ps.loadedCount ?? '?'}->${ps.totalCached ?? '?'}, probed=${ps.probed ?? 0}, deferred=${ps.deferred ?? 0}${fl})`);
         if (Array.isArray(ps.details) && ps.details.length) {
           const topSlow = [...ps.details].sort((a, b) => (b.ms || 0) - (a.ms || 0)).slice(0, 6);
           for (const d of topSlow) {

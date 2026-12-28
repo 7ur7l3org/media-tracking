@@ -54,6 +54,7 @@ export function createEdgeStore(context) {
    */
   async function putJson(key, value, { l1TtlSec = 86400, kvTtlSec = null, l1Only = false } = {}) {
     const serialized = JSON.stringify(value);
+    const result = { hasKv: Boolean(kv), bytes: serialized.length, l1Ok: false, l1Err: null, kvOk: false, kvErr: null };
     const ops = [];
     if (l1) {
       const resp = new Response(serialized, {
@@ -62,13 +63,22 @@ export function createEdgeStore(context) {
           'Cache-Control': `public, max-age=${l1TtlSec}`,
         },
       });
-      ops.push(l1.put(l1Req(key), resp).catch(() => {}));
+      ops.push(
+        l1.put(l1Req(key), resp)
+          .then(() => { result.l1Ok = true; })
+          .catch((err) => { result.l1Err = err?.message || String(err); })
+      );
     }
     if (kv && !l1Only) {
       const opts = (kvTtlSec && kvTtlSec >= 60) ? { expirationTtl: kvTtlSec } : undefined;
-      ops.push(kv.put(key, serialized, opts).catch(() => {}));
+      ops.push(
+        kv.put(key, serialized, opts)
+          .then(() => { result.kvOk = true; })
+          .catch((err) => { result.kvErr = err?.message || String(err); })
+      );
     }
     await Promise.all(ops);
+    return result;
   }
 
   return {

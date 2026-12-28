@@ -67,20 +67,22 @@ async function headCheckImage(url) {
 }
 
 async function loadRawProbeMap(store, { l1TtlSec = 60 } = {}) {
-  if (!store?.getJson) return {};
+  if (!store?.getJson) return { map: {}, tier: 'NO-STORE' };
   const now = Date.now();
   try {
-    const { value } = await store.getJson(COVER_PROBE_KV_KEY, { l1TtlSec });
-    if (value && typeof value === 'object') return pruneProbeMap(value, now);
+    const { value, tier } = await store.getJson(COVER_PROBE_KV_KEY, { l1TtlSec });
+    if (value && typeof value === 'object') return { map: pruneProbeMap(value, now), tier: tier || 'HIT' };
     // One-time fallback to legacy cover-dead:v1 if cover-probe:v1 hasn't been written yet
     const legacy = await store.getJson(DEAD_COVER_KV_KEY, { l1TtlSec }).catch(() => ({ value: null }));
-    if (legacy?.value && typeof legacy.value === 'object') return pruneProbeMap(legacy.value, now);
-  } catch {}
-  return {};
+    if (legacy?.value && typeof legacy.value === 'object') return { map: pruneProbeMap(legacy.value, now), tier: `LEGACY-${legacy.tier || 'HIT'}` };
+    return { map: {}, tier: tier || 'MISS' };
+  } catch (err) {
+    return { map: {}, tier: `ERR:${err?.message || err}` };
+  }
 }
 
 export async function loadDeadCoverUrls(store) {
-  const map = await loadRawProbeMap(store, { l1TtlSec: 60 });
+  const { map } = await loadRawProbeMap(store, { l1TtlSec: 60 });
   const dead = new Set();
   for (const [u, entry] of Object.entries(map)) {
     if (!entry.ok) dead.add(u);
@@ -93,7 +95,8 @@ export async function loadDeadCoverUrls(store) {
  * helper + `deadUrls` Set + `flush()` writer (at most 1 KV write per request).
  */
 export async function createCoverProbeCache(store, { maxProbes = 20, headCheck = headCheckImage } = {}) {
-  const map = await loadRawProbeMap(store, { l1TtlSec: 60 });
+  const { map, tier: loadTier } = await loadRawProbeMap(store, { l1TtlSec: 60 });
+  const loadedCount = Object.keys(map).length;
   const deadUrls = new Set();
   for (const [u, entry] of Object.entries(map)) {
     if (!entry.ok) deadUrls.add(u);
@@ -102,6 +105,7 @@ export async function createCoverProbeCache(store, { maxProbes = 20, headCheck =
   let probesUsed = 0;
   let deferredCount = 0;
   let dirty = false;
+  let lastFlush = null;
   const inFlight = new Map(); // url -> Promise<boolean>
   const probeDetails = []; // { url, status, ok, ms, cached }
 
@@ -138,10 +142,17 @@ export async function createCoverProbeCache(store, { maxProbes = 20, headCheck =
   };
 
   const flush = async () => {
-    if (!dirty || !store?.putJson) return false;
+    if (!dirty || !store?.putJson) {
+      lastFlush = { skipped: true, dirty, hasPut: Boolean(store?.putJson) };
+      return false;
+    }
     dirty = false;
     const pruned = pruneProbeMap(map, Date.now());
-    await store.putJson(COVER_PROBE_KV_KEY, pruned, { l1TtlSec: 60, kvTtlSec: 7 * 86400 }).catch(() => {});
+    try {
+      lastFlush = (await store.putJson(COVER_PROBE_KV_KEY, pruned, { l1TtlSec: 60, kvTtlSec: 7 * 86400 })) || { ok: true };
+    } catch (err) {
+      lastFlush = { err: err?.message || String(err) };
+    }
     return true;
   };
 
@@ -153,10 +164,13 @@ export async function createCoverProbeCache(store, { maxProbes = 20, headCheck =
     probeUrl,
     flush,
     stats: () => ({
+      loadTier,
+      loadedCount,
       probed: probesUsed,
       deferred: deferredCount,
       maxProbes,
       totalCached: Object.keys(map).length,
+      flush: lastFlush,
       details: probeDetails,
     }),
   };
@@ -168,7 +182,7 @@ export async function recordDeadCoverUrls(store, rawUrls, { probe = false } = {}
   if (!uniq.length) return { recorded: [], cleared: [] };
 
   const now = Date.now();
-  const map = await loadRawProbeMap(store, { l1TtlSec: 0 });
+  const { map } = await loadRawProbeMap(store, { l1TtlSec: 0 });
 
   const recorded = [];
   const cleared = [];

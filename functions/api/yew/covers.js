@@ -48,11 +48,13 @@ export async function onRequestGet(context) {
     const store = createEdgeStore(context);
     const probeCache = await createCoverProbeCache(store, { maxProbes: 18 });
     const covers = await resolveCoversForQids(qids, { deadUrls: probeCache.deadUrls, probeUrl: probeCache.probeUrl });
-    context.waitUntil(probeCache.flush());
+    const tFlush0 = Date.now();
+    await probeCache.flush();
     return jsonResp({
       covers,
       count: Object.keys(covers).length,
       probeStats: probeCache.stats(),
+      flushMs: Date.now() - tFlush0,
       durationMs: Date.now() - t0,
     }, 200);
   } catch (err) {
