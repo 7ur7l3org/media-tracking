@@ -266,8 +266,8 @@ document.addEventListener('DOMContentLoaded', () => {
   let currentView = readStoredView();  // 'cards' | 'list'
   let currentSize = readStoredSize();  // 's' | 'm' | 'l'
   let currentGenres = readGenresFromUrl(); // Set<Qid>
+  let genreDetailsOpen = false;
   let expandedGenreNodes = new Set();
-  let showAllRootGenres = false;
   let genreSearchText = '';
   let currentFilter = '';
   let lastRenderToken = 0;
@@ -631,22 +631,24 @@ document.addEventListener('DOMContentLoaded', () => {
       </div>`;
   }
 
-  function renderGenreTreeNodes(nodes, depth = 0) {
+  function renderGenreTreeRows(nodes) {
     if (!nodes || nodes.length === 0) return '';
     return nodes.map((n) => {
-      const isSelected = currentGenres.has(n.id);
-      const hasKids = n.children.length > 0;
-      const isExpanded = hasKids && expandedGenreNodes.has(n.id);
-      const expandBtn = hasKids
-        ? `<button type="button" class="queue-genre-exp" data-genre-exp="${escapeHtml(n.id)}" aria-label="${isExpanded ? 'Collapse' : 'Expand'} ${escapeHtml(n.label)}" title="${n.children.length} sub-genre${n.children.length === 1 ? '' : 's'}">${isExpanded ? '▾' : '▸'}</button>`
+      const checked = currentGenres.has(n.id) ? ' checked' : '';
+      const kidCnt = n.children.length;
+      const canExpand = kidCnt > 0;
+      const isOpen = canExpand && expandedGenreNodes.has(n.id);
+      const expBtn = canExpand
+        ? `<button type="button" class="home-ont-exp${isOpen ? ' is-open' : ''}" data-genre-exp="${escapeHtml(n.id)}" title="Expand ${kidCnt} direct sub-genres of ${escapeHtml(n.label)}">${isOpen ? '▾' : '▸'} ${kidCnt}</button>`
+        : `<span class="home-ont-leaf">·</span>`;
+      const kidsHtml = canExpand
+        ? `<div class="home-ont-kids"${isOpen ? '' : ' hidden'}>${isOpen ? renderGenreTreeRows(n.children) : ''}</div>`
         : '';
-      const kidsHtml = isExpanded
-        ? `<div class="queue-genre-children" style="margin-left:${Math.min(depth + 1, 4) * 14}px;">${renderGenreTreeNodes(n.children, depth + 1)}</div>`
-        : '';
-      return `<div class="queue-genre-node-wrap">
-        <span class="queue-genre-chip-group${isSelected ? ' active' : ''}">
-          <button type="button" class="queue-genre-chip${isSelected ? ' active' : ''}" data-genre-id="${escapeHtml(n.id)}">${escapeHtml(n.label)} <span class="queue-genre-cnt">${n.count}</span></button>${expandBtn}
-        </span>
+      return `<div class="home-ont-row" data-ont-node="${escapeHtml(n.id)}">
+        <div class="home-ont-row-head">
+          ${expBtn}
+          <label class="home-facet-check"><input type="checkbox" value="${escapeHtml(n.id)}"${checked} data-genre-check="${escapeHtml(n.id)}"><span>${escapeHtml(n.label)} <span class="home-ont-tot" title="${n.count} item${n.count === 1 ? '' : 's'} in this queue">${n.count}</span></span></label>
+        </div>
         ${kidsHtml}
       </div>`;
     }).join('');
@@ -691,38 +693,62 @@ document.addEventListener('DOMContentLoaded', () => {
     const unconsumed = sortItems(filtered.filter(it => it.consumedCount === 0), currentSort);
     const consumed = sortItems(filtered.filter(it => it.consumedCount > 0), currentSort);
 
-    // Genre bar (pruned to genres present in this queue)
-    const activeGenrePills = Array.from(currentGenres).map((gid) => {
-      const lbl = genreTree.byId.get(gid)?.label || genreLabelsMap.get(gid) || gid;
-      return `<button type="button" class="queue-genre-chip active" data-genre-id="${escapeHtml(gid)}" title="Remove genre filter">${escapeHtml(lbl)} ×</button>`;
-    }).join('');
+    // Exact homepage-style collapsible ontology filter tree, pruned strictly to genres in this queue
+    const activeLabels = Array.from(currentGenres).map(g => genreTree.byId.get(g)?.label || genreLabelsMap.get(g) || g);
+    const activeNote = activeLabels.length
+      ? ` · ${activeLabels.length <= 3 ? activeLabels.join(', ') : `${activeLabels.slice(0, 3).join(', ')} +${activeLabels.length - 3}`}`
+      : '';
 
     let genreBarHtml = '';
     if (genreTree.roots.length > 0) {
       const q = genreSearchText.trim().toLowerCase();
-      let visibleNodes;
-      let hasMoreRoots = false;
-      if (q) {
-        visibleNodes = Array.from(genreTree.byId.values())
-          .filter(n => n.label.toLowerCase().includes(q) || n.id.toLowerCase() === q)
-          .sort((a, b) => (b.count - a.count) || a.label.localeCompare(b.label))
-          .slice(0, 40);
-      } else {
-        const ROOT_LIMIT = 14;
-        hasMoreRoots = !showAllRootGenres && genreTree.roots.length > ROOT_LIMIT;
-        visibleNodes = showAllRootGenres ? genreTree.roots : genreTree.roots.slice(0, ROOT_LIMIT);
-      }
+      const searchHits = q
+        ? Array.from(genreTree.byId.values())
+            .filter(n => n.label.toLowerCase().includes(q) || n.id.toLowerCase() === q)
+            .sort((a, b) => (b.count - a.count) || a.label.localeCompare(b.label))
+            .slice(0, 25)
+        : [];
+      const searchResultsHtml = q
+        ? (searchHits.length > 0
+            ? searchHits.map((n) => {
+                const parentLbl = n.parentId && genreTree.byId.get(n.parentId)?.label;
+                const crumb = parentLbl ? `${parentLbl} › ` : '';
+                const subTxt = n.children.length ? ` · ${n.children.length} sub` : '';
+                return `<button type="button" class="home-ont-pick" data-genre-pick="${escapeHtml(n.id)}"><strong>${escapeHtml(n.label)}</strong> <span class="home-ont-tot">${n.count}</span> <span class="small-id">${escapeHtml(crumb)}${escapeHtml(n.id)}${escapeHtml(subTxt)}</span></button>`;
+              }).join('')
+            : `<div class="small-id" style="padding:0.35rem 0.5rem;">No matching genres in this queue.</div>`)
+        : '';
+
       genreBarHtml = `
-        <div class="queue-genre-bar">
-          <div class="queue-genre-head">
-            <span class="small-id" style="font-weight:500;">Genres (${genreTree.byId.size})</span>
-            ${activeGenrePills ? `<div class="queue-genre-active">${activeGenrePills}<button type="button" class="btn-ghost queue-genre-clear" data-genre-clear="1">Clear</button></div>` : ''}
-            <input type="search" id="queueGenreSearch" class="queue-genre-search" placeholder="Search genres…" value="${escapeHtml(genreSearchText)}">
-          </div>
-          <div class="queue-genre-tree">${renderGenreTreeNodes(visibleNodes, 0)}${hasMoreRoots ? `<button type="button" class="btn-ghost queue-genre-more" data-genre-more="1">+${genreTree.roots.length - 14} more…</button>` : (showAllRootGenres && genreTree.roots.length > 14 ? `<button type="button" class="btn-ghost queue-genre-more" data-genre-less="1">Show fewer</button>` : '')}</div>
+        <div class="home-ont-filters-wrap" style="margin:0.35rem 0 0.85rem;">
+          <details class="home-facets-details" id="queueGenreDetails"${genreDetailsOpen ? ' open' : ''}>
+            <summary class="home-facets-summary">
+              <span>filter by genre<span class="home-facets-active-note">${escapeHtml(activeNote)}</span></span>
+              <span class="chevron">▼</span>
+            </summary>
+            <div class="home-facets-form">
+              <div class="home-ont-search-row">
+                <input type="text" id="queueGenreSearch" class="home-ont-search-input" placeholder="Search genres in this queue (e.g. horror, comedy, Q200092)…" value="${escapeHtml(genreSearchText)}" autocomplete="off">
+                <div class="home-ont-search-results" id="queueGenreResults"${q ? '' : ' hidden'}>${searchResultsHtml}</div>
+              </div>
+              <div class="home-facets-actions">
+                <span class="small-id">0 checked = all · tap row to expand · ${genreTree.roots.length} roots (${genreTree.byId.size} total)</span>
+                <button type="button" class="home-facet-action-btn" data-genre-clear="1">clear</button>
+              </div>
+              <div class="home-ont-tree">${renderGenreTreeRows(genreTree.roots)}</div>
+            </div>
+          </details>
         </div>`;
     } else if (missingGenresCount > 0 || genreOntologyNodes === null) {
-      genreBarHtml = `<div class="queue-genre-bar"><span class="small-id">Loading genres for ${qidsInBucket.length} items…</span></div>`;
+      genreBarHtml = `
+        <div class="home-ont-filters-wrap" style="margin:0.35rem 0 0.85rem;">
+          <details class="home-facets-details">
+            <summary class="home-facets-summary">
+              <span>filter by genre<span class="home-facets-active-note"> · loading…</span></span>
+              <span class="chevron">▼</span>
+            </summary>
+          </details>
+        </div>`;
     }
 
     const listViewClasses = `queue-item-list queue-view-${currentView} queue-size-${currentSize}`;
@@ -792,12 +818,19 @@ document.addEventListener('DOMContentLoaded', () => {
       ${unconsumedHtml}
       ${consumedHtml}`;
 
-    display.querySelectorAll('[data-genre-id]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const gid = btn.getAttribute('data-genre-id');
+    const genreDetailsEl = document.getElementById('queueGenreDetails');
+    if (genreDetailsEl) {
+      genreDetailsEl.addEventListener('toggle', () => {
+        genreDetailsOpen = genreDetailsEl.open;
+      });
+    }
+
+    display.querySelectorAll('[data-genre-check]').forEach((cb) => {
+      cb.addEventListener('change', () => {
+        const gid = cb.getAttribute('data-genre-check');
         if (!gid) return;
-        if (currentGenres.has(gid)) currentGenres.delete(gid);
-        else currentGenres.add(gid);
+        if (cb.checked) currentGenres.add(gid);
+        else currentGenres.delete(gid);
         syncGenresToUrl(currentGenres);
         renderSingleQueue(display, bucket, ++lastRenderToken);
       });
@@ -815,19 +848,36 @@ document.addEventListener('DOMContentLoaded', () => {
       });
     });
 
+    display.querySelectorAll('.home-ont-row-head').forEach((head) => {
+      head.addEventListener('click', (e) => {
+        if (e.target.closest('label, input, button')) return;
+        const expBtn = head.querySelector('[data-genre-exp]');
+        if (expBtn) expBtn.click();
+      });
+    });
+
+    display.querySelectorAll('[data-genre-pick]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const gid = btn.getAttribute('data-genre-pick');
+        if (!gid) return;
+        currentGenres.add(gid);
+        // Expand ancestors so the picked genre is visible in the tree
+        let cur = genreTree.byId.get(gid)?.parentId || '';
+        const seen = new Set();
+        while (cur && !seen.has(cur)) {
+          seen.add(cur);
+          expandedGenreNodes.add(cur);
+          cur = genreTree.byId.get(cur)?.parentId || '';
+        }
+        genreSearchText = '';
+        syncGenresToUrl(currentGenres);
+        renderSingleQueue(display, bucket, ++lastRenderToken);
+      });
+    });
+
     display.querySelector('[data-genre-clear]')?.addEventListener('click', () => {
       currentGenres.clear();
       syncGenresToUrl(currentGenres);
-      renderSingleQueue(display, bucket, ++lastRenderToken);
-    });
-
-    display.querySelector('[data-genre-more]')?.addEventListener('click', () => {
-      showAllRootGenres = true;
-      renderSingleQueue(display, bucket, ++lastRenderToken);
-    });
-
-    display.querySelector('[data-genre-less]')?.addEventListener('click', () => {
-      showAllRootGenres = false;
       renderSingleQueue(display, bucket, ++lastRenderToken);
     });
 
