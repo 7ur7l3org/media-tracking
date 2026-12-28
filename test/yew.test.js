@@ -586,3 +586,40 @@ Deno.test('architecture guard: page scripts in site/js/*.js must never bypass co
   }
   assert(violations.length === 0, `Cover-art / caching invariant violated:\n  - ${violations.join('\n  - ')}`);
 });
+
+Deno.test('architecture guard: every local JS/CSS tag in site/*.html must have ?v= and every site/js/**/*.js must be in build-info.json', async () => {
+  const violations = [];
+  const buildInfo = JSON.parse(await Deno.readTextFile(new URL('../site/build-info.json', import.meta.url)));
+  const stampedSet = new Set(buildInfo.files || []);
+
+  // 1. Every JS file under site/js/ must be fingerprinted in build-info.json
+  const walkJs = async (dirUrl, prefix) => {
+    for await (const e of Deno.readDir(dirUrl)) {
+      if (e.isDirectory) {
+        await walkJs(new URL(`${e.name}/`, dirUrl), `${prefix}/${e.name}`);
+      } else if (e.isFile && e.name.endsWith('.js')) {
+        const rel = `${prefix}/${e.name}`;
+        if (!stampedSet.has(rel)) violations.push(`site/${rel} missing from site/build-info.json files`);
+      }
+    }
+  };
+  await walkJs(new URL('../site/js/', import.meta.url), 'js');
+  if (!stampedSet.has('styles.css')) violations.push('site/styles.css missing from site/build-info.json files');
+
+  // 2. Every local <script src="..."> and <link href="..."> in site/*.html must have ?v=<sha>
+  for await (const e of Deno.readDir(new URL('../site', import.meta.url))) {
+    if (!e.isFile || !e.name.endsWith('.html')) continue;
+    const html = await Deno.readTextFile(new URL(`../site/${e.name}`, import.meta.url));
+    for (const m of html.matchAll(/<script\b[^>]*\bsrc=["'](\/?js\/[^"']+\.js(?:\?[^"']*)?)["']/gi)) {
+      if (!/\?v=[A-Za-z0-9_-]+$/.test(m[1])) {
+        violations.push(`site/${e.name}: unversioned script src="${m[1]}" (run scripts/stamp-build-info.js)`);
+      }
+    }
+    for (const m of html.matchAll(/<link\b[^>]*\bhref=["'](\/?styles\.css(?:\?[^"']*)?)["']/gi)) {
+      if (!/\?v=[A-Za-z0-9_-]+$/.test(m[1])) {
+        violations.push(`site/${e.name}: unversioned stylesheet href="${m[1]}" (run scripts/stamp-build-info.js)`);
+      }
+    }
+  }
+  assert(violations.length === 0, `Asset cache-busting guard failed:\n  - ${violations.join('\n  - ')}`);
+});
