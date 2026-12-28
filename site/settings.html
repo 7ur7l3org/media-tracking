@@ -10,7 +10,7 @@
   <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=DM+Mono:ital,wght@0,300;0,400;0,500;1,400&display=block" rel="stylesheet">
   <meta name="color-scheme" content="set-by-theme-js">
   <script src="js/theme.js"></script>
-  <link rel="stylesheet" href="styles.css?v=cb94a428">
+  <link rel="stylesheet" href="styles.css?v=5b3f1a37">
   <script src="js/auth.js" defer></script>
   <script src="js/git-sync.js" defer></script>
   <script src="js/cache.js" defer></script>
@@ -915,7 +915,7 @@
       });
       document.getElementById('settingsRefreshCaches').addEventListener('click', refreshCaches);
       document.getElementById('settingsReloadAssets').addEventListener('click', async () => {
-        const targets = ['/', '/settings.html', '/queues.html', '/consumptions.html', '/styles.css?v=cb94a428', '/build-info.json'];
+        const targets = ['/', '/settings.html', '/queues.html', '/consumptions.html', '/styles.css?v=5b3f1a37', '/build-info.json'];
         try {
           const biRes = await fetch('build-info.json', { cache: 'reload' });
           if (biRes.ok) {
@@ -970,7 +970,7 @@
       }
       detEl.textContent = 'Detecting repos accessible to this PAT…';
       try {
-        const res = await fetch('https://api.github.com/user/repos?per_page=100&affiliation=owner,collaborator,organization_member', {
+        const res = await fetch('https://api.github.com/user/repos?visibility=private&per_page=100&affiliation=owner,collaborator,organization_member', {
           headers: { Authorization: `Bearer ${pat}`, Accept: 'application/vnd.github+json' },
         });
         if (!res.ok) {
@@ -978,11 +978,11 @@
           return;
         }
         const arr = await res.json();
-        const names = Array.isArray(arr) ? arr.map(r => r?.full_name).filter(Boolean) : [];
+        const names = Array.isArray(arr) ? arr.filter(r => r && r.private !== false && r.full_name).map(r => r.full_name) : [];
         window._lastDetectedPatRepos = names;
         detEl.innerHTML = names.length
-          ? `✓ PAT grants access to: ${names.map(n => `<code>${n}</code>`).join(', ')}`
-          : 'No repositories returned for this PAT (check "Only select repositories" on GitHub).';
+          ? `✓ PAT grants private repo access to: ${names.map(n => `<code>${n}</code>`).join(', ')}`
+          : 'No private repositories returned for this PAT (check "Only select repositories" on GitHub; public repos can be shared via ?repos=owner/repo without a PAT).';
       } catch (err) {
         detEl.textContent = `Could not check PAT: ${err?.message || err}`;
       }

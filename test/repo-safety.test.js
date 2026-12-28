@@ -806,7 +806,11 @@ Deno.test('repo-core.js: readOnlyShare with #pat= only (no ?repos=) auto-discove
   globalThis.fetch = async (url) => {
     const u = String(url);
     if (u.includes('api.github.com/user/repos')) {
-      return new Response(JSON.stringify([{ html_url: 'https://github.com/org/auto', full_name: 'org/auto' }]), { status: 200 });
+      assert(u.includes('visibility=private'), 'PAT discovery must query visibility=private only');
+      return new Response(JSON.stringify([
+        { html_url: 'https://github.com/org/auto', full_name: 'org/auto', private: true },
+        { html_url: 'https://github.com/org/unrelated-public', full_name: 'org/unrelated-public', private: false },
+      ]), { status: 200 });
     }
     if (u.includes('/info/refs')) {
       return new Response(`001e# service=git-upload-pack\n0000003f${oid} refs/heads/mistress\n0000`, { status: 200 });

@@ -1350,7 +1350,7 @@ export function createRepoCore({
   async function discoverGithubPatRepos(token) {
     if (!token) return [];
     try {
-      const res = await fetch('https://api.github.com/user/repos?per_page=100&affiliation=owner,collaborator,organization_member', {
+      const res = await fetch('https://api.github.com/user/repos?visibility=private&per_page=100&affiliation=owner,collaborator,organization_member', {
         headers: {
           Authorization: `Bearer ${token}`,
           Accept: 'application/vnd.github+json',
@@ -1360,8 +1360,8 @@ export function createRepoCore({
       const arr = await res.json();
       if (!Array.isArray(arr)) return [];
       return arr
-        .map(r => r?.html_url)
-        .filter(u => typeof u === 'string' && u.startsWith('https://'));
+        .filter(r => r && r.private !== false && typeof r.html_url === 'string' && r.html_url.startsWith('https://'))
+        .map(r => r.html_url);
     } catch {
       return [];
     }
