@@ -8,6 +8,7 @@ import { createHierarchyService } from '../site/js/yew/hierarchy.js';
 import { createMagicResolver } from '../site/js/yew/magic.js';
 import { createEdgeStore } from './lib/edge-store.js';
 import { createUpstreamCache } from './lib/upstream-cache.js';
+import { installServerInhibitor } from './lib/server-inhibitor.js';
 import { onRequest as handleWisp } from './api/wisp.js';
 import {
   parseRoute,
@@ -168,18 +169,44 @@ function injectNoIndex(response) {
 }
 
 export async function onRequest(context) {
-  const { request } = context;
-  if (request.method !== 'GET' && request.method !== 'HEAD') {
-    return context.next();
+  const res = await handleRequest(context);
+  const ct = res?.headers?.get?.('content-type') || '';
+  if (res && ct.includes('text/html') && typeof HTMLRewriter !== 'undefined') {
+    return new HTMLRewriter()
+      .on('head', {
+        element(el) {
+          el.prepend('<script src="/js/yew/storage-inhibitor.js"></script>\n', { html: true });
+        },
+      })
+      .transform(res);
   }
+  return res;
+}
 
+async function handleRequest(context) {
+  const { request } = context;
   const url = new URL(request.url);
   // Handle /api/wisp directly without context.next(): Cloudflare Pages context.next() breaks 101 WebSocket message delivery!
   if (url.pathname === '/api/wisp') {
     return handleWisp(context);
   }
-  // Never intercept other /api/* routes (handled by functions/api/*)
-  if (url.pathname.startsWith('/api/')) {
+  // Telemetry sink never touches storage/cache
+  if (url.pathname === '/api/yew/telemetry') {
+    return context.next();
+  }
+
+  // Zero-authorization server storage & cache inhibitor: blocks globalThis.caches + env.YEW_CACHE
+  // and emits structured STORAGE_VIOLATION JSON with exact stack provenance for every attempted access.
+  installServerInhibitor(context);
+
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
+    return context.next();
+  }
+  // Never intercept other /api/* routes or static app pages (handled by CF Pages assets + HTMLRewriter above)
+  if (
+    url.pathname.startsWith('/api/') ||
+    /^\/(settings|queues|consumptions|test)(\.html)?$/i.test(url.pathname)
+  ) {
     return context.next();
   }
 

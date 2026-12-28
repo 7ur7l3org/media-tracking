@@ -10,14 +10,6 @@
     "/build-info.json",
     "/opensearch.xml",
     "/robots.txt",
-    "/favicon.ico",
-    "/settings.html",
-    "/settings",
-    "/queues.html",
-    "/queues",
-    "/consumptions.html",
-    "/consumptions",
-    "/test.html",
-    "/test"
+    "/favicon.ico"
   ]
 }

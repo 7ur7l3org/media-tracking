@@ -1,8 +1,8 @@
 {
-  "commit": "ac05fff",
-  "time": "2026-12-27 23:35",
-  "timestamp": 1798439743250,
-  "fingerprint": "34890f17",
+  "commit": "8ee97c4",
+  "time": "2026-12-28 00:20",
+  "timestamp": 1798442441130,
+  "fingerprint": "da145cc1",
   "files": [
     "js/auth.js",
     "js/backend.js",
@@ -34,6 +34,7 @@
     "js/yew/settings-sync.js",
     "js/yew/sparql.js",
     "js/yew/ssr.js",
+    "js/yew/storage-inhibitor.js",
     "js/yew/transport.js",
     "js/yew/tvdb-covers.js",
     "js/yew/wisp-http.js",

@@ -5,6 +5,8 @@
 //
 // Gracefully falls back to L1-only when `env.YEW_CACHE` is not bound (e.g. local dev or before binding).
 
+import { makeBlockedBindingProxy } from './server-inhibitor.js';
+
 const L1_ORIGIN = 'https://yew-edge-cache.internal/';
 
 const BOT_UA_RE = /GPTBot|OAI-SearchBot|ClaudeBot|anthropic-ai|CCBot|Bytespider|Googlebot|bingbot|Applebot|PetalBot|SemrushBot|AhrefsBot|DataForSeoBot|Amazonbot|Meta-ExternalAgent|crawler|spider|\bbot\b/i;
@@ -18,7 +20,10 @@ function isCrawlerRequest(request) {
 
 export function createEdgeStore(context) {
   const l1 = typeof caches !== 'undefined' ? caches.default : null;
-  const kv = context?.env?.YEW_CACHE || null;
+  const rawKv = context?.env?.YEW_CACHE || null;
+  const kv = rawKv
+    ? makeBlockedBindingProxy('YEW_CACHE', { url: context?.request?.url || '', method: context?.request?.method || '' })
+    : null;
   const crawlerReadOnlyKv = isCrawlerRequest(context?.request);
 
   const l1Req = (key) => new Request(`${L1_ORIGIN}${encodeURIComponent(key)}`, { method: 'GET' });

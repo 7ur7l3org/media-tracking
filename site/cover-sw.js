@@ -11,6 +11,8 @@
  * Runs 100% locally in the user's browser — our servers never proxy or touch any pixels.
  */
 
+importScripts('/js/yew/storage-inhibitor.js');
+
 const CACHE_NAME = 'ueue-cover-cache-v1';
 const TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days for 200 images
 const TTL_404_MS = 24 * 60 * 60 * 1000; // 24 hours for 404/410 (prevents 340ms network stall on every reload before onerror fallback)

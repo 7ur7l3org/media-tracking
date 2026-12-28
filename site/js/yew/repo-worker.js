@@ -4,6 +4,7 @@
 
 /* global LightningFS, git, GitHttp, importScripts */
 
+importScripts('/js/yew/storage-inhibitor.js');
 importScripts('/external/@isomorphic-git_lightning-fs@4.10.5_dist_lightning-fs.min.js');
 
 let gitLoaded = false;
