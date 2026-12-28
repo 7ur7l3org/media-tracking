@@ -219,7 +219,7 @@ export function initDebugHud({ sparql, onEvent = null }) {
         head.style.stroke = '#ef4444';
         head.style.fill = 'rgba(239, 68, 68, 0.35)';
       } else if (isActive) {
-        head.style.stroke = '#22d3ee';
+        head.style.stroke = '#0891b2';
         head.style.fill = '';
       } else {
         head.style.stroke = '';
@@ -274,8 +274,8 @@ export function initDebugHud({ sparql, onEvent = null }) {
     for (const head of heads) {
       if (typeof head.animate !== 'function') continue;
       if (head.ownerSVGElement) head.ownerSVGElement.style.overflow = 'visible';
-      const settleStroke = (autoDiagDir && diagDirHandle) ? '#22d3ee' : (getComputedStyle(head).color || 'rgb(180, 180, 180)');
-      head.style.stroke = (autoDiagDir && diagDirHandle) ? '#22d3ee' : '';
+      const settleStroke = (autoDiagDir && diagDirHandle) ? '#0891b2' : (getComputedStyle(head).color || 'rgb(180, 180, 180)');
+      head.style.stroke = (autoDiagDir && diagDirHandle) ? '#0891b2' : '';
       head.style.fill = '';
       try { diagLedAnims.get(head)?.cancel(); } catch {}
       const anim = head.animate([
