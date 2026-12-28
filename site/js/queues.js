@@ -5,7 +5,24 @@
 //   - /queues/<queue-name> or ?queue=...   -> Direct match or multi-repo disambiguation
 
 document.addEventListener('DOMContentLoaded', () => {
-  let currentSort = 'votes'; // 'votes' | 'recent' | 'oldest' | 'title'
+  const VALID_SORTS = new Set(['votes', 'recent', 'oldest', 'title']);
+  function readSortFromUrl() {
+    const raw = (new URLSearchParams(location.search || '').get('sort') || '').toLowerCase();
+    return VALID_SORTS.has(raw) ? raw : 'votes';
+  }
+  function syncSortToUrl(sort) {
+    try {
+      const u = new URL(location.href);
+      if (sort && sort !== 'votes') u.searchParams.set('sort', sort);
+      else u.searchParams.delete('sort');
+      const next = `${u.pathname}${u.search}${u.hash}`;
+      if (next !== `${location.pathname}${location.search}${location.hash}`) {
+        history.pushState(null, '', next);
+      }
+    } catch {}
+  }
+
+  let currentSort = readSortFromUrl(); // 'votes' | 'recent' | 'oldest' | 'title'
   let currentFilter = '';
   let lastRenderToken = 0;
   let lastDataSignature = '';
@@ -436,6 +453,7 @@ document.addEventListener('DOMContentLoaded', () => {
     display.querySelectorAll('[data-queue-sort]').forEach((btn) => {
       btn.addEventListener('click', () => {
         currentSort = btn.getAttribute('data-queue-sort') || 'votes';
+        syncSortToUrl(currentSort);
         renderSingleQueue(display, bucket, ++lastRenderToken);
       });
     });
@@ -562,6 +580,7 @@ document.addEventListener('DOMContentLoaded', () => {
   renderQueues({ force: true });
   document.addEventListener('backendUpdated', () => renderQueues());
   window.addEventListener('popstate', () => {
+    currentSort = readSortFromUrl();
     currentFilter = '';
     renderQueues({ force: true });
   });
