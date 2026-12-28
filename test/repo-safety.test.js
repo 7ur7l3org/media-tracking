@@ -786,3 +786,61 @@ Deno.test('repo-core.js: readOnlyShare mounts shareRepos as ro, reads merged dat
     globalThis.fetch = origFetch;
   }
 });
+
+Deno.test('repo-core.js: readOnlyShare with #pat= only (no ?repos=) auto-discovers GitHub PAT repos as ro', async () => {
+  const fs = new MockLightningFS();
+  const repoDir = '/repos/org__auto';
+  const mockGit = createMockGit(fs);
+  const oid = await mockGit.seedRepo(repoDir, 'mistress', {
+    media: {
+      'http://www.wikidata.org/entity/Q77': {
+        meta: { title: 'Auto Discovered' },
+        consumptions: [],
+        'queue-votes': { equeue: [{ when: '2026-12-27T00:00:00Z' }] },
+      },
+    },
+    meta: { queues: ['equeue'] },
+  });
+
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('api.github.com/user/repos')) {
+      return new Response(JSON.stringify([{ html_url: 'https://github.com/org/auto', full_name: 'org/auto' }]), { status: 200 });
+    }
+    if (u.includes('/info/refs')) {
+      return new Response(`001e# service=git-upload-pack\n0000003f${oid} refs/heads/mistress\n0000`, { status: 200 });
+    }
+    return new Response('{}', { status: 200 });
+  };
+
+  try {
+    const core = createRepoCore({
+      LightningFS: class { constructor() { return fs; } },
+      ensureGitLoaded: async () => {},
+      getGit: () => mockGit,
+      getGitHttp: () => ({}),
+      emit: () => {},
+    });
+    await core.handleCommand('setConfig', {
+      gitTransport: 'cors',
+      loginFallback: {
+        token: 'github_pat_auto_test',
+        authType: 'pat',
+        storage: 'sessionStorage',
+        readOnlyShare: true,
+        repo: '',
+        shareRepos: [],
+      },
+    });
+    await core.handleCommand('hello', {});
+    const syncRes = await core.handleCommand('syncAll', { force: true });
+    assertEquals(syncRes.repos.length, 1);
+    assertEquals(syncRes.repos[0].slug, 'org__auto');
+    assertEquals(syncRes.repos[0].mode, 'ro');
+    const state = await core.handleCommand('getState', {});
+    assertEquals(state.data?.media?.['http://www.wikidata.org/entity/Q77']?.meta?.title, 'Auto Discovered');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

@@ -10,7 +10,7 @@
   <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=DM+Mono:ital,wght@0,300;0,400;0,500;1,400&display=block" rel="stylesheet">
   <meta name="color-scheme" content="set-by-theme-js">
   <script src="js/theme.js"></script>
-  <link rel="stylesheet" href="styles.css?v=6dd52da2">
+  <link rel="stylesheet" href="styles.css?v=cb94a428">
   <script src="js/auth.js" defer></script>
   <script src="js/git-sync.js" defer></script>
   <script src="js/cache.js" defer></script>
@@ -224,12 +224,11 @@
     <div class="settings-card" id="shareReadOnlyCard">
       <div class="settings-card-header">
         <span class="section-label">Share Read-Only Links</span>
-        <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener" class="small-id">+ create read-only PAT on GitHub ↗</a>
+        <a href="https://github.com/settings/personal-access-tokens/new?name=ueue-read-only-share&amp;contents=read" target="_blank" rel="noopener" class="small-id">+ create read-only PAT on GitHub ↗</a>
       </div>
       <div class="small-id" style="margin-bottom:0.65rem;line-height:1.5;">
-        Save &amp; track active read-only share links in your settings repo (links land on Home; open in incognito to navigate and copy any subpage URL). For private repos, create a
-        <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Fine-Grained PAT ↗</a>
-        → <strong>Only select repositories</strong> → <strong>Repository permissions → Contents: Read-only</strong>.
+        Save &amp; track active read-only share links in your settings repo (links land on Home; open in incognito to navigate and share any subpage).
+        <br><strong>To create a GitHub PAT:</strong> open <a href="https://github.com/settings/personal-access-tokens/new?name=ueue-read-only-share&amp;contents=read" target="_blank" rel="noopener">Fine-Grained PAT ↗</a> → <strong>Only select repositories</strong> → tick <span id="shareMountedReposHint">your mounted tracking repo(s)</span> → <strong>Repository permissions → Contents: Read-only</strong> → paste below (repos are auto-detected from the PAT).
       </div>
       <div id="savedSharesList" style="margin-bottom:0.85rem;"></div>
       <div style="padding-top:0.75rem;border-top:1px solid var(--border);">
@@ -237,17 +236,12 @@
           <span class="settings-row-label">Label</span>
           <input type="text" id="shareLabelInput" placeholder="e.g. friends / equeue (optional)" style="flex:2;min-width:210px;">
         </div>
-        <div class="settings-row" style="align-items:flex-start;">
-          <span class="settings-row-label">Repos</span>
-          <div id="shareReposCheckboxes" style="display:flex;flex-direction:column;gap:0.35rem;flex:1;">
-            <span class="small-id">Mount a content repo above first.</span>
-          </div>
-        </div>
         <div class="settings-row">
           <span class="settings-row-label">Read-Only PAT</span>
-          <input type="password" id="sharePatInput" placeholder="github_pat_… (leave blank for public repos)" style="flex:2;min-width:210px;" autocomplete="off">
+          <input type="password" id="sharePatInput" placeholder="paste github_pat_…" style="flex:2;min-width:210px;" autocomplete="off">
           <button type="button" id="shareTogglePatBtn" class="btn-ghost">show</button>
         </div>
+        <div id="shareDetectedRepos" class="small-id" style="margin:0.25rem 0 0.45rem;opacity:0.85;"></div>
         <div class="settings-row">
           <span class="settings-row-label">Action</span>
           <button type="button" id="saveCopyShareUrlBtn" style="border-color:var(--accent);color:var(--accent);">+ Save &amp; Copy Link</button>
@@ -866,7 +860,12 @@
       });
       window.addEventListener('ueue:reposStatus', () => { renderImportsUi(); renderShareReposUi(); renderSavedSharesUi(); });
       document.addEventListener('backendUpdated', () => { renderImportsUi(); renderShareReposUi(); renderSavedSharesUi(); });
-      document.getElementById('sharePatInput')?.addEventListener('input', updateShareUrlPreview);
+      let patDetectTimer = null;
+      document.getElementById('sharePatInput')?.addEventListener('input', () => {
+        updateShareUrlPreview();
+        clearTimeout(patDetectTimer);
+        patDetectTimer = setTimeout(detectPatReposForUi, 350);
+      });
       document.getElementById('shareTogglePatBtn')?.addEventListener('click', () => {
         const inp = document.getElementById('sharePatInput');
         const btn = document.getElementById('shareTogglePatBtn');
@@ -876,30 +875,32 @@
         btn.textContent = show ? 'hide' : 'show';
       });
       document.getElementById('saveCopyShareUrlBtn')?.addEventListener('click', () => {
-        const box = document.getElementById('shareReposCheckboxes');
-        const selected = box ? Array.from(box.querySelectorAll('input[type="checkbox"]:checked')).map(el => el.value).filter(Boolean) : [];
         const notice = document.getElementById('shareUrlNotice');
-        if (!selected.length) {
-          if (notice) notice.textContent = 'Select at least one repository above.';
+        const pat = (document.getElementById('sharePatInput')?.value || '').trim();
+        if (!pat) {
+          if (notice) notice.textContent = 'Paste a read-only PAT above first.';
           return;
         }
         const label = (document.getElementById('shareLabelInput')?.value || '').trim();
-        const pat = (document.getElementById('sharePatInput')?.value || '').trim();
-        const url = formatShareUrl(selected, pat, { maskPat: false });
+        const detected = Array.isArray(window._lastDetectedPatRepos) ? window._lastDetectedPatRepos : [];
+        const url = formatShareUrl(detected, pat, { maskPat: false });
         const shares = [...(window.yew?.settingsSync?.getLocalShares?.() || [])];
         shares.unshift({
           id: `share_${Date.now()}`,
-          label: label || selected.join(', '),
-          repos: selected,
-          ...(pat ? { pat } : {}),
+          label: label || (detected.length ? detected.join(', ') : 'Read-only share'),
+          repos: detected,
+          pat,
           createdAt: new Date().toISOString(),
         });
         window.yew?.settingsSync?.setLocalShares?.(shares);
         markDirty(true);
         const lblEl = document.getElementById('shareLabelInput');
         const patEl = document.getElementById('sharePatInput');
+        const detEl = document.getElementById('shareDetectedRepos');
         if (lblEl) lblEl.value = '';
         if (patEl) patEl.value = '';
+        if (detEl) detEl.textContent = '';
+        window._lastDetectedPatRepos = [];
         renderSavedSharesUi();
         updateShareUrlPreview();
         copyTextSync(url, notice, 'Saved to settings (push Settings to sync) & copied share URL!');
@@ -914,7 +915,7 @@
       });
       document.getElementById('settingsRefreshCaches').addEventListener('click', refreshCaches);
       document.getElementById('settingsReloadAssets').addEventListener('click', async () => {
-        const targets = ['/', '/settings.html', '/queues.html', '/consumptions.html', '/styles.css?v=6dd52da2', '/build-info.json'];
+        const targets = ['/', '/settings.html', '/queues.html', '/consumptions.html', '/styles.css?v=cb94a428', '/build-info.json'];
         try {
           const biRes = await fetch('build-info.json', { cache: 'reload' });
           if (biRes.ok) {
@@ -946,12 +947,45 @@
     }
 
     function formatShareUrl(repos, pat, { maskPat = false } = {}) {
-      if (!Array.isArray(repos) || !repos.length) return '';
-      const base = `${location.origin}/?repos=${encodeURIComponent(repos.join(',')).replace(/%2F/gi, '/').replace(/%2C/gi, ',')}`;
       const cleanPat = String(pat || '').trim();
-      if (!cleanPat) return base;
-      const shownPat = maskPat ? `${cleanPat.slice(0, 12)}…${cleanPat.slice(-4)}` : encodeURIComponent(cleanPat);
-      return `${base}#pat=${shownPat}`;
+      const repoList = Array.isArray(repos) ? repos.filter(Boolean) : [];
+      // GitHub PATs auto-discover their scoped repos via GET /user/repos, so #pat=... alone is sufficient!
+      // Non-PAT public shares (or future non-GitHub hosts) include ?repos=... explicitly.
+      if (cleanPat) {
+        const shownPat = maskPat ? `${cleanPat.slice(0, 12)}…${cleanPat.slice(-4)}` : encodeURIComponent(cleanPat);
+        return `${location.origin}/#pat=${shownPat}`;
+      }
+      if (!repoList.length) return '';
+      return `${location.origin}/?repos=${encodeURIComponent(repoList.join(',')).replace(/%2F/gi, '/').replace(/%2C/gi, ',')}`;
+    }
+
+    async function detectPatReposForUi() {
+      const pat = (document.getElementById('sharePatInput')?.value || '').trim();
+      const detEl = document.getElementById('shareDetectedRepos');
+      if (!detEl) return;
+      window._lastDetectedPatRepos = [];
+      if (!pat || pat.length < 15) {
+        detEl.textContent = '';
+        return;
+      }
+      detEl.textContent = 'Detecting repos accessible to this PAT…';
+      try {
+        const res = await fetch('https://api.github.com/user/repos?per_page=100&affiliation=owner,collaborator,organization_member', {
+          headers: { Authorization: `Bearer ${pat}`, Accept: 'application/vnd.github+json' },
+        });
+        if (!res.ok) {
+          detEl.textContent = `Could not inspect PAT on GitHub (HTTP ${res.status}) — link will still work if PAT is valid.`;
+          return;
+        }
+        const arr = await res.json();
+        const names = Array.isArray(arr) ? arr.map(r => r?.full_name).filter(Boolean) : [];
+        window._lastDetectedPatRepos = names;
+        detEl.innerHTML = names.length
+          ? `✓ PAT grants access to: ${names.map(n => `<code>${n}</code>`).join(', ')}`
+          : 'No repositories returned for this PAT (check "Only select repositories" on GitHub).';
+      } catch (err) {
+        detEl.textContent = `Could not check PAT: ${err?.message || err}`;
+      }
     }
 
     function renderSavedSharesUi() {
@@ -968,10 +1002,11 @@
         const maskedPat = sh.pat ? `${sh.pat.slice(0, 12)}…${sh.pat.slice(-4)}` : 'public (no PAT)';
         const created = sh.createdAt ? new Date(sh.createdAt).toLocaleDateString() : '';
         const fullUrl = formatShareUrl(repos, sh.pat, { maskPat: false });
+        const repoText = repos.length ? `<code>${esc(repos.join(', '))}</code> · ` : '';
         return `<div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;flex-wrap:wrap;padding:0.45rem 0;border-bottom:1px solid var(--border);">
           <div style="min-width:0;flex:1;">
-            <div><strong>${esc(sh.label || repos.join(', '))}</strong>${created ? ` <span class="small-id">· ${esc(created)}</span>` : ''}</div>
-            <div class="small-id" style="word-break:break-all;"><code>${esc(repos.join(', '))}</code> · ${esc(maskedPat)}</div>
+            <div><strong>${esc(sh.label || repos.join(', ') || 'Read-only share')}</strong>${created ? ` <span class="small-id">· ${esc(created)}</span>` : ''}</div>
+            <div class="small-id" style="word-break:break-all;">${repoText}${esc(maskedPat)}</div>
           </div>
           <div style="display:inline-flex;gap:0.35rem;align-items:center;">
             <button type="button" class="btn-ghost" data-share-copy="${idx}">Copy</button>
@@ -1002,37 +1037,21 @@
     }
 
     function renderShareReposUi() {
-      const box = document.getElementById('shareReposCheckboxes');
-      if (!box) return;
+      const hint = document.getElementById('shareMountedReposHint');
+      if (!hint) return;
       const mounted = window.gitSync?.getMountedRepos?.() || [];
-      const prevChecked = new Set(
-        Array.from(box.querySelectorAll('input[type="checkbox"]:checked')).map(el => el.value)
-      );
-      const hadInputs = box.querySelectorAll('input[type="checkbox"]').length > 0;
-      if (!mounted.length) {
-        box.innerHTML = '<span class="small-id">Mount a content repo above first.</span>';
-        updateShareUrlPreview();
-        return;
-      }
       const shortRepo = (u) => String(u || '').replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/i, '').replace(/\/+$/, '');
-      box.innerHTML = mounted.map((r) => {
-        const val = shortRepo(r.url);
-        const checked = hadInputs ? prevChecked.has(val) : true;
-        return `<label style="display:inline-flex;align-items:center;gap:0.4rem;cursor:pointer;font-size:0.85rem;">
-          <input type="checkbox" value="${val}"${checked ? ' checked' : ''}>
-          <span><code>${val}</code>${r.label && r.label !== r.repo ? ` <span class="small-id">(${r.label})</span>` : ''}</span>
-        </label>`;
-      }).join('');
-      box.querySelectorAll('input[type="checkbox"]').forEach(cb => cb.addEventListener('change', updateShareUrlPreview));
+      if (!mounted.length) {
+        hint.textContent = 'your mounted tracking repo(s)';
+      } else {
+        hint.innerHTML = mounted.map(r => `<code>${shortRepo(r.url)}</code>`).join(' and/or ');
+      }
       updateShareUrlPreview();
     }
 
     function buildShareUrl({ maskPat = false } = {}) {
-      const box = document.getElementById('shareReposCheckboxes');
-      if (!box) return '';
-      const selected = Array.from(box.querySelectorAll('input[type="checkbox"]:checked')).map(el => el.value).filter(Boolean);
       const pat = (document.getElementById('sharePatInput')?.value || '').trim();
-      return formatShareUrl(selected, pat, { maskPat });
+      return formatShareUrl([], pat, { maskPat });
     }
 
     function updateShareUrlPreview() {
@@ -1040,7 +1059,7 @@
       const openLink = document.getElementById('openShareUrlLink');
       const fullUrl = buildShareUrl({ maskPat: false });
       const maskedUrl = buildShareUrl({ maskPat: true });
-      if (prev) prev.textContent = maskedUrl || 'Select at least one repo to generate a share URL.';
+      if (prev) prev.textContent = maskedUrl || 'Paste a read-only PAT above to generate a share URL.';
       if (openLink) {
         if (fullUrl) {
           openLink.href = fullUrl;

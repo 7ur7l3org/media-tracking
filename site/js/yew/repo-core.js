@@ -1347,6 +1347,26 @@ export function createRepoCore({
     });
   }
 
+  async function discoverGithubPatRepos(token) {
+    if (!token) return [];
+    try {
+      const res = await fetch('https://api.github.com/user/repos?per_page=100&affiliation=owner,collaborator,organization_member', {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json',
+        },
+      });
+      if (!res.ok) return [];
+      const arr = await res.json();
+      if (!Array.isArray(arr)) return [];
+      return arr
+        .map(r => r?.html_url)
+        .filter(u => typeof u === 'string' && u.startsWith('https://'));
+    } catch {
+      return [];
+    }
+  }
+
   // ---------- Content Repo Sync & Verification ----------
   async function syncAllRepos({ force = false } = {}) {
     if (allSyncPromise) {
@@ -1354,13 +1374,22 @@ export function createRepoCore({
       return allSyncPromise;
     }
     allSyncPromise = (async () => {
-      const login = await getValidLogin();
-      if (!login?.token) return [];
+      let login = await getValidLogin();
+      if (!login?.token && !(login?.readOnlyShare && login?.shareRepos?.length)) return [];
       pushStatus('resolving repos…');
 
       let rootImports = [];
-      if (login.readOnlyShare && Array.isArray(login.shareRepos) && login.shareRepos.length > 0) {
-        rootImports = login.shareRepos.map(url => ({ url, mode: 'ro' }));
+      if (login.readOnlyShare) {
+        let shareRepos = Array.isArray(login.shareRepos) ? login.shareRepos.filter(Boolean) : [];
+        if (shareRepos.length === 0 && login.token) {
+          emitDiag('WORKER readOnlyShare: auto-discovering repos accessible to GitHub PAT…');
+          shareRepos = await discoverGithubPatRepos(login.token);
+          if (shareRepos.length > 0) {
+            login = { ...login, repo: shareRepos[0], shareRepos };
+            await saveStoredLogin(login);
+          }
+        }
+        rootImports = shareRepos.map(url => ({ url, mode: 'ro' }));
       } else if (Array.isArray(workerConfig.localImports) && workerConfig.localImports.length > 0) {
         rootImports = workerConfig.localImports;
       } else {
@@ -1385,11 +1414,13 @@ export function createRepoCore({
           return readLocalRepoConfig(repoDesc);
         },
       });
+      const prevSlugs = mountedRepos.map(r => r.slug).join(',');
       lastDag = dagResult;
       mountedRepos = dagResult.repos;
+      const nextSlugs = mountedRepos.map(r => r.slug).join(',');
       lastAllSyncAt = Date.now();
-      if (anyUpdated || stateRev === 0) {
-        await rebuildMergedData(anyUpdated ? 'sync' : 'init');
+      if (anyUpdated || stateRev === 0 || prevSlugs !== nextSlugs) {
+        await rebuildMergedData(anyUpdated || prevSlugs !== nextSlugs ? 'sync' : 'init');
       }
       const count = mountedRepos.length;
       const erroredRepos = mountedRepos

@@ -115,13 +115,13 @@ function bootstrapReadOnlyShareFromUrl() {
       ? Array.from(new Set(rawRepos.split(",").map(normalizeShareRepoUrl).filter(Boolean)))
       : [];
 
-    if (pat && shareRepos.length > 0) {
+    if (pat || shareRepos.length > 0) {
       const shareLogin = {
         token: pat,
         authType: "pat",
         storage: "sessionStorage",
         readOnlyShare: true,
-        repo: shareRepos[0],
+        repo: shareRepos[0] || "",
         shareRepos,
       };
       saveLoginSession(shareLogin);
@@ -160,11 +160,12 @@ function renderReadOnlyShareBanner() {
   const header = document.querySelector("header.site-header");
   if (!header || existing) return;
   const labels = (share.shareRepos || [share.repo]).filter(Boolean).map(u => u.replace(/^https?:\/\/github\.com\//i, ""));
+  const labelText = labels.length ? ` (${labels.join(", ")})` : "";
   const banner = document.createElement("span");
   banner.id = "readOnlyShareBanner";
   banner.className = "small-id";
   banner.style.cssText = "margin-left:0.6rem;padding:0.15rem 0.45rem;border:1px solid var(--border,#444);border-radius:4px;font-size:0.75rem;";
-  banner.innerHTML = `read-only share (${labels.join(", ")}) · <a href="#" id="exitReadOnlyShareLink">Exit</a>`;
+  banner.innerHTML = `read-only share${labelText} · <a href="#" id="exitReadOnlyShareLink">Exit</a>`;
   header.appendChild(banner);
   banner.querySelector("#exitReadOnlyShareLink")?.addEventListener("click", async (ev) => {
     ev.preventDefault();
