@@ -13,18 +13,35 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function readStoredView() {
     try {
+      const fromUrl = (new URLSearchParams(location.search || '').get('view') || '').toLowerCase();
+      if (VALID_VIEWS.has(fromUrl)) return fromUrl;
       const v = (localStorage.getItem(QUEUE_VIEW_KEY) || '').toLowerCase();
-      return VALID_VIEWS.has(v) ? v : 'list';
-    } catch { return 'list'; }
+      return VALID_VIEWS.has(v) ? v : 'cards';
+    } catch { return 'cards'; }
   }
   function readStoredSize() {
     try {
+      const fromUrl = (new URLSearchParams(location.search || '').get('size') || '').toLowerCase();
+      if (VALID_SIZES.has(fromUrl)) return fromUrl;
       const s = (localStorage.getItem(QUEUE_SIZE_KEY) || '').toLowerCase();
       return VALID_SIZES.has(s) ? s : 'm';
     } catch { return 'm'; }
   }
   function saveStoredPref(key, val) {
     try { localStorage.setItem(key, val); } catch {}
+  }
+  function syncViewToUrl(view, size) {
+    try {
+      const u = new URL(location.href);
+      if (view && view !== 'cards') u.searchParams.set('view', view);
+      else u.searchParams.delete('view');
+      if (view === 'cards' && size && size !== 'm') u.searchParams.set('size', size);
+      else u.searchParams.delete('size');
+      const next = `${u.pathname}${u.search}${u.hash}`;
+      if (next !== `${location.pathname}${location.search}${location.hash}`) {
+        history.pushState(null, '', next);
+      }
+    } catch {}
   }
 
   function readSortFromUrl() {
@@ -499,6 +516,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!VALID_VIEWS.has(v)) return;
         currentView = v;
         saveStoredPref(QUEUE_VIEW_KEY, currentView);
+        syncViewToUrl(currentView, currentSize);
         applyQueueViewClasses();
       });
     });
@@ -509,6 +527,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!VALID_SIZES.has(s)) return;
         currentSize = s;
         saveStoredPref(QUEUE_SIZE_KEY, currentSize);
+        syncViewToUrl(currentView, currentSize);
         applyQueueViewClasses();
       });
     });
@@ -654,6 +673,8 @@ document.addEventListener('DOMContentLoaded', () => {
   document.addEventListener('backendUpdated', () => renderQueues());
   window.addEventListener('popstate', () => {
     currentSort = readSortFromUrl();
+    currentView = readStoredView();
+    currentSize = readStoredSize();
     currentFilter = '';
     renderQueues({ force: true });
   });
