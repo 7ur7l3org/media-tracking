@@ -680,7 +680,8 @@ export function initDebugHud({ sparql, onEvent = null }) {
     syncContainerChrome();
     const ver = window.yew?.getConfig?.().versions?.hierarchy || 'v2';
     const wInfo = window.yew?.repoClient?.getWorkerInfo?.();
-    const isWorkerStale = Boolean(expectedFingerprint && wInfo?.active && wInfo.ver && wInfo.ver !== 'dev' && wInfo.ver !== expectedFingerprint);
+    const wVerClean = String(wInfo?.ver || '').replace(/-share$/, '');
+    const isWorkerStale = Boolean(expectedFingerprint && wInfo?.active && wVerClean && wVerClean !== 'dev' && wVerClean !== expectedFingerprint);
     const isStale = Boolean((expectedFingerprint && codeFingerprint.length === 8 && codeFingerprint !== expectedFingerprint) || isWorkerStale);
     const isDeploying = Boolean(upstreamFingerprint && expectedFingerprint && upstreamFingerprint !== expectedFingerprint);
     const versionParts = [
