@@ -200,8 +200,74 @@ export function initDebugHud({ sparql, onEvent = null }) {
   let diagSessionFilename = '';
   let diagWriteInFlight = false;
   let diagWriteDirty = false;
+  let diagRegrantInFlight = false;
+  let diagTapArmed = false;
   const diagLedAnims = new WeakMap();
   let diagLedTick = 0;
+
+  function syncDiagLedState() {
+    if (typeof document === 'undefined') return;
+    const links = document.querySelectorAll('.nav-user-link');
+    const isPending = Boolean(autoDiagDir && diagDirPendingHandle && !diagDirHandle);
+    const isActive = Boolean(autoDiagDir && diagDirHandle);
+    for (const link of links) {
+      link.style.borderRadius = '4px';
+      link.style.transition = 'background-color 450ms ease';
+      if (isPending) {
+        link.style.backgroundColor = 'rgba(239, 68, 68, 0.18)';
+      } else if (isActive) {
+        link.style.backgroundColor = 'rgba(34, 211, 238, 0.14)';
+      } else {
+        link.style.backgroundColor = '';
+      }
+      const head = link.querySelector('svg circle');
+      if (!head) continue;
+      if (isPending) {
+        try { diagLedAnims.get(head)?.cancel(); } catch {}
+        head.style.stroke = '#ef4444';
+        head.style.fill = 'rgba(239, 68, 68, 0.35)';
+      } else {
+        head.style.stroke = '';
+        head.style.fill = '';
+      }
+    }
+  }
+
+  function disarmRegrantTap() {
+    if (!diagTapArmed || typeof document === 'undefined') return;
+    diagTapArmed = false;
+    document.removeEventListener('click', onAnyTapRegrant, true);
+  }
+
+  async function onAnyTapRegrant() {
+    if (!autoDiagDir || diagDirHandle || !diagDirPendingHandle || diagRegrantInFlight) {
+      if (diagDirHandle || !diagDirPendingHandle || !autoDiagDir) disarmRegrantTap();
+      return;
+    }
+    diagRegrantInFlight = true;
+    try {
+      const perm = await diagDirPendingHandle.requestPermission({ mode: 'readwrite' });
+      if (perm === 'granted') {
+        diagDirHandle = diagDirPendingHandle;
+        diagDirPendingHandle = null;
+        diagDirName = diagDirHandle.name || 'folder';
+        disarmRegrantTap();
+        syncDiagLedState();
+        render();
+        flushDiagToFolder({ manual: false });
+      }
+    } catch {}
+    finally {
+      diagRegrantInFlight = false;
+    }
+  }
+
+  function armRegrantTap() {
+    if (diagTapArmed || typeof document === 'undefined') return;
+    if (!autoDiagDir || diagDirHandle || !diagDirPendingHandle) return;
+    diagTapArmed = true;
+    document.addEventListener('click', onAnyTapRegrant, true);
+  }
 
   function pulseDiagWriteLed() {
     if (typeof document === 'undefined') return;
@@ -213,6 +279,8 @@ export function initDebugHud({ sparql, onEvent = null }) {
     for (const head of heads) {
       if (typeof head.animate !== 'function') continue;
       if (head.ownerSVGElement) head.ownerSVGElement.style.overflow = 'visible';
+      head.style.stroke = '';
+      head.style.fill = '';
       const baseStroke = getComputedStyle(head).color || 'rgb(180, 180, 180)';
       try { diagLedAnims.get(head)?.cancel(); } catch {}
       const anim = head.animate([
@@ -267,6 +335,8 @@ export function initDebugHud({ sparql, onEvent = null }) {
       if (err?.name === 'NotAllowedError' || err?.name === 'SecurityError') {
         diagDirPendingHandle = diagDirHandle;
         diagDirHandle = null;
+        armRegrantTap();
+        syncDiagLedState();
       }
       return false;
     } finally {
@@ -291,6 +361,8 @@ export function initDebugHud({ sparql, onEvent = null }) {
           diagDirHandle = diagDirPendingHandle;
           diagDirPendingHandle = null;
           diagDirName = diagDirHandle.name || 'folder';
+          disarmRegrantTap();
+          syncDiagLedState();
           return true;
         }
       } catch {}
@@ -299,7 +371,9 @@ export function initDebugHud({ sparql, onEvent = null }) {
       diagDirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
       diagDirPendingHandle = null;
       diagDirName = diagDirHandle.name || 'folder';
+      disarmRegrantTap();
       await saveDiagDirHandle(diagDirHandle);
+      syncDiagLedState();
     }
     return Boolean(diagDirHandle);
   }
@@ -314,10 +388,14 @@ export function initDebugHud({ sparql, onEvent = null }) {
       if (perm === 'granted') {
         diagDirHandle = saved;
         diagDirPendingHandle = null;
+        disarmRegrantTap();
+        syncDiagLedState();
         render();
         if (autoDiagDir) triggerAutoDiagWrite();
       } else {
         diagDirPendingHandle = saved;
+        if (autoDiagDir) armRegrantTap();
+        syncDiagLedState();
         render();
       }
     } catch {}
@@ -1257,8 +1335,11 @@ export function initDebugHud({ sparql, onEvent = null }) {
           }
         }
       } else {
+        disarmRegrantTap();
+        syncDiagLedState();
         lastNotice = 'Auto-save diag disabled (manual Save button still works)';
       }
+      syncDiagLedState();
       render();
     });
     container.querySelector('[data-act="edge-cache"]')?.addEventListener('change', (e) => {
