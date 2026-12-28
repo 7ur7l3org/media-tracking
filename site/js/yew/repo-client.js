@@ -86,7 +86,7 @@ function readTabConfigSnapshot() {
 
 function getPageBuildTag() {
   try {
-    const el = document.querySelector('link[href*="/js/yew/bridge.js?v="], script[src*="/js/yew/bridge.js?v="], script[src*="/js/main.js?v="]');
+    const el = document.querySelector('link[href*="js/yew/bridge.js?v="], script[src*="js/yew/bridge.js?v="], script[src*="js/main.js?v="]');
     const raw = el?.getAttribute('href') || el?.getAttribute('src') || '';
     const m = raw.match(/[?&]v=([A-Za-z0-9_-]+)/);
     if (m && m[1]) return m[1];
@@ -419,6 +419,7 @@ export function getInFlight() {
 
 export function getMountedRepos() {
   if (cachedMountedRepos.length > 0) return cachedMountedRepos;
+  if (readUrlReadOnlyShare()) return [];
   try {
     const raw = localStorage.getItem('ueue.mountedRepos');
     if (raw) {

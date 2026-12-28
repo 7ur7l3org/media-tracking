@@ -102,12 +102,15 @@ document.addEventListener("DOMContentLoaded", function() {
   queueMicrotask(async () => {
     try {
       const login = typeof getLogin === 'function' ? await getLogin() : null;
-      if (!login?.token) return;
+      if (!login?.token && !(login?.readOnlyShare && login?.shareRepos?.length)) return;
       window.currentLogin = login;
       if (login.settingsRepo && window.yew?.settingsSync?.syncSettingsRepo) {
         await window.yew.settingsSync.syncSettingsRepo(login).catch(() => {});
       }
       await window.gitSync?.syncRepo?.();
-    } catch {}
+    } catch (err) {
+      console.error('consumptions background sync failed:', err);
+      window.yew?.debug?.logOp?.(`CONSUMPTIONS sync ERR: ${err?.message || err}`);
+    }
   });
 });
