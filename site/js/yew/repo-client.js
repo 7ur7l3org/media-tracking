@@ -23,6 +23,36 @@ let cachedMountedRepos = [];
 let cachedRepoStatuses = {};
 let cachedDag = { repos: [], edges: [], cycles: [] };
 
+function readUrlReadOnlyShare() {
+  if (typeof location === 'undefined') return null;
+  try {
+    const sp = new URLSearchParams(location.search || '');
+    const hp = new URLSearchParams((location.hash || '').replace(/^#/, ''));
+    const pat = (hp.get('pat') || hp.get('token') || '').trim();
+    const rawRepos = (sp.get('repos') || sp.get('repo') || '').trim();
+    const shareRepos = rawRepos
+      ? Array.from(new Set(rawRepos.split(',').map((raw) => {
+          const s = String(raw || '').trim().replace(/\/+$/, '').replace(/\.git$/i, '');
+          if (!s) return '';
+          if (/^https?:\/\//i.test(s)) return s;
+          if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(s)) return `https://github.com/${s}`;
+          return '';
+        }).filter(Boolean)))
+      : [];
+    if (!pat && shareRepos.length === 0) return null;
+    return {
+      token: pat,
+      authType: 'pat',
+      storage: 'url',
+      readOnlyShare: true,
+      repo: shareRepos[0] || '',
+      shareRepos,
+    };
+  } catch {
+    return null;
+  }
+}
+
 function readTabConfigSnapshot() {
   let gitTransport = 'cors';
   let wispUrl = '';
@@ -30,8 +60,14 @@ function readTabConfigSnapshot() {
   let localImports = null;
   let loginFallback = null;
   try {
-    gitTransport = localStorage.getItem('ueue.gitTransport') === 'wisp' ? 'wisp' : 'cors';
+    const urlShare = readUrlReadOnlyShare();
     wispUrl = (localStorage.getItem('ueue.wispUrl') || '').trim();
+    if (urlShare) {
+      loginFallback = urlShare;
+      gitTransport = localStorage.getItem('ueue.gitTransport') === 'cors' ? 'cors' : 'wisp';
+      return { gitTransport, wispUrl, mountedReposCache: null, localImports: null, loginFallback };
+    }
+    gitTransport = localStorage.getItem('ueue.gitTransport') === 'wisp' ? 'wisp' : 'cors';
     const mr = localStorage.getItem('ueue.mountedRepos');
     if (mr) mountedReposCache = JSON.parse(mr);
     const li = localStorage.getItem('ueue.imports') || localStorage.getItem('ueue.localImports');
@@ -42,18 +78,8 @@ function readTabConfigSnapshot() {
         localImports = cachedCfg.imports;
       }
     }
-    const ssLogin = sessionStorage.getItem('login_info');
-    const lsLogin = localStorage.getItem('login_info');
-    const parsedSession = ssLogin ? JSON.parse(ssLogin) : null;
-    if (parsedSession?.readOnlyShare && parsedSession?.token) {
-      loginFallback = parsedSession;
-      // Default unauthenticated share viewers to zero-trust Wisp+TLS (no CORS proxy needed!)
-      gitTransport = localStorage.getItem('ueue.gitTransport') === 'cors' ? 'cors' : 'wisp';
-      mountedReposCache = null;
-      localImports = null;
-    } else if (lsLogin || parsedSession) {
-      loginFallback = lsLogin ? JSON.parse(lsLogin) : parsedSession;
-    }
+    const lsLogin = localStorage.getItem('login_info') || sessionStorage.getItem('login_info');
+    if (lsLogin) loginFallback = JSON.parse(lsLogin);
   } catch {}
   return { gitTransport, wispUrl, mountedReposCache, localImports, loginFallback };
 }
@@ -72,9 +98,12 @@ function getPageBuildTag() {
   return '';
 }
 
-function getWorkerScriptUrl() {
+function getWorkerScriptUrl(isShare = false) {
   const tag = getPageBuildTag();
-  return tag ? `/js/yew/repo-worker.js?v=${tag}` : '/js/yew/repo-worker.js';
+  const params = [];
+  if (tag) params.push(`v=${tag}`);
+  if (isShare) params.push('share=1');
+  return params.length ? `/js/yew/repo-worker.js?${params.join('&')}` : '/js/yew/repo-worker.js';
 }
 
 function loadClassicScript(src) {
@@ -204,10 +233,12 @@ function handleWorkerMessage(msg) {
     if (msg.dag) cachedDag = msg.dag;
     if (Array.isArray(msg.mountedRepos)) {
       cachedMountedRepos = msg.mountedRepos;
-      try {
-        if (msg.mountedRepos.length > 0) localStorage.setItem('ueue.mountedRepos', JSON.stringify(msg.mountedRepos));
-        else localStorage.removeItem('ueue.mountedRepos');
-      } catch {}
+      if (!readUrlReadOnlyShare()) {
+        try {
+          if (msg.mountedRepos.length > 0) localStorage.setItem('ueue.mountedRepos', JSON.stringify(msg.mountedRepos));
+          else localStorage.removeItem('ueue.mountedRepos');
+        } catch {}
+      }
     }
     renderDivergedBanner();
     window.dispatchEvent(new CustomEvent('ueue:reposStatus', {
@@ -230,9 +261,11 @@ function handleWorkerMessage(msg) {
     cachedState = null;
     if (Array.isArray(msg.mountedRepos)) {
       cachedMountedRepos = msg.mountedRepos;
-      try {
-        if (msg.mountedRepos.length > 0) localStorage.setItem('ueue.mountedRepos', JSON.stringify(msg.mountedRepos));
-      } catch {}
+      if (!readUrlReadOnlyShare()) {
+        try {
+          if (msg.mountedRepos.length > 0) localStorage.setItem('ueue.mountedRepos', JSON.stringify(msg.mountedRepos));
+        } catch {}
+      }
     }
     const activeQid = window.currentEntity?.id || window._pendingEntityQid || '';
     if (activeQid && typeof window.loadEntityTrackingSlice === 'function') {
@@ -266,8 +299,10 @@ async function bootInTabCore() {
       }
     };
   }
+  const isShare = Boolean(readUrlReadOnlyShare());
   localCore = createRepoCore({
     LightningFS: window.LightningFS,
+    fsName: isShare ? 'ueue-share-fs' : 'repoFS',
     ensureGitLoaded: async () => {
       if (gitScriptsLoaded && window.git) return;
       await loadClassicScript('/external/isomorphic-git@1.45.16_index.umd.min.js');
@@ -320,10 +355,12 @@ export function initRepoClient() {
     }
     try {
       const tSpawn = Date.now();
-      const url = getWorkerScriptUrl();
+      const isShare = Boolean(readUrlReadOnlyShare());
+      const url = getWorkerScriptUrl(isShare);
       const verTag = getPageBuildTag() || 'dev';
-      workerVerTag = verTag;
-      worker = new SharedWorker(url, { name: `ueue-repo-worker-${verTag}` });
+      workerVerTag = isShare ? `${verTag}-share` : verTag;
+      const workerName = isShare ? `ueue-repo-worker-share-${verTag}` : `ueue-repo-worker-${verTag}`;
+      worker = new SharedWorker(url, { name: workerName });
       port = worker.port;
       port.onmessage = (ev) => handleWorkerMessage(ev.data);
       port.onmessageerror = () => {};

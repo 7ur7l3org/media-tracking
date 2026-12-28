@@ -27,12 +27,17 @@ function broadcast(msg) {
   }
 }
 
+const isShareWorker = (() => {
+  try { return new URL(self.location.href).searchParams.get('share') === '1'; } catch { return false; }
+})();
+
 let corePromise = null;
 function getCore() {
   if (!corePromise) {
     corePromise = import('./repo-core.js').then(({ createRepoCore }) =>
       createRepoCore({
         LightningFS,
+        fsName: isShareWorker ? 'ueue-share-fs' : 'repoFS',
         ensureGitLoaded,
         getGit: () => git,
         getGitHttp: () => GitHttp,

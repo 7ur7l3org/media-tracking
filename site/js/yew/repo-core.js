@@ -17,13 +17,14 @@ const TVDB_COVERS_FILENAME = 'tvdb-covers.json';
 
 export function createRepoCore({
   LightningFS,
+  fsName = 'repoFS',
   ensureGitLoaded,
   getGit,
   getGitHttp,
   emit = () => {},
   getTabCount = () => 1,
 }) {
-  const fs = new LightningFS('repoFS');
+  const fs = new LightningFS(fsName);
   const pfs = fs.promises;
   const workerBootAt = Date.now();
   let gitLoadedFlag = false;
@@ -157,6 +158,7 @@ export function createRepoCore({
   }
 
   async function saveStoredLogin(loginData) {
+    if (loginData?.readOnlyShare) return;
     if (loginData?.storage === 'localStorage' || loginData?.storage === 'sessionStorage') {
       workerConfig.loginFallback = loginData;
       emit({ type: 'login-updated', login: loginData });
@@ -1347,8 +1349,10 @@ export function createRepoCore({
     });
   }
 
+  const patDiscoveredRepos = new Map(); // token -> string[]
   async function discoverGithubPatRepos(token) {
     if (!token) return [];
+    if (patDiscoveredRepos.has(token)) return patDiscoveredRepos.get(token);
     try {
       const res = await fetch('https://api.github.com/user/repos?visibility=private&per_page=100&affiliation=owner,collaborator,organization_member', {
         headers: {
@@ -1359,9 +1363,11 @@ export function createRepoCore({
       if (!res.ok) return [];
       const arr = await res.json();
       if (!Array.isArray(arr)) return [];
-      return arr
+      const urls = arr
         .filter(r => r && r.private !== false && typeof r.html_url === 'string' && r.html_url.startsWith('https://'))
         .map(r => r.html_url);
+      if (urls.length > 0) patDiscoveredRepos.set(token, urls);
+      return urls;
     } catch {
       return [];
     }
@@ -1706,7 +1712,12 @@ export function createRepoCore({
       if (payload && typeof payload === 'object') {
         if (payload.gitTransport) workerConfig.gitTransport = payload.gitTransport;
         if (payload.wispUrl !== undefined) workerConfig.wispUrl = payload.wispUrl;
-        if (payload.loginFallback !== undefined) workerConfig.loginFallback = payload.loginFallback;
+        if (payload.loginFallback !== undefined) {
+          const prevTok = workerConfig.loginFallback?.readOnlyShare ? workerConfig.loginFallback.token : null;
+          const nextTok = payload.loginFallback?.readOnlyShare ? payload.loginFallback.token : null;
+          if (prevTok !== nextTok) mountedRepos = [];
+          workerConfig.loginFallback = payload.loginFallback;
+        }
         if (Array.isArray(payload.localImports)) workerConfig.localImports = payload.localImports;
         if (Array.isArray(payload.mountedReposCache) && payload.mountedReposCache.length > 0 && mountedRepos.length === 0) {
           workerConfig.mountedReposCache = payload.mountedReposCache;

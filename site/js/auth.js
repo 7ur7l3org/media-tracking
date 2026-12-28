@@ -103,8 +103,10 @@ function normalizeShareRepoUrl(raw) {
   return "";
 }
 
-function bootstrapReadOnlyShareFromUrl() {
-  if (typeof window === "undefined" || typeof location === "undefined") return;
+// Pure URL-only read-only share parser (zero sessionStorage, zero history.replaceState).
+// The URL itself (#pat=... and/or ?repos=...) is the sole source of truth.
+function getUrlReadOnlyShare() {
+  if (typeof window === "undefined" || typeof location === "undefined") return null;
   try {
     const searchParams = new URLSearchParams(location.search || "");
     const rawHash = (location.hash || "").replace(/^#/, "");
@@ -114,95 +116,66 @@ function bootstrapReadOnlyShareFromUrl() {
     const shareRepos = rawRepos
       ? Array.from(new Set(rawRepos.split(",").map(normalizeShareRepoUrl).filter(Boolean)))
       : [];
-
-    if (pat || shareRepos.length > 0) {
-      const shareLogin = {
-        token: pat,
-        authType: "pat",
-        storage: "sessionStorage",
-        readOnlyShare: true,
-        repo: shareRepos[0] || "",
-        shareRepos,
-      };
-      saveLoginSession(shareLogin);
-      window.currentLogin = shareLogin;
-      document.documentElement.setAttribute("data-logged-in", "1");
-      document.documentElement.setAttribute("data-readonly-share", "1");
-      return;
-    }
-
-    const existingShare = getLoginSession();
-    if (existingShare?.readOnlyShare && existingShare?.token) {
-      window.currentLogin = existingShare;
-      document.documentElement.setAttribute("data-logged-in", "1");
-      document.documentElement.setAttribute("data-readonly-share", "1");
-      if (!location.hash) {
-        try {
-          history.replaceState(history.state, "", `${location.pathname}${location.search}#pat=${encodeURIComponent(existingShare.token)}`);
-        } catch {}
-      }
-    }
-  } catch {}
-}
-
-bootstrapReadOnlyShareFromUrl();
-
-function renderReadOnlyShareBanner() {
-  if (typeof document === "undefined") return;
-  const share = getLoginSession();
-  const existing = document.getElementById("readOnlyShareBanner");
-  if (!share?.readOnlyShare) {
-    if (existing) existing.remove();
-    return;
+    if (!pat && shareRepos.length === 0) return null;
+    return {
+      token: pat,
+      authType: "pat",
+      storage: "url",
+      readOnlyShare: true,
+      repo: shareRepos[0] || "",
+      shareRepos,
+      rawRepos,
+    };
+  } catch {
+    return null;
   }
-  const header = document.querySelector("header.site-header");
-  if (!header || existing) return;
-  const labels = (share.shareRepos || [share.repo]).filter(Boolean).map(u => u.replace(/^https?:\/\/github\.com\//i, ""));
-  const labelText = labels.length ? ` (${labels.join(", ")})` : "";
-  const banner = document.createElement("span");
-  banner.id = "readOnlyShareBanner";
-  banner.className = "small-id";
-  banner.style.cssText = "margin-left:0.6rem;padding:0.15rem 0.45rem;border:1px solid var(--border,#444);border-radius:4px;font-size:0.75rem;";
-  banner.innerHTML = `read-only share${labelText} · <a href="#" id="copyReadOnlyShareLink">Copy link</a> · <a href="#" id="exitReadOnlyShareLink">Exit</a>`;
-  header.appendChild(banner);
-  banner.querySelector("#copyReadOnlyShareLink")?.addEventListener("click", (ev) => {
-    ev.preventDefault();
-    const cur = getLoginSession();
-    const base = `${location.origin}${location.pathname}${location.search}`;
-    const url = cur?.token ? `${base}#pat=${encodeURIComponent(cur.token)}` : base;
-    try {
-      if (navigator.clipboard?.writeText) navigator.clipboard.writeText(url);
-      else {
-        const ta = document.createElement("textarea");
-        ta.value = url;
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand("copy");
-        ta.remove();
-      }
-      ev.target.textContent = "Copied!";
-      setTimeout(() => { ev.target.textContent = "Copy link"; }, 1500);
-    } catch {}
-  });
-  banner.querySelector("#exitReadOnlyShareLink")?.addEventListener("click", async (ev) => {
-    ev.preventDefault();
-    try { sessionStorage.removeItem("login_info"); } catch {}
-    document.documentElement.removeAttribute("data-readonly-share");
-    if (!getLoginLocal() && !(await getLoginIndexedDB())) {
-      document.documentElement.removeAttribute("data-logged-in");
-    }
-    try { await window.yew?.repoClient?.clearLocalRepo?.({ includeSettings: false }); } catch {}
-    location.href = location.pathname;
-  });
 }
 
-if (typeof document !== "undefined") {
+function initUrlReadOnlyShare() {
+  const share = getUrlReadOnlyShare();
+  if (!share) return;
+  window.currentLogin = share;
+  document.documentElement.setAttribute("data-logged-in", "1");
+  document.documentElement.setAttribute("data-readonly-share", "1");
+
+  // Carry #pat=... (and ?repos=... if present) across internal same-origin link clicks
+  document.addEventListener("click", (ev) => {
+    if (ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+    const a = ev.target?.closest?.("a[href]");
+    if (!a || a.target === "_blank" || a.hasAttribute("download")) return;
+    const rawHref = a.getAttribute("href") || "";
+    if (!rawHref || rawHref.startsWith("#") || rawHref.startsWith("javascript:") || rawHref.startsWith("mailto:")) return;
+    let dest;
+    try { dest = new URL(a.href, location.href); } catch { return; }
+    if (dest.origin !== location.origin) return;
+    if (share.rawRepos && !dest.searchParams.has("repos") && !dest.searchParams.has("repo")) {
+      dest.searchParams.set("repos", share.rawRepos);
+    }
+    if (share.token && !dest.hash) {
+      dest.hash = `pat=${encodeURIComponent(share.token)}`;
+    }
+    ev.preventDefault();
+    location.href = dest.toString();
+  });
+
+  const showBadge = () => {
+    const header = document.querySelector("header.site-header");
+    if (!header || document.getElementById("readOnlyShareBanner")) return;
+    const banner = document.createElement("span");
+    banner.id = "readOnlyShareBanner";
+    banner.className = "small-id";
+    banner.style.cssText = "margin-left:0.6rem;padding:0.15rem 0.45rem;border:1px solid var(--border,#444);border-radius:4px;font-size:0.75rem;";
+    banner.textContent = "read-only share";
+    header.appendChild(banner);
+  };
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", renderReadOnlyShareBanner, { once: true });
+    document.addEventListener("DOMContentLoaded", showBadge, { once: true });
   } else {
-    renderReadOnlyShareBanner();
+    showBadge();
   }
 }
+
+initUrlReadOnlyShare();
 
 function clearAllLogin() {
   localStorage.removeItem("login_info");
@@ -234,14 +207,12 @@ let _refreshInFlight = null;
 async function getLogin(opts = {}) {
   const skipRefresh = Boolean(opts && opts.skipRefresh);
   window._lastLoginError = null;
-  // Check tab-scoped read-only share session first so shared links stay isolated from any personal login
-  const sessionLogin = getLoginSession();
-  if (sessionLogin?.readOnlyShare && sessionLogin?.token) {
-    return sessionLogin;
-  }
+  // Pure URL-only read-only share takes precedence without touching personal storage
+  const urlShare = getUrlReadOnlyShare();
+  if (urlShare) return urlShare;
   // Check synchronous storages first (0ms), then IndexedDB (3s timeout)
   let login = getLoginLocal();
-  if (!login || login.token === undefined) login = sessionLogin;
+  if (!login || login.token === undefined) login = getLoginSession();
   if (!login || login.token === undefined) login = await getLoginIndexedDB();
   if (!login || login.token === undefined) return null;
 
