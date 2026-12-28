@@ -103,6 +103,7 @@ export async function createCoverProbeCache(store, { maxProbes = 20, headCheck =
   let deferredCount = 0;
   let dirty = false;
   const inFlight = new Map(); // url -> Promise<boolean>
+  const probeDetails = []; // { url, status, ok, ms, cached }
 
   const probeUrl = async (url) => {
     if (!url || !isAllowedCoverUrl(url)) return false;
@@ -115,10 +116,13 @@ export async function createCoverProbeCache(store, { maxProbes = 20, headCheck =
       return true;
     }
     probesUsed++;
+    const t0 = Date.now();
     const p = (async () => {
       const res = await headCheck(url);
+      const ms = Date.now() - t0;
       if (res.status === 0 || res.status === 429 || res.status >= 500) {
         // Transient network / rate-limit error: don't poison durable cache
+        probeDetails.push({ url, status: res.status, ok: true, ms, saved: false });
         return true;
       }
       const ok = res.ok ? 1 : 0;
@@ -126,6 +130,7 @@ export async function createCoverProbeCache(store, { maxProbes = 20, headCheck =
       if (!ok) deadUrls.add(url);
       else deadUrls.delete(url);
       dirty = true;
+      probeDetails.push({ url, status: res.status, ok: Boolean(ok), ms, saved: true });
       return Boolean(ok);
     })().finally(() => { inFlight.delete(url); });
     inFlight.set(url, p);
@@ -152,6 +157,7 @@ export async function createCoverProbeCache(store, { maxProbes = 20, headCheck =
       deferred: deferredCount,
       maxProbes,
       totalCached: Object.keys(map).length,
+      details: probeDetails,
     }),
   };
 }

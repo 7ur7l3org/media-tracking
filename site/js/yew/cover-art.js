@@ -249,7 +249,23 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
     ));
     if (!unique.length) return;
 
+    const tHydrate0 = Date.now();
+    const logOp = (msg) => window.yew?.debug?.logOp?.(msg);
+    const recordSlot = (patch) => window.yew?.debug?.recordSlot?.('coverArt', patch);
     const okToPaint = () => (typeof shouldContinue === 'function' ? shouldContinue() : true);
+    let imgLoaded = 0;
+    let imgErrored = 0;
+    let imgTotal = 0;
+    const shortUrl = (u) => {
+      try { const p = new URL(u); return `${p.host}${p.pathname.slice(0, 48)}`; } catch { return String(u || '').slice(0, 60); }
+    };
+    const updateSlot = (status = 'ok', extra = '') => {
+      recordSlot({
+        status,
+        durationMs: Date.now() - tHydrate0,
+        detail: `${imgLoaded}/${imgTotal} imgs (${imgErrored} err) · ${unique.length} qids${extra ? ` · ${extra}` : ''}`,
+      });
+    };
 
     const applyCover = (qid, coverObj) => {
       const url = typeof coverObj === 'string' ? coverObj : coverObj?.url;
@@ -258,19 +274,31 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
       if (!okToPaint()) return;
       container.querySelectorAll(`[data-cover-qid="${qid}"]`).forEach((slot) => {
         if (slot.querySelector('img')) return;
+        imgTotal++;
+        const tImg0 = Date.now();
         const img = document.createElement('img');
         img.src = url;
         img.alt = '';
         img.loading = 'lazy';
         img.decoding = 'async';
+        img.addEventListener('load', () => {
+          imgLoaded++;
+          const dt = Date.now() - tImg0;
+          if (dt >= 500) logOp(`COVERS img slow ${qid} ${shortUrl(url)} (${dt}ms, ${img.naturalWidth}x${img.naturalHeight})`);
+          updateSlot(imgLoaded + imgErrored >= imgTotal ? 'ok' : 'loading');
+        }, { once: true });
         let reprocessed = false;
         img.addEventListener('error', async () => {
+          imgErrored++;
+          logOp(`COVERS img ERR ${qid} ${shortUrl(url)} (${Date.now() - tImg0}ms) -> /api/yew/cover-dead`);
+          updateSlot('degraded', `err=${shortUrl(url)}`);
           reportDeadCoverUrl(url);
           memCovers.delete(qid);
           img.remove();
           if (reprocessed || !okToPaint() || !transport) return;
           reprocessed = true;
           try {
+            const tRe0 = Date.now();
             const wdRes = await fetch(
               `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${encodeURIComponent(qid)}&props=claims|sitelinks&format=json&origin=*`
             );
@@ -284,6 +312,7 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
               probeUrl: probeImageOk,
             });
             const fresh = resolved?.[qid];
+            logOp(`COVERS reprocess ${qid}: ${fresh?.url ? `${fresh.source} ${shortUrl(fresh.url)}` : 'none'} (${Date.now() - tRe0}ms)`);
             if (fresh?.url && fresh.url !== url) {
               cacheResolvedCover(qid, fresh);
               applyCover(qid, fresh);
@@ -296,39 +325,59 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
     };
 
     const missing = [];
+    let memHits = 0;
     await Promise.all(unique.map(async (qid) => {
       const mem = memCovers.get(qid);
-      if (mem) { applyCover(qid, mem); return; }
+      if (mem) { memHits++; applyCover(qid, mem); return; }
       try {
         const cached = await getCachedCoverUrl(qid);
-        if (cached?.url) applyCover(qid, cached);
+        if (cached?.url) { memHits++; applyCover(qid, cached); }
         else missing.push(qid);
       } catch {
         missing.push(qid);
       }
     }));
 
+    logOp(`COVERS hydrate(${unique.length} qids): mem=${memHits}, fetch=${missing.length}`);
+    recordSlot({ status: missing.length ? 'loading' : 'ok', detail: `mem=${memHits}, fetch=${missing.length}` });
     if (!missing.length || !okToPaint()) return;
 
     const stillMissing = [];
     for (let i = 0; i < missing.length; i += 25) {
       if (!okToPaint()) return;
       const chunk = missing.slice(i, i + 25);
+      const tApi0 = Date.now();
       try {
         const res = await fetch(`/api/yew/covers?ids=${encodeURIComponent(chunk.join(','))}`);
-        if (!res.ok) { stillMissing.push(...chunk); continue; }
+        const wallMs = Date.now() - tApi0;
+        if (!res.ok) {
+          logOp(`COVERS /api/yew/covers(${chunk.length}) -> HTTP ${res.status} (${wallMs}ms)`);
+          stillMissing.push(...chunk);
+          continue;
+        }
         const json = await res.json();
         const covers = json?.covers || {};
+        const ps = json?.probeStats || {};
+        let found = 0;
         for (const qid of chunk) {
           const c = covers[qid];
           if (c?.url) {
+            found++;
             applyCover(qid, c);
             cacheResolvedCover(qid, c);
           } else {
             stillMissing.push(qid);
           }
         }
-      } catch {
+        logOp(`COVERS /api/yew/covers(${chunk.length}) -> 200 (wall=${wallMs}ms, srv=${json?.durationMs ?? '?'}ms, found=${found}/${chunk.length}, probed=${ps.probed ?? 0}, deferred=${ps.deferred ?? 0}, kv=${ps.totalCached ?? '?'})`);
+        if (Array.isArray(ps.details) && ps.details.length) {
+          const topSlow = [...ps.details].sort((a, b) => (b.ms || 0) - (a.ms || 0)).slice(0, 6);
+          for (const d of topSlow) {
+            logOp(`COVERS probe ${shortUrl(d.url)} -> HTTP ${d.status} ok=${d.ok} saved=${d.saved} (${d.ms}ms)`);
+          }
+        }
+      } catch (err) {
+        logOp(`COVERS /api/yew/covers(${chunk.length}) ERR (${Date.now() - tApi0}ms): ${err?.message || err}`);
         stillMissing.push(...chunk);
       }
     }
@@ -339,6 +388,7 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
       for (let i = 0; i < stillMissing.length; i += 25) {
         if (!okToPaint()) return;
         const chunk = stillMissing.slice(i, i + 25);
+        const tBr0 = Date.now();
         try {
           const wdRes = await fetch(
             `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${encodeURIComponent(chunk.join('|'))}&props=claims|sitelinks&format=json&origin=*`
@@ -351,16 +401,22 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
             thumbWidth: 240,
             probeUrl: probeImageOk,
           });
+          let found = 0;
           for (const qid of chunk) {
             const c = resolved?.[qid];
             if (c?.url) {
+              found++;
               applyCover(qid, c);
               cacheResolvedCover(qid, c);
             }
           }
-        } catch {}
+          logOp(`COVERS browser-resolve(${chunk.length}): found=${found}/${chunk.length} (${Date.now() - tBr0}ms)`);
+        } catch (err) {
+          logOp(`COVERS browser-resolve(${chunk.length}) ERR: ${err?.message || err}`);
+        }
       }
     }
+    updateSlot(imgLoaded + imgErrored >= imgTotal ? 'ok' : 'loading');
   }
 
   return {
