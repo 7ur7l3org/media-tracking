@@ -7,7 +7,7 @@ import { createSparqlClient } from '../site/js/yew/sparql.js';
 import { createHierarchyService } from '../site/js/yew/hierarchy.js';
 import { createMagicResolver } from '../site/js/yew/magic.js';
 import { createEdgeStore } from './lib/edge-store.js';
-import { createCoverProbeCache } from './lib/cover-dead.js';
+import { createUpstreamCache } from './lib/upstream-cache.js';
 import { onRequest as handleWisp } from './api/wisp.js';
 import {
   parseRoute,
@@ -111,11 +111,11 @@ async function getBundleWithEdgeSwr(qid, context, { forceRefresh = false } = {})
 
   const fetchAndStore = async () => {
     const { transport, sparql, hierarchyService } = makeServices();
-    const probeCache = await createCoverProbeCache(store, { maxProbes: 12 });
-    const bundle = await fetchPublicEntityBundle(qid, { transport, sparql, hierarchyService, schemaTypeCache, probeUrl: probeCache.probeUrl });
+    const upstreamCache = await createUpstreamCache(store, { maxProbes: 12 });
+    const bundle = await fetchPublicEntityBundle(qid, { transport, sparql, hierarchyService, schemaTypeCache, probeUrl: upstreamCache.probeUrl, upstreamCache });
     await Promise.all([
       storeBundleInEdgeCache(store, qid, bundle),
-      probeCache.flush(),
+      upstreamCache.flush(),
     ]);
     return bundle;
   };
@@ -271,13 +271,13 @@ export async function onRequest(context) {
     const [shellRes, buildInfo, probeCache] = await Promise.all([
       fetchIndexShell(context, url),
       getBuildInfo(context, url),
-      createCoverProbeCache(store, { maxProbes: 22 }),
+      createUpstreamCache(store, { maxProbes: 22 }),
     ]);
     const { deadUrls, probeUrl } = probeCache;
     const shellRaw = await shellRes.text();
     const { transport, sparql } = makeServices();
-    const fetchJson = async (u, timeoutMs = 10000) => {
-      const r = await transport(u, { timeoutMs });
+    const fetchJson = async (u) => {
+      const r = await transport(u);
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       return r.json();
     };
@@ -289,13 +289,13 @@ export async function onRequest(context) {
       .then(t => buildOntologySummaryFromFullTree(t, { maxRoots: 24, selectedQids: relGenres }))
       .catch(() => ({ roots: [], byId: {}, expandedIds: [], totalNodes: 0, rootCount: 0 }));
     const pReleased = fetchRecentlyReleased({
-      sparql, fetchJson, period: relPeriod, val: relVal, limit: relLimit, classQids: relClasses, genreQids: relGenres, sliceCache, forceRefresh, deadUrls, probeUrl,
+      sparql, fetchJson, period: relPeriod, val: relVal, limit: relLimit, classQids: relClasses, genreQids: relGenres, sliceCache, forceRefresh, deadUrls, probeUrl, upstreamCache: probeCache,
     }).catch(() => ({ items: [], window: resolveCalendarWindow(relPeriod, relVal), nextOffset: 0, hasMore: false, classQids: relClasses, genreQids: relGenres }));
     const pTrending = fetchWikipediaTrendingTimeline({
-      sparql, fetchJson, period: trendPeriod, val: trendVal, limit: trendLimit, count: 2, sliceCache, forceRefresh, deadUrls, probeUrl,
+      sparql, fetchJson, period: trendPeriod, val: trendVal, limit: trendLimit, count: 2, sliceCache, forceRefresh, deadUrls, probeUrl, upstreamCache: probeCache,
     }).catch(() => ({ period: trendPeriod, limit: trendLimit, blocks: [], nextVal: '', nextLabel: '', creative: [], all: [] }));
     const pNew = fetchNewlyAdded({
-      sparql, fetchJson, beforeTs: newBefore, sliceCache, forceRefresh: forceRefresh || refreshNewOnly,
+      sparql, fetchJson, beforeTs: newBefore, sliceCache, forceRefresh: forceRefresh || refreshNewOnly, deadUrls, probeUrl, upstreamCache: probeCache,
     }).catch(() => ({ creative: [], all: [], nextBeforeTs: '' }));
 
     let shell = shellRaw
@@ -499,11 +499,11 @@ export async function onRequest(context) {
         const schemaTypeCache = makeSchemaTypeCache(store, context, { forceRefresh: false });
         context.waitUntil((async () => {
           const { transport, sparql, hierarchyService } = makeServices();
-          const probeCache = await createCoverProbeCache(store, { maxProbes: 12 });
-          const fresh = await fetchPublicEntityBundle(targetQid, { transport, sparql, hierarchyService, schemaTypeCache, probeUrl: probeCache.probeUrl });
+          const upstreamCache = await createUpstreamCache(store, { maxProbes: 12 });
+          const fresh = await fetchPublicEntityBundle(targetQid, { transport, sparql, hierarchyService, schemaTypeCache, probeUrl: upstreamCache.probeUrl, upstreamCache });
           await Promise.all([
             storeBundleInEdgeCache(store, targetQid, fresh),
-            probeCache.flush(),
+            upstreamCache.flush(),
           ]);
         })().catch(() => {}));
       }
@@ -579,15 +579,16 @@ export async function onRequest(context) {
     // Flush 3 (when ready): #seriesSlot + footer + </html> (and stores complete bundle in Edge Cache!)
     const { transport, sparql, hierarchyService } = makeServices();
     const schemaTypeCache = makeSchemaTypeCache(store, context, { forceRefresh });
-    const entityProbeCache = await createCoverProbeCache(store, { maxProbes: 12 });
+    const entityUpstreamCache = await createUpstreamCache(store, { maxProbes: 12 });
     const staged = await startStagedEntityBundle(targetQid, {
       transport,
       sparql,
       hierarchyService,
       schemaTypeCache,
-      probeUrl: entityProbeCache.probeUrl,
+      probeUrl: entityUpstreamCache.probeUrl,
+      upstreamCache: entityUpstreamCache,
     });
-    context.waitUntil(entityProbeCache.flush());
+    context.waitUntil(entityUpstreamCache.flush());
 
     if (!staged || staged.status === 'missing') {
       const res = await fetchIndexShell(context, url);

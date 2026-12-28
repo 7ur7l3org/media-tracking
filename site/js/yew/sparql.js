@@ -127,7 +127,6 @@ export function createSparqlClient({
         transport(url, {
           method: 'GET',
           headers: { Accept: 'application/sparql-results+json' },
-          timeoutMs: ep.timeoutMs || 12000,
           signal: ctrl.signal,
         })
           .then(async (res) => {

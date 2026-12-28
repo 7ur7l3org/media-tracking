@@ -97,10 +97,10 @@ async function fetchBatchedEntities(ids, props, fetchJson) {
   return out;
 }
 
-async function fetchPublicCover(entity, transport, probeUrl = null) {
+async function fetchPublicCover(entity, transport, probeUrl = null, upstreamCache = null) {
   if (!entity || !transport) return null;
   try {
-    return await resolvePublicCover(entity, { transport, probeUrl });
+    return await resolvePublicCover(entity, { transport, probeUrl, upstreamCache });
   } catch {
     return null;
   }
@@ -275,11 +275,12 @@ export async function startStagedEntityBundle(qid, {
   hierarchyService = null,
   schemaTypeCache = null,
   probeUrl = null,
+  upstreamCache = null,
 } = {}) {
   const cleanQid = String(qid || '').trim().toUpperCase();
-  const fetchJson = async (url, timeoutMs = 10000) => {
+  const fetchJson = async (url) => {
     const res = transport
-      ? await transport(url, { timeoutMs })
+      ? await transport(url)
       : await fetch(url);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res.json();
@@ -303,6 +304,8 @@ export async function startStagedEntityBundle(qid, {
   if (entity.id && entity.id.toUpperCase() !== cleanQid) {
     return { status: 'redirect', qid: entity.id.toUpperCase(), fromQid: cleanQid };
   }
+  // Warm per-QID upstream Wikidata cache so Home/Queues/Search reuse it without re-fetching
+  upstreamCache?.setWd?.(cleanQid, entity);
 
   const pickAny = (obj, fb = '') => {
     if (!obj || typeof obj !== 'object') return fb;
@@ -403,7 +406,7 @@ export async function startStagedEntityBundle(qid, {
 
   // Await ONLY fast Stage 1 (cover + edge-cached schemaType) so <head> + Hero flush immediately!
   const [cover, schemaInfo] = await Promise.all([
-    fetchPublicCover(entity, transport, probeUrl).catch(() => null),
+    fetchPublicCover(entity, transport, probeUrl, upstreamCache).catch(() => null),
     resolveSchemaAndOgType(p31Ids, { sparql, fetchJson, schemaTypeCache }).catch(() => ({ schemaType: 'Thing', ogType: 'website' })),
   ]);
   const { schemaType, ogType } = schemaInfo;
@@ -680,8 +683,8 @@ export async function fetchAndRenderSsrSearch(query, {
   const term = String(query || '').trim();
   if (!term) return { providerBarHtml: '', paginationHtml: '', pageInfoHtml: '', resultsHtml: '' };
 
-  const fetchJson = async (url, timeoutMs = 10000) => {
-    const res = transport ? await transport(url, { timeoutMs }) : await fetch(url);
+  const fetchJson = async (url) => {
+    const res = transport ? await transport(url) : await fetch(url);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res.json();
   };

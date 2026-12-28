@@ -1,11 +1,12 @@
 // site/js/yew/cover-art.js
-// Single authoritative cover art provider waterfall shared 1:1 across client entity pages,
-// Edge SSR (ssr.js), Search (/api/yew/covers), and Home (home.js):
-//   1. Wikipedia (enwiki -> ALL other *wiki sitelinks) — identical poster everywhere!
-//      (On entity pages, also grabs widescreen hero backdrop from Metahub P345 / Steam P1733 if available.)
-//   2. Deterministic gap-fillers (Metahub P345, Steam P1733, CoverArtArchive P436, OpenLibrary P648/P212)
-//   3. On-demand TV gap-fillers (entity pages only): TVmaze (P8600/P4835/P345) -> optional user-key TVDB v4
-//   4. Fallbacks: Wikimedia Commons P18/P154 -> parent walk (P4908/P179/P361) / typographic card on Home
+// Single authoritative isomorphic cover art resolver shared 1:1 across Entity pages,
+// Edge SSR (ssr.js), Queues/Search (/api/yew/covers), and Home (home.js):
+//   1. Deterministic (Steam P1733 -> Metahub P345 -> CoverArtArchive P436 -> OpenLibrary P648/P212)
+//   2. TVmaze (public, keyless) / user-keyed TVDB v4 (when configured)
+//   3. Wikipedia pageimages (enwiki -> alphabetical *wiki)
+//   4. Wikimedia Commons (P18 / P154)
+//   5. 2-hop parent walk (P4908 season -> P179 series -> P361 part of)
+// Upstream inputs (Wikidata, Wikipedia, TVmaze, image HEAD) are cached per-unit via `upstreamCache`.
 
 import { buildEntitySlug, formatEntityPath } from './router.js';
 import { createTvdbCoverProvider } from './tvdb-covers.js';
@@ -154,7 +155,7 @@ function getParentQids(entity) {
   return out;
 }
 
-export function createCoverArtService({ transport, cache = null, getTvdbKey = null, probeUrl: externalProbeUrl = null } = {}) {
+export function createCoverArtService({ transport, cache = null, getTvdbKey = null, probeUrl: externalProbeUrl = null, upstreamCache = null } = {}) {
   const tvdb = createTvdbCoverProvider({ transport, cache, getTvdbKey });
   const reportedDead = new Set();
 
@@ -170,9 +171,10 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
 
   async function probeImageOk(url) {
     if (externalProbeUrl) return externalProbeUrl(url);
+    if (upstreamCache?.probeUrl) return upstreamCache.probeUrl(url);
     if (!url || !transport) return false;
     try {
-      const res = await transport(url, { method: 'HEAD', timeoutMs: 3500 });
+      const res = await transport(url, { method: 'HEAD' });
       const ct = (res.headers?.get?.('content-type') || '').toLowerCase();
       const ok = res.ok && (!ct || ct.startsWith('image/'));
       if (!ok) reportDeadCoverUrl(url);
@@ -191,7 +193,17 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
     const tvdbKey = (typeof getTvdbKey === 'function' ? getTvdbKey() : '')?.trim() || '';
     const batch = await resolveCoversBatch(
       { [qid]: entity },
-      { transport, size: 'large', thumbWidth: 600, probeUrl: probeImageOk, tvdbProvider: tvdb, tvdbKey, includeBackdrop: true }
+      {
+        transport,
+        size: 'large',
+        thumbWidth: 600,
+        deadUrls: upstreamCache?.deadUrls || null,
+        probeUrl: probeImageOk,
+        upstreamCache,
+        tvdbProvider: tvdb,
+        tvdbKey,
+        includeBackdrop: true,
+      }
     ).catch(() => ({}));
     const hit = batch[qid];
     if (!hit?.url) return null;
@@ -357,7 +369,7 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
         }
         const json = await res.json();
         const covers = json?.covers || {};
-        const ps = json?.probeStats || {};
+        const ps = json?.cacheStats || json?.probeStats || {};
         let found = 0;
         for (const qid of chunk) {
           const c = covers[qid];
@@ -370,8 +382,10 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
           }
         }
         const fl = ps.flush ? ` flush=${JSON.stringify(ps.flush)}` : '';
-        const qInfo = typeof json?.qidHits === 'number' ? `, qidHits=${json.qidHits}/${chunk.length}` : '';
-        logOp(`COVERS /api/yew/covers(${chunk.length}) -> 200 (wall=${wallMs}ms, srv=${json?.durationMs ?? '?'}ms, found=${found}/${chunk.length}${qInfo}, tier=${ps.loadTier || '?'}, kv=${ps.loadedCount ?? '?'}->${ps.totalCached ?? '?'}, qids=${ps.totalQidsCached ?? '?'}, probed=${ps.probed ?? 0}, deferred=${ps.deferred ?? 0}${fl})`);
+        const wdInfo = ps.wd ? ` wd=${ps.wd.hits}h/${ps.wd.misses}m(${ps.wd.total})` : '';
+        const wpInfo = ps.wp ? ` wp=${ps.wp.hits}h/${ps.wp.misses}m(${ps.wp.total})` : '';
+        const tvInfo = ps.tv ? ` tv=${ps.tv.hits}h/${ps.tv.misses}m(${ps.tv.total})` : '';
+        logOp(`COVERS /api/yew/covers(${chunk.length}) -> 200 (wall=${wallMs}ms, srv=${json?.durationMs ?? '?'}ms, found=${found}/${chunk.length}, tier=${ps.loadTier || '?'}${wdInfo}${wpInfo}${tvInfo}, urls=${ps.totalUrlsCached ?? '?'}, probed=${ps.probed ?? 0}, deferred=${ps.deferred ?? 0}${fl})`);
         if (Array.isArray(ps.details) && ps.details.length) {
           const topSlow = [...ps.details].sort((a, b) => (b.ms || 0) - (a.ms || 0)).slice(0, 6);
           for (const d of topSlow) {
@@ -435,13 +449,14 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
  * Stateless public cover resolver for SSR / Edge Workers (no client cache, no private TVDB keys).
  * Uses the exact same waterfall as client cover-art.js so SSR and client are 1:1.
  */
-export async function resolvePublicCover(entity, { transport, probeUrl = null } = {}) {
+export async function resolvePublicCover(entity, { transport, probeUrl = null, upstreamCache = null } = {}) {
   if (!entity || !transport) return null;
-  const svc = createCoverArtService({ transport, probeUrl });
+  const svc = createCoverArtService({ transport, probeUrl, upstreamCache });
   const hit = await svc.resolveCover(entity, { force: true });
   if (!hit) return null;
   return {
     url: hit.thumbUrl || hit.fullUrl || '',
+    fullUrl: hit.fullUrl || hit.thumbUrl || '',
     backgroundUrl: hit.backgroundUrl || undefined,
     source: hit.source || 'public',
     sourceUrl: hit.sourceUrl || (hit.pageTitle ? `https://${(hit.source || 'enwiki').replace(/wiki$/, '')}.wikipedia.org/wiki/${encodeURIComponent(hit.pageTitle.replace(/ /g, '_'))}` : undefined),
@@ -450,20 +465,17 @@ export async function resolvePublicCover(entity, { transport, probeUrl = null } 
 }
 
 /**
- * Single batched public cover resolver shared by Search (/api/yew/covers) and Home (home.js).
- * Waterfall (zero per-item HTTP fan-out!):
- *   1. Deterministic claim URLs (Metahub P345, Steam P1733, CoverArtArchive P436, OpenLibrary P648/P212) — 0 HTTP calls
- *   2. Batched enwiki pageimages (up to 50 titles per call)
- *   3. Batched other *wiki pageimages (grouped by language, parallel) for any items still missing art (e.g. zhwiki/jawiki)
- *   4. Wikimedia Commons P18 / P154 — 0 HTTP calls
- * Returns: { [qid]: { url, source } }
+ * Single batched public cover resolver shared by Entity, SSR, Queues/Search (/api/yew/covers), and Home.
+ * Priority: Deterministic (Steam/Metahub/CAA/OpenLibrary) -> TVmaze/TVDB -> Wikipedia (enwiki/*wiki) -> Commons -> 2-hop parent.
+ * Caches ONLY individual upstream inputs via `upstreamCache` (Wikidata, Wikipedia, TVmaze, image HEAD) and batches only misses.
  */
-export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, coverCache = null, size = 'small', thumbWidth = 240, deadUrls = null, maxParentDepth = 2, probeUrl = null, tvdbProvider = null, tvdbKey = '', includeBackdrop = false, _visited = null } = {}) {
+export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, coverCache = null, size = 'small', thumbWidth = 600, deadUrls = null, maxParentDepth = 2, probeUrl = null, upstreamCache = null, tvdbProvider = null, tvdbKey = '', includeBackdrop = false, _visited = null } = {}) {
   const covers = {};
   const entries = Object.entries(entitiesByQid || {}).filter(([, e]) => e && e.missing === undefined);
   if (!entries.length) return covers;
+  const effectiveDeadUrls = deadUrls || upstreamCache?.deadUrls || null;
+  const effectiveProbeUrl = probeUrl || upstreamCache?.probeUrl || null;
 
-  // 0. Check shared per-QID cover cache (KV / L1) first — 100% identical to entity page covers!
   const remaining = [];
   if (coverCache?.get) {
     const cachedList = await Promise.all(entries.map(async ([qid, ent]) => {
@@ -493,9 +505,9 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
   const commonsByQid = new Map();
 
   const getJson = async (url) => {
-    if (fetchJson) return fetchJson(url, 6000);
+    if (fetchJson) return fetchJson(url);
     if (transport) {
-      const res = await transport(url, { timeoutMs: 6000 });
+      const res = await transport(url);
       if (!res.ok) return null;
       return res.json();
     }
@@ -504,12 +516,30 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
 
   const fetchWikiLangBatch = async (lang, titleToQids, targetMap = wikiThumbByQid) => {
     const titles = Array.from(titleToQids.keys());
-    if (!titles.length || (!transport && !fetchJson)) return;
-    for (let i = 0; i < titles.length; i += 50) {
-      const chunk = titles.slice(i, i + 50);
+    if (!titles.length) return;
+    const uncachedTitles = [];
+    for (const t of titles) {
+      if (upstreamCache?.getWiki) {
+        const cached = upstreamCache.getWiki(lang, t);
+        if (cached !== undefined) {
+          if (cached?.thumbUrl) {
+            for (const qid of (titleToQids.get(t) || [])) {
+              if (!targetMap.has(qid)) {
+                targetMap.set(qid, { url: cached.thumbUrl, fullUrl: cached.fullUrl || cached.thumbUrl, source: `${lang}wiki` });
+              }
+            }
+          }
+          continue;
+        }
+      }
+      uncachedTitles.push(t);
+    }
+    if (!uncachedTitles.length || (!transport && !fetchJson)) return;
+    for (let i = 0; i < uncachedTitles.length; i += 50) {
+      const chunk = uncachedTitles.slice(i, i + 50);
       try {
         const wpUrl =
-          `https://${lang}.wikipedia.org/w/api.php?action=query&prop=pageimages&piprop=thumbnail&pithumbsize=${thumbWidth}&pilicense=any&redirects=1&format=json&origin=*&titles=` +
+          `https://${lang}.wikipedia.org/w/api.php?action=query&prop=pageimages&piprop=thumbnail|original&pithumbsize=${thumbWidth}&pilicense=any&redirects=1&format=json&origin=*&titles=` +
           encodeURIComponent(chunk.join('|'));
         const json = await getJson(wpUrl);
         if (!json) continue;
@@ -522,14 +552,24 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
         for (const r of query.redirects || []) {
           if (r.from && r.to) canonToOrig.set(r.to, canonToOrig.get(r.from) || r.from);
         }
+        const foundOrigTitles = new Set();
         for (const page of Object.values(query.pages || {})) {
-          const thumb = page?.thumbnail?.source;
+          const thumb = page?.thumbnail?.source || page?.original?.source || '';
+          const full = page?.original?.source || thumb;
           if (!thumb) continue;
           const origTitle = canonToOrig.get(page.title) || page.title;
+          foundOrigTitles.add(origTitle);
+          upstreamCache?.setWiki?.(lang, origTitle, { thumbUrl: thumb, fullUrl: full });
           for (const qid of (titleToQids.get(origTitle) || [])) {
             if (!targetMap.has(qid)) {
-              targetMap.set(qid, { url: thumb, source: `${lang}wiki` });
+              targetMap.set(qid, { url: thumb, fullUrl: full, source: `${lang}wiki` });
             }
+          }
+        }
+        // Record negative results so imageless Wikipedia pages aren't re-queried on every reload
+        for (const origTitle of chunk) {
+          if (!foundOrigTitles.has(origTitle)) {
+            upstreamCache?.setWiki?.(lang, origTitle, { thumbUrl: null });
           }
         }
       } catch {}
@@ -619,26 +659,52 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
       det: detByQid.get(qid) || null,
       thumbWidth,
       size,
-      deadUrls,
+      deadUrls: effectiveDeadUrls,
     }),
   ]);
 
+  const getTvmazeLookupKey = (ent) => {
+    const tvmazeId = firstStringClaim(ent, 'P8600');
+    if (tvmazeId) return `tvmaze:${tvmazeId}`;
+    const tvdbSeriesId = firstStringClaim(ent, 'P4835');
+    if (tvdbSeriesId) return `tvdb:${tvdbSeriesId}`;
+    const imdbId = firstStringClaim(ent, 'P345');
+    const tvdbMovieId = firstStringClaim(ent, 'P12196');
+    if (imdbId && !tvdbMovieId) return `imdb:${imdbId}`;
+    return '';
+  };
+
   const tryTvmazeOrTvdb = async (qid, ent) => {
-    if (!tvProvider || !ent) return null;
-    try {
-      const m = await tvProvider.fetchTvmazeArtwork(ent);
-      if (m?.thumbUrl && !(deadUrls && deadUrls.has(m.thumbUrl))) {
-        return { url: m.thumbUrl, fullUrl: m.fullUrl || m.thumbUrl, backgroundUrl: m.backgroundUrl || null, source: m.source };
+    if (!ent) return null;
+    const tvKey = getTvmazeLookupKey(ent);
+    if (tvKey) {
+      let cachedTv = upstreamCache?.getTv ? upstreamCache.getTv(tvKey) : undefined;
+      if (cachedTv === undefined && tvProvider) {
+        try {
+          const m = await tvProvider.fetchTvmazeArtwork(ent);
+          upstreamCache?.setTv?.(tvKey, m);
+          cachedTv = m || { thumbUrl: null };
+        } catch {
+          cachedTv = null;
+        }
       }
-    } catch {}
-    if (tvdbKey) {
+      if (cachedTv?.thumbUrl && !(effectiveDeadUrls && effectiveDeadUrls.has(cachedTv.thumbUrl))) {
+        return {
+          url: cachedTv.thumbUrl,
+          fullUrl: cachedTv.fullUrl || cachedTv.thumbUrl,
+          ...(cachedTv.backgroundUrl ? { backgroundUrl: cachedTv.backgroundUrl } : {}),
+          source: cachedTv.source || 'tvmaze',
+        };
+      }
+    }
+    if (tvdbKey && tvProvider) {
       const synced = typeof window !== 'undefined' ? window.yew?.settingsSync?.getSyncedTvdbCover?.(qid) : null;
-      if (synced?.thumbUrl && !(deadUrls && deadUrls.has(synced.thumbUrl))) {
+      if (synced?.thumbUrl && !(effectiveDeadUrls && effectiveDeadUrls.has(synced.thumbUrl))) {
         return { url: synced.thumbUrl, fullUrl: synced.fullUrl || synced.thumbUrl, backgroundUrl: synced.backgroundUrl || null, source: synced.source };
       }
       try {
         const t = await tvProvider.fetchTvdbArtwork(ent, tvdbKey);
-        if (t?.thumbUrl && !(deadUrls && deadUrls.has(t.thumbUrl))) {
+        if (t?.thumbUrl && !(effectiveDeadUrls && effectiveDeadUrls.has(t.thumbUrl))) {
           if (typeof window !== 'undefined') window.yew?.settingsSync?.recordTvdbCover?.(qid, t);
           return { url: t.thumbUrl, fullUrl: t.fullUrl || t.thumbUrl, backgroundUrl: t.backgroundUrl || null, source: t.source };
         }
@@ -649,21 +715,22 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
 
   await Promise.all(candEntries.map(async ([qid, cands]) => {
     const det = detByQid.get(qid) || null;
+    const wikiHit = wikiThumbByQid.get(qid) || null;
     const detCands = cands.filter(c => !String(c.source || '').endsWith('wiki') && c.source !== 'commons');
     const wikiAndCommons = cands.filter(c => String(c.source || '').endsWith('wiki') || c.source === 'commons');
 
-    // Optional backdrop probe (only when requested, e.g. entity hero, sharing the same probeUrl / KV cache)
+    // Optional backdrop probe (only when requested, sharing the exact same upstream probe cache)
     const resolveBg = async () => {
       if (!includeBackdrop || !det?.backgroundUrl) return null;
-      if (deadUrls && deadUrls.has(det.backgroundUrl)) return null;
-      const ok = probeUrl ? await probeUrl(det.backgroundUrl) : true;
+      if (effectiveDeadUrls && effectiveDeadUrls.has(det.backgroundUrl)) return null;
+      const ok = effectiveProbeUrl ? await effectiveProbeUrl(det.backgroundUrl) : true;
       return ok ? det.backgroundUrl : null;
     };
 
     // Tier 1: Deterministic (Steam / Metahub / CAA / OpenLibrary)
     for (const cand of detCands) {
       if (!cand.url) continue;
-      const ok = probeUrl ? await probeUrl(cand.url) : true;
+      const ok = effectiveProbeUrl ? await effectiveProbeUrl(cand.url) : true;
       if (ok) {
         const backgroundUrl = await resolveBg();
         covers[qid] = {
@@ -692,11 +759,12 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
     for (const cand of wikiAndCommons) {
       if (!cand.url) continue;
       const isWikiApiUrl = String(cand.source || '').endsWith('wiki');
-      const ok = (!probeUrl || isWikiApiUrl) ? true : await probeUrl(cand.url);
+      const ok = (!effectiveProbeUrl || isWikiApiUrl) ? true : await effectiveProbeUrl(cand.url);
       if (ok) {
         const backgroundUrl = await resolveBg();
         covers[qid] = {
           url: cand.url,
+          fullUrl: (isWikiApiUrl && wikiHit?.fullUrl) ? wikiHit.fullUrl : cand.url,
           ...(backgroundUrl ? { backgroundUrl } : {}),
           source: cand.source,
         };
@@ -718,8 +786,8 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
   }));
 
   // SINGLE parent walk (P4908 season -> P179 series -> P361 part of), up to maxParentDepth hops,
-  // shared by Home, Search, and Entity pages (ZERO duplicate parent-walk code!).
-  if (maxParentDepth > 0 && (fetchJson || transport)) {
+  // shared by Home, Search, Queues, and Entity pages (batches ONLY uncached parent QIDs!).
+  if (maxParentDepth > 0 && (fetchJson || transport || upstreamCache?.getWd)) {
     const visited = _visited ? new Set(_visited) : new Set(Object.keys(entitiesByQid || {}));
     const missingWithParents = [];
     const parentQidsNeeded = new Set();
@@ -734,17 +802,28 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
     if (parentQidsNeeded.size > 0) {
       const parentList = Array.from(parentQidsNeeded);
       const parentEnts = {};
-      for (let i = 0; i < parentList.length; i += 50) {
-        const chunk = parentList.slice(i, i + 50);
-        try {
-          const url = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${chunk.join('|')}&props=labels|claims|sitelinks&format=json&origin=*`;
-          const json = await getJson(url);
-          if (json?.entities) {
-            for (const [pq, pe] of Object.entries(json.entities)) {
-              if (pe && pe.missing === undefined) parentEnts[pq] = pe;
+      const uncachedParents = [];
+      for (const pq of parentList) {
+        const cachedEnt = upstreamCache?.getWd?.(pq);
+        if (cachedEnt) parentEnts[pq] = cachedEnt;
+        else uncachedParents.push(pq);
+      }
+      if (uncachedParents.length > 0 && (fetchJson || transport)) {
+        for (let i = 0; i < uncachedParents.length; i += 50) {
+          const chunk = uncachedParents.slice(i, i + 50);
+          try {
+            const url = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${chunk.join('|')}&props=labels|claims|sitelinks&format=json&origin=*`;
+            const json = await getJson(url);
+            if (json?.entities) {
+              for (const [pq, pe] of Object.entries(json.entities)) {
+                if (pe && pe.missing === undefined) {
+                  parentEnts[pq] = pe;
+                  upstreamCache?.setWd?.(pq, pe);
+                }
+              }
             }
-          }
-        } catch {}
+          } catch {}
+        }
       }
       if (Object.keys(parentEnts).length > 0) {
         const nextVisited = new Set(visited);
@@ -755,10 +834,12 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
           coverCache,
           size,
           thumbWidth,
-          deadUrls,
-          probeUrl,
+          deadUrls: effectiveDeadUrls,
+          probeUrl: effectiveProbeUrl,
+          upstreamCache,
           tvdbProvider: tvProvider,
           tvdbKey,
+          includeBackdrop,
           maxParentDepth: maxParentDepth - 1,
           _visited: nextVisited,
         });
@@ -784,6 +865,8 @@ export async function resolveCoversBatch(entitiesByQid, { transport, fetchJson, 
               const baseSource = String(pc.source || '').replace(/\s*\(via [^)]+\)/i, '');
               covers[qid] = {
                 url: pc.url,
+                ...(pc.fullUrl ? { fullUrl: pc.fullUrl } : {}),
+                ...(pc.backgroundUrl ? { backgroundUrl: pc.backgroundUrl } : {}),
                 source: `${baseSource} (via ${relLabel} ${viaQid})`,
                 sourceUrl: pc.sourceUrl || undefined,
                 viaDepth: hopDepth,

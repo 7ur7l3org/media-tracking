@@ -1,9 +1,10 @@
 // functions/api/yew/property-closure.js
-// Cloudflare Pages Function: Edge SWR cache for Wikidata property closure (?ids=P31,P345,...)
+// Cloudflare Pages Function: Edge L1+KV SWR cache for Wikidata property closure (?ids=P31,P345,...)
 
 import { createTransport } from '../../../site/js/yew/transport.js';
 import { createSparqlClient } from '../../../site/js/yew/sparql.js';
 import { createHierarchyService } from '../../../site/js/yew/hierarchy.js';
+import { createEdgeStore } from '../../lib/edge-store.js';
 
 const EDGE_TTL_SECONDS = 7 * 24 * 3600;
 const PID_RE = /^P\d+$/;
@@ -29,17 +30,11 @@ function jsonResponse(body, { edgeStatus, status = 200 } = {}) {
   });
 }
 
-async function fetchAndStore(cache, cacheKey, pids) {
+async function fetchAndStore(store, cacheKey, pids) {
   const svc = makeService();
   const closure = await svc.getPropertyClosure(pids);
-  if (cache) {
-    const edgeResp = new Response(JSON.stringify(closure), {
-      headers: {
-        'Content-Type': 'application/json; charset=utf-8',
-        'Cache-Control': `public, max-age=${EDGE_TTL_SECONDS}`,
-      },
-    });
-    await cache.put(cacheKey, edgeResp);
+  if (store) {
+    await store.putJson(cacheKey, closure, { l1TtlSec: EDGE_TTL_SECONDS, kvTtlSec: EDGE_TTL_SECONDS });
   }
   return closure;
 }
@@ -53,23 +48,17 @@ export async function onRequestGet(context) {
     return jsonResponse({}, { edgeStatus: 'EMPTY' });
   }
 
-  const cache = typeof caches !== 'undefined' ? caches.default : null;
-  const cacheKey = new Request(`https://yew-edge-cache.internal/propclosure/v2/${pids.join(',')}`, { method: 'GET' });
+  const store = createEdgeStore(context);
+  const cacheKey = `propclosure:v2:${pids.join(',')}`;
 
-  if (cache) {
-    const cached = await cache.match(cacheKey);
-    if (cached) {
-      try {
-        const data = await cached.json();
-        context.waitUntil(fetchAndStore(cache, cacheKey, pids).catch(() => {}));
-        return jsonResponse(data, { edgeStatus: 'HIT' });
-      } catch {}
-    }
+  const { value: data, tier } = await store.getJson(cacheKey, { l1TtlSec: EDGE_TTL_SECONDS });
+  if (data && typeof data === 'object') {
+    return jsonResponse(data, { edgeStatus: tier || 'HIT' });
   }
 
   try {
-    const data = await fetchAndStore(cache, cacheKey, pids);
-    return jsonResponse(data, { edgeStatus: 'MISS' });
+    const closure = await fetchAndStore(store, cacheKey, pids);
+    return jsonResponse(closure, { edgeStatus: 'MISS' });
   } catch (err) {
     return jsonResponse({ error: err?.message || String(err) }, { status: 502, edgeStatus: 'ERROR' });
   }

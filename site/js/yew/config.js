@@ -8,9 +8,9 @@ export const DEFAULT_CONFIG = {
     propertyClosure: 'v2', // 'v1' (legacy WDQS) | 'v2' (portable QLever failover)
   },
   sparqlEndpoints: [
-    { id: 'query-next', url: 'https://query-next.wikidata.org/sparql', timeoutMs: 12000 },
-    { id: 'wdqs',       url: 'https://query.wikidata.org/sparql',      timeoutMs: 12000 },
-    { id: 'qlever',     url: 'https://qlever.dev/api/wikidata',        timeoutMs: 12000 },
+    { id: 'query-next', url: 'https://query-next.wikidata.org/sparql' },
+    { id: 'wdqs',       url: 'https://query.wikidata.org/sparql' },
+    { id: 'qlever',     url: 'https://qlever.dev/api/wikidata' },
   ],
   hedgeDelayMs: 1500, // if primary hasn't answered in 1.5s, race the next endpoint in parallel
   cache: {

@@ -160,9 +160,9 @@ export function createMagicResolver({
   transport = null,
   getEdgeBase = null,
 } = {}) {
-  const fetchJson = async (url, { signal, timeoutMs = 10000 } = {}) => {
+  const fetchJson = async (url, { signal } = {}) => {
     const fn = transport
-      ? (u) => transport(u, { signal, timeoutMs })
+      ? (u) => transport(u, { signal })
       : (u) => fetch(u, { signal });
     const res = await fn(url);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -175,7 +175,7 @@ export function createMagicResolver({
     try {
       const data = await fetchJson(
         `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${encodeURIComponent(qid)}&props=labels|descriptions&languages=en|mul&format=json&origin=*`,
-        { signal, timeoutMs: 8000 }
+        { signal }
       );
       const ent = data?.entities?.[qid];
       if (!ent || ent.missing !== undefined) return [];
@@ -200,7 +200,7 @@ export function createMagicResolver({
     try {
       const data = await fetchJson(
         `https://www.wikidata.org/w/api.php?action=wbgetentities&sites=${encodeURIComponent(ref.site)}&titles=${encodeURIComponent(ref.title)}&props=labels|descriptions&languages=en|mul&format=json&origin=*`,
-        { signal, timeoutMs: 8000 }
+        { signal }
       );
       const entities = data?.entities || {};
       const hits = [];
@@ -366,7 +366,7 @@ export function createMagicResolver({
     if (edgeBase && transport) {
       try {
         const qs = `q=${encodeURIComponent(norm)}${forceRefresh ? '&refresh=1' : ''}`;
-        const res = await transport(`${edgeBase}/magic?${qs}`, { signal, timeoutMs: 15000 });
+        const res = await transport(`${edgeBase}/magic?${qs}`, { signal });
         if (res.ok) {
           const data = await res.json();
           if (data && Array.isArray(data.hits)) {

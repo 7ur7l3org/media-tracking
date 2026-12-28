@@ -1,12 +1,12 @@
 // functions/api/yew/magic.js
-// Cloudflare Pages Function: Edge SWR cache for public Magic URL/ID resolution.
-// Always revalidates in the background via waitUntil on edge HIT.
+// Cloudflare Pages Function: Edge L1+KV SWR cache for public Magic URL/ID resolution.
 
 import { createTransport } from '../../../site/js/yew/transport.js';
 import { createSparqlClient } from '../../../site/js/yew/sparql.js';
 import { createMagicResolver, normalizeMagicInput, looksLikeUrl } from '../../../site/js/yew/magic.js';
+import { createEdgeStore } from '../../lib/edge-store.js';
 
-const EDGE_TTL_SECONDS = 7 * 24 * 3600; // 7 days in Cloudflare edge cache (always revalidated via waitUntil)
+const EDGE_TTL_SECONDS = 7 * 24 * 3600; // 7 days in L1 + KV
 
 function isPublicHttpUrl(str) {
   try {
@@ -24,22 +24,16 @@ function isPublicHttpUrl(str) {
 async function unwrapShortUrl(rawUrl) {
   if (!looksLikeUrl(rawUrl) || !isPublicHttpUrl(rawUrl)) return null;
   const full = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 2500);
   try {
     const res = await fetch(full, {
       method: 'HEAD',
       redirect: 'follow',
-      signal: ctrl.signal,
       headers: { 'User-Agent': 'ueue-edge-swr/0.1 (https://ueue.7ur.it)' },
     });
     if (res.url && res.url !== full && isPublicHttpUrl(res.url)) {
       return res.url;
     }
   } catch {}
-  finally {
-    clearTimeout(timer);
-  }
   return null;
 }
 
@@ -64,7 +58,7 @@ function jsonResponse(body, { edgeStatus, status = 200 } = {}) {
   });
 }
 
-async function fetchAndStore(cache, cacheKey, normQuery) {
+async function fetchAndStore(store, cacheKey, normQuery) {
   const resolver = makeResolver();
   let data = await resolver.resolve(normQuery, { forceRefresh: true });
   // If a shortened/redirect URL yielded no hits, unwrap standard HTTP 301/302 redirects and retry
@@ -83,14 +77,8 @@ async function fetchAndStore(cache, cacheKey, normQuery) {
     }
   }
   data._meta = { ...(data._meta || {}), edgeStoredAt: Date.now() };
-  if (cache && Array.isArray(data.hits) && data.hits.length > 0) {
-    const edgeResp = new Response(JSON.stringify(data), {
-      headers: {
-        'Content-Type': 'application/json; charset=utf-8',
-        'Cache-Control': `public, max-age=${EDGE_TTL_SECONDS}`,
-      },
-    });
-    await cache.put(cacheKey, edgeResp);
+  if (store && Array.isArray(data.hits) && data.hits.length > 0) {
+    await store.putJson(cacheKey, data, { l1TtlSec: EDGE_TTL_SECONDS, kvTtlSec: EDGE_TTL_SECONDS });
   }
   return data;
 }
@@ -105,29 +93,23 @@ export async function onRequestGet(context) {
     return jsonResponse({ error: 'Invalid or missing query (?q=...)' }, { status: 400 });
   }
 
-  const cache = typeof caches !== 'undefined' ? caches.default : null;
-  const cacheKey = new Request(
-    `https://yew-edge-cache.internal/magic/v1/${encodeURIComponent(norm)}`,
-    { method: 'GET' }
-  );
+  const store = createEdgeStore(context);
+  const cacheKey = `magic:v1:${encodeURIComponent(norm)}`;
 
-  if (cache && !force) {
-    const cached = await cache.match(cacheKey);
-    if (cached) {
-      try {
-        const data = await cached.json();
-        const ageMs = data._meta?.edgeStoredAt ? Date.now() - data._meta.edgeStoredAt : 0;
-        data._meta = { ...(data._meta || {}), edgeCache: 'hit', edgeAgeMs: ageMs };
-        context.waitUntil(fetchAndStore(cache, cacheKey, norm).catch(() => {}));
-        return jsonResponse(data, { edgeStatus: 'HIT' });
-      } catch {
-        // fall through to live fetch
+  if (!force) {
+    const { value: data, tier } = await store.getJson(cacheKey, { l1TtlSec: EDGE_TTL_SECONDS });
+    if (data && typeof data === 'object') {
+      const ageMs = data._meta?.edgeStoredAt ? Date.now() - data._meta.edgeStoredAt : 0;
+      data._meta = { ...(data._meta || {}), edgeCache: 'hit', edgeTier: tier, edgeAgeMs: ageMs };
+      if (ageMs > 60 * 60_000) {
+        context.waitUntil(fetchAndStore(store, cacheKey, norm).catch(() => {}));
       }
+      return jsonResponse(data, { edgeStatus: tier || 'HIT' });
     }
   }
 
   try {
-    const data = await fetchAndStore(cache, cacheKey, norm);
+    const data = await fetchAndStore(store, cacheKey, norm);
     data._meta = { ...(data._meta || {}), edgeCache: force ? 'refresh' : 'miss' };
     return jsonResponse(data, { edgeStatus: force ? 'REFRESH' : 'MISS' });
   } catch (err) {

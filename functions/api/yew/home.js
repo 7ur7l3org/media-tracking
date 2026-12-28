@@ -7,7 +7,7 @@
 import { createTransport } from '../../../site/js/yew/transport.js';
 import { createSparqlClient } from '../../../site/js/yew/sparql.js';
 import { createEdgeStore } from '../../lib/edge-store.js';
-import { createCoverProbeCache } from '../../lib/cover-dead.js';
+import { createUpstreamCache } from '../../lib/upstream-cache.js';
 import {
   fetchRecentlyReleased,
   fetchFullOntologyTree,
@@ -35,8 +35,8 @@ export async function onRequestGet(context) {
     },
   });
   const sparql = createSparqlClient({ transport });
-  const fetchJson = async (u, timeoutMs = 10000) => {
-    const res = await transport(u, { timeoutMs });
+  const fetchJson = async (u) => {
+    const res = await transport(u);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res.json();
   };
@@ -63,9 +63,9 @@ export async function onRequestGet(context) {
         : [];
       const classQids = parseQids(rawClasses);
       const genreQids = parseQids(rawGenres);
-      const probeCache = await createCoverProbeCache(store, { maxProbes: 25 });
-      const res = await fetchRecentlyReleased({ sparql, fetchJson, period, val, offset, limit: cap, classQids, genreQids, sliceCache, deadUrls: probeCache.deadUrls, probeUrl: probeCache.probeUrl });
-      context.waitUntil(probeCache.flush());
+      const upstreamCache = await createUpstreamCache(store, { maxProbes: 25 });
+      const res = await fetchRecentlyReleased({ sparql, fetchJson, period, val, offset, limit: cap, classQids, genreQids, sliceCache, deadUrls: upstreamCache.deadUrls, probeUrl: upstreamCache.probeUrl, upstreamCache });
+      context.waitUntil(upstreamCache.flush());
       const { html, lastMonth, bucketMode: usedMode } = renderReleaseCardsWithMonthDividers(res.items || [], { timeZone, prevMonth, bucketMode });
       const ttl = res.window?.isCurrent ? 900 : 21600;
       return Response.json({
@@ -127,9 +127,9 @@ export async function onRequestGet(context) {
       const excludeQids = rawExcl
         ? new Set(rawExcl.split(',').map(s => s.trim()).filter(s => /^Q\d+$/.test(s)).slice(0, 250))
         : null;
-      const probeCache = await createCoverProbeCache(store, { maxProbes: 25 });
-      const timeline = await fetchWikipediaTrendingTimeline({ sparql, fetchJson, period, val, limit: cap, count, excludeQids, sliceCache, deadUrls: probeCache.deadUrls, probeUrl: probeCache.probeUrl });
-      context.waitUntil(probeCache.flush());
+      const upstreamCache = await createUpstreamCache(store, { maxProbes: 25 });
+      const timeline = await fetchWikipediaTrendingTimeline({ sparql, fetchJson, period, val, limit: cap, count, excludeQids, sliceCache, deadUrls: upstreamCache.deadUrls, probeUrl: upstreamCache.probeUrl, upstreamCache });
+      context.waitUntil(upstreamCache.flush());
       const blocksHtml = (timeline.blocks || []).map(b => renderTrendingBlockHtml(b, { trendingScope: scope, timeZone })).join('');
       const isCurrentAny = (timeline.blocks || []).some(b => b?.window?.isCurrent);
       const ttl = isCurrentAny ? 900 : 2592000;
@@ -149,7 +149,9 @@ export async function onRequestGet(context) {
 
     if (section === 'new') {
       const beforeTs = url.searchParams.get('beforeTs') || '';
-      const res = await fetchNewlyAdded({ sparql, fetchJson, beforeTs, limit });
+      const upstreamCache = await createUpstreamCache(store, { maxProbes: 18 });
+      const res = await fetchNewlyAdded({ sparql, fetchJson, beforeTs, limit, deadUrls: upstreamCache.deadUrls, probeUrl: upstreamCache.probeUrl, upstreamCache });
+      context.waitUntil(upstreamCache.flush());
       const creativeHtml = (res.creative || []).map(item => renderHomeCardHtml(item, { badgeText: formatRelativeOrTime(item.timestamp, timeZone) || item.qid, timeZone })).join('');
       const allHtml = (res.all || []).map(item => renderHomeCardHtml(item, { badgeText: formatRelativeOrTime(item.timestamp, timeZone) || item.qid, timeZone })).join('');
       return Response.json({

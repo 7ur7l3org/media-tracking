@@ -443,15 +443,79 @@ Deno.test('cover-probe KV cache: single KV read + <=1 KV write, enforces subrequ
   assert(await pc2.probeUrl('https://live.metahub.space/poster/medium/tt99999999/img') === true, 'deferred URL should now be probed');
   assert(headCalls === 1, `expected 1 HEAD call for newly probed URL, got ${headCalls}`);
 
-  // QID -> cover caching inside the same single KV key + eviction on recordDeadCoverUrls
-  pc2.setQidCover('Q143060156', { url: 'https://live.metahub.space/poster/medium/tt11041332/img', source: 'metahub', inherited: true });
-  await pc2.flush();
-  const pc3 = await createCoverProbeCache(store, { maxProbes: 2, headCheck: mockHead });
-  assert(pc3.getQidCover('Q143060156')?.url === 'https://live.metahub.space/poster/medium/tt11041332/img', 'QID cover should persist in single KV key');
-  const { recordDeadCoverUrls } = await import('../functions/lib/cover-dead.js');
-  await recordDeadCoverUrls(store, ['https://live.metahub.space/poster/medium/tt11041332/img']);
-  const pc4 = await createCoverProbeCache(store, { maxProbes: 2, headCheck: mockHead });
-  assert(pc4.getQidCover('Q143060156') === null, 'QID cover should be evicted when its URL is marked dead');
+  // Per-unit upstream cache: wd/wp/tv persist across requests, partial batches only fetch misses,
+  // and recordDeadCoverUrls ONLY flips url[u].ok=0 without evicting wd/wp/tv!
+  const { createUpstreamCache, recordDeadCoverUrls } = await import('../functions/lib/upstream-cache.js');
+  const kv2 = new Map();
+  const store2 = {
+    async getJson(k) { return { value: kv2.has(k) ? JSON.parse(kv2.get(k)) : null, tier: kv2.has(k) ? 'L1' : 'MISS' }; },
+    async putJson(k, v) { kv2.set(k, JSON.stringify(v)); return { l1Ok: true, kvOk: true }; },
+  };
+  let wpCalls = [];
+  let headCalls2 = [];
+  const fetchJson2 = async (url) => {
+    if (url.includes('wikipedia.org')) {
+      wpCalls.push(url);
+      const titles = decodeURIComponent(url.split('titles=')[1] || '').split('|');
+      const pages = {};
+      titles.forEach((t, idx) => {
+        pages[String(idx + 1)] = {
+          title: t,
+          thumbnail: { source: `https://upload.wikimedia.org/wikipedia/en/thumb/${t}_thumb.jpg` },
+          original: { source: `https://upload.wikimedia.org/wikipedia/en/${t}_orig.jpg` },
+        };
+      });
+      return { query: { pages } };
+    }
+    return {};
+  };
+  const head2 = async (u) => { headCalls2.push(u); return { status: 200, ok: true }; };
+  const q1 = {
+    id: 'Q1001',
+    claims: {
+      P345: [{ mainsnak: { datavalue: { value: 'tt1001' } } }],
+      P18: [{ mainsnak: { datavalue: { value: 'Q1001_commons.jpg' } } }],
+    },
+    sitelinks: { enwiki: { title: 'Movie_One' } },
+  };
+  const q2 = {
+    id: 'Q1002',
+    claims: {},
+    sitelinks: { enwiki: { title: 'Movie_Two' } },
+  };
+
+  // Call 1: Q1001 cold -> stores wd[Q1001], wp[en:Movie_One], url[metahub poster & bg]
+  const uc1 = await createUpstreamCache(store2, { maxProbes: 10, headCheck: head2 });
+  uc1.setWd('Q1001', q1);
+  const res1 = await resolveCoversBatch({ Q1001: uc1.getWd('Q1001') }, { fetchJson: fetchJson2, upstreamCache: uc1, includeBackdrop: true });
+  assert(res1.Q1001?.url === 'https://live.metahub.space/poster/medium/tt1001/img', `expected metahub poster: ${JSON.stringify(res1)}`);
+  assert(res1.Q1001?.fullUrl === 'https://live.metahub.space/poster/large/tt1001/img', `expected fullUrl: ${JSON.stringify(res1)}`);
+  assert(res1.Q1001?.backgroundUrl === 'https://live.metahub.space/background/medium/tt1001/img', `expected backgroundUrl: ${JSON.stringify(res1)}`);
+  await uc1.flush();
+
+  // Call 2: Q1001 warm -> 0 Wikipedia calls, 0 HEAD calls!
+  wpCalls = []; headCalls2 = [];
+  const uc2 = await createUpstreamCache(store2, { maxProbes: 10, headCheck: head2 });
+  const res2 = await resolveCoversBatch({ Q1001: uc2.getWd('Q1001') }, { fetchJson: fetchJson2, upstreamCache: uc2, includeBackdrop: true });
+  assert(res2.Q1001?.url === 'https://live.metahub.space/poster/medium/tt1001/img', 'warm hit should return exact same cover');
+  assert(wpCalls.length === 0 && headCalls2.length === 0, `expected 0 upstream calls on warm cache, got wp=${wpCalls.length}, head=${headCalls2.length}`);
+
+  // Call 3: Partial batch [Q1001 (warm), Q1002 (cold)] -> Wikipedia ONLY requested for Movie_Two!
+  wpCalls = [];
+  uc2.setWd('Q1002', q2);
+  const res3 = await resolveCoversBatch({ Q1001: uc2.getWd('Q1001'), Q1002: uc2.getWd('Q1002') }, { fetchJson: fetchJson2, upstreamCache: uc2 });
+  assert(wpCalls.length === 1 && wpCalls[0].includes('Movie_Two') && !wpCalls[0].includes('Movie_One'), `expected Wikipedia batch ONLY for Movie_Two, got ${JSON.stringify(wpCalls)}`);
+  assert(res3.Q1002?.fullUrl === 'https://upload.wikimedia.org/wikipedia/en/Movie_Two_orig.jpg', `expected wiki fullUrl preserved: ${JSON.stringify(res3.Q1002)}`);
+  await uc2.flush();
+
+  // Call 4: Mark Q1001's Metahub poster dead -> NEVER evicts wd[Q1001] or wp[en:Movie_One], immediately serves Wikipedia with 0 upstream calls!
+  await recordDeadCoverUrls(store2, ['https://live.metahub.space/poster/medium/tt1001/img']);
+  wpCalls = []; headCalls2 = [];
+  const uc3 = await createUpstreamCache(store2, { maxProbes: 10, headCheck: head2 });
+  assert(uc3.getWd('Q1001') !== null, 'wd[Q1001] must NOT be evicted when a URL dies');
+  const res4 = await resolveCoversBatch({ Q1001: uc3.getWd('Q1001') }, { fetchJson: fetchJson2, upstreamCache: uc3 });
+  assert(res4.Q1001?.url === 'https://upload.wikimedia.org/wikipedia/en/thumb/Movie_One_thumb.jpg', `expected instant fallback to cached enwiki: ${JSON.stringify(res4.Q1001)}`);
+  assert(wpCalls.length === 0 && headCalls2.length === 0, `expected 0 upstream calls on dead-URL fallback, got wp=${wpCalls.length}, head=${headCalls2.length}`);
 });
 
 Deno.test('router parses and formats repo-scoped per-queue routes cleanly', async () => {
@@ -495,5 +559,30 @@ Deno.test('architecture guard: page scripts in site/js/*.js must never bypass co
   if (/remaining\.length\s*>\s*1/.test(coverArtSrc)) {
     violations.push('site/js/yew/cover-art.js: no N-based (remaining.length > 1) branching');
   }
-  assert(violations.length === 0, `Cover-art single-path invariant violated:\n  - ${violations.join('\n  - ')}`);
+  const upstreamCacheSrc = await Deno.readTextFile(new URL('../functions/lib/upstream-cache.js', import.meta.url));
+  if (/\bsetQidCover\b|\bgetQidCover\b/.test(upstreamCacheSrc)) {
+    violations.push('functions/lib/upstream-cache.js: must cache raw upstream units only (no derived single-URL QID blobs)');
+  }
+  const noTimeoutFiles = [
+    '../site/js/yew/transport.js',
+    '../site/js/yew/cover-art.js',
+    '../site/js/yew/tvdb-covers.js',
+    '../site/js/yew/home.js',
+    '../site/js/yew/ssr.js',
+    '../site/js/yew/sparql.js',
+    '../site/js/yew/hierarchy.js',
+    '../site/js/yew/magic.js',
+    '../functions/lib/upstream-cache.js',
+    '../functions/api/yew/covers.js',
+    '../functions/api/yew/home.js',
+    '../functions/api/yew/magic.js',
+    '../functions/_middleware.js',
+  ];
+  for (const rel of noTimeoutFiles) {
+    const src = await Deno.readTextFile(new URL(rel, import.meta.url));
+    if (/AbortSignal\.timeout\b|setTimeout\s*\([^)]*abort/i.test(src)) {
+      violations.push(`${rel}: NO fetch timeouts allowed anywhere`);
+    }
+  }
+  assert(violations.length === 0, `Cover-art / caching invariant violated:\n  - ${violations.join('\n  - ')}`);
 });

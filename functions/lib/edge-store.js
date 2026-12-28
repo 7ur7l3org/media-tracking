@@ -28,14 +28,18 @@ export function createEdgeStore(context) {
    * Returns `{ value, tier: 'L1' | 'L2' | 'MISS' }`.
    */
   async function getJson(key, { l1TtlSec = 3600 } = {}) {
+    let l1Err = null;
     if (l1) {
       try {
         const hit = await l1.match(l1Req(key));
         if (hit) {
           return { value: await hit.json(), tier: 'L1' };
         }
-      } catch {}
+      } catch (err) {
+        l1Err = err?.message || String(err);
+      }
     }
+    let kvErr = null;
     if (kv) {
       try {
         const val = await kv.get(key, 'json');
@@ -52,9 +56,11 @@ export function createEdgeStore(context) {
           }
           return { value: val, tier: 'L2-KV' };
         }
-      } catch {}
+      } catch (err) {
+        kvErr = err?.message || String(err);
+      }
     }
-    return { value: null, tier: 'MISS' };
+    return { value: null, tier: kvErr ? `KV-ERR:${kvErr}` : (l1Err ? `L1-ERR:${l1Err}` : 'MISS') };
   }
 
   /**

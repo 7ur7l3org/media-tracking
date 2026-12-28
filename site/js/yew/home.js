@@ -240,8 +240,8 @@ async function hydrateGenresOnItems(items, entitiesMap, fetchJson) {
 }
 
 export async function pickRandomQid({ scope = 'any', transport = null, sparql = null } = {}) {
-  const fetchJson = async (url, timeoutMs = 8000) => {
-    const res = transport ? await transport(url, { timeoutMs }) : await fetch(url);
+  const fetchJson = async (url) => {
+    const res = transport ? await transport(url) : await fetch(url);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res.json();
   };
@@ -1001,7 +1001,7 @@ function compactEntitiesForCache(ents) {
 // within the per-request Cloudflare subrequest budget. Already-probed URLs cost 0 outbound requests;
 // unverified deterministic URLs are probed up to budget, and any newly-discovered 404s immediately
 // inherit parent art via the exact same resolveCoversBatch() path!
-async function reconcileWarmCovers(rawSlice, items, { probeUrl, deadUrls, fetchJson, sliceCache, cacheKey, cachePutOpts } = {}) {
+async function reconcileWarmCovers(rawSlice, items, { probeUrl, deadUrls, upstreamCache = null, fetchJson, sliceCache, cacheKey, cachePutOpts } = {}) {
   if (!probeUrl || !Array.isArray(items) || !items.length) return false;
   const isDeterministicHost = (u) => Boolean(u) && !/\.wikimedia\.org\/|wikipedia\.org\//i.test(u);
   const toCheck = items.filter(it => it?.qid && isDeterministicHost(it.thumbUrl));
@@ -1033,7 +1033,7 @@ async function reconcileWarmCovers(rawSlice, items, { probeUrl, deadUrls, fetchJ
   if (!failedQids.size && !Object.keys(needInherit).length) return false;
 
   if (Object.keys(needInherit).length && fetchJson) {
-    const extra = await resolveCoversBatch(needInherit, { fetchJson, size: 'small', thumbWidth: 320, deadUrls, probeUrl }).catch(() => ({}));
+    const extra = await resolveCoversBatch(needInherit, { fetchJson, size: 'small', thumbWidth: 600, deadUrls, probeUrl, upstreamCache }).catch(() => ({}));
     let mutated = false;
     if (!rawSlice.inheritedCovers) rawSlice.inheritedCovers = {};
     if (!rawSlice.altWikiThumbs) rawSlice.altWikiThumbs = {};
@@ -1076,6 +1076,7 @@ export async function fetchRecentlyReleased({
   forceRefresh = false,
   deadUrls = null,
   probeUrl = null,
+  upstreamCache = null,
 } = {}) {
   const win = resolveCalendarWindow(period, val);
   if (!sparql?.select) return { items: [], window: win, nextOffset: 0, hasMore: false, classQids: [], genreQids: [] };
@@ -1238,7 +1239,7 @@ ORDER BY DESC(?maxDate) DESC(?item)`;
       if (!thumbs[x.enTitle] && ents[x.qid]) missingEnts[x.qid] = ents[x.qid];
     }
     const extraCovers = Object.keys(missingEnts).length
-      ? await resolveCoversBatch(missingEnts, { fetchJson, size: 'small', thumbWidth: 320, deadUrls, probeUrl }).catch(() => ({}))
+      ? await resolveCoversBatch(missingEnts, { fetchJson, size: 'small', thumbWidth: 600, deadUrls, probeUrl, upstreamCache }).catch(() => ({}))
       : {};
     const altWikiThumbs = {};
     const inheritedCovers = {};
@@ -1293,6 +1294,7 @@ ORDER BY DESC(?maxDate) DESC(?item)`;
       const changed = await reconcileWarmCovers(value, derived.items, {
         probeUrl,
         deadUrls,
+        upstreamCache,
         fetchJson,
         sliceCache,
         cacheKey,
@@ -1467,6 +1469,7 @@ export async function fetchWikipediaTrending({
   forceRefresh = false,
   deadUrls = null,
   probeUrl = null,
+  upstreamCache = null,
 } = {}) {
   const cap = Math.max(8, Math.min(100, Number(limit) || 12));
   const off = Math.max(0, Number(offset) || 0);
@@ -1657,7 +1660,7 @@ SELECT DISTINCT ?item ?p31Label ?gLabel ?isExcl WHERE {
       }
     }
     const extraTrendCovers = Object.keys(missingTrendEnts).length
-      ? await resolveCoversBatch(missingTrendEnts, { fetchJson, size: 'small', thumbWidth: 320, deadUrls, probeUrl }).catch(() => ({}))
+      ? await resolveCoversBatch(missingTrendEnts, { fetchJson, size: 'small', thumbWidth: 600, deadUrls, probeUrl, upstreamCache }).catch(() => ({}))
       : {};
     const altWikiThumbs = {};
     const inheritedCovers = {};
@@ -1713,6 +1716,7 @@ SELECT DISTINCT ?item ?p31Label ?gLabel ?isExcl WHERE {
       const changed = await reconcileWarmCovers(value, [...(derived.creative || []), ...(derived.all || [])], {
         probeUrl,
         deadUrls,
+        upstreamCache,
         fetchJson,
         sliceCache,
         cacheKey,
@@ -1748,6 +1752,7 @@ export async function fetchWikipediaTrendingTimeline({
   forceRefresh = false,
   deadUrls = null,
   probeUrl = null,
+  upstreamCache = null,
 } = {}) {
   const yesterdayIso = new Date(Date.now() - 86400_000).toISOString().slice(0, 10);
   const p = (period === 'day' || period === 'week' || period === 'month' || period === 'quarter' || period === 'year') ? period : 'month';
@@ -1771,6 +1776,7 @@ export async function fetchWikipediaTrendingTimeline({
       forceRefresh,
       deadUrls,
       probeUrl,
+      upstreamCache,
     }).catch(() => ({
       window: w,
       date: w.val,
@@ -1837,15 +1843,14 @@ export async function fetchWikipediaTrendingTimeline({
   };
 }
 
-export async function fetchNewlyAdded({ sparql, fetchJson, beforeTs = '', limit = 12, sliceCache = null, forceRefresh = false } = {}) {
+export async function fetchNewlyAdded({ sparql, fetchJson, beforeTs = '', limit = 12, sliceCache = null, forceRefresh = false, deadUrls = null, probeUrl = null, upstreamCache = null } = {}) {
   const cap = Math.max(6, Math.min(30, Number(limit) || 12));
   const cacheKey = `home:new:v4:latest:${cap}`;
 
   const computeLive = async () => {
     const startParam = beforeTs ? `&rcstart=${encodeURIComponent(beforeTs)}` : '';
     const rc = await fetchJson(
-      `https://www.wikidata.org/w/api.php?action=query&list=recentchanges&rctype=new&rcnamespace=0&rclimit=80${startParam}&format=json&origin=*`,
-      6000
+      `https://www.wikidata.org/w/api.php?action=query&list=recentchanges&rctype=new&rcnamespace=0&rclimit=80${startParam}&format=json&origin=*`
     );
     const recentItems = (rc?.query?.recentchanges || [])
       .filter(x => x?.title && /^Q\d+$/.test(x.title));
@@ -1882,7 +1887,7 @@ SELECT DISTINCT ?item ?p31 ?p31Label WHERE {
     const allCandidateQids = orderedQids.slice(0, cap + 12);
     const needQids = Array.from(new Set([...cwQids, ...allCandidateQids]));
     const ents = await fetchEntitiesBatch(needQids, 'labels|descriptions|claims|sitelinks', fetchJson);
-    const batchCovers = await resolveCoversBatch(ents, { fetchJson, size: 'small', thumbWidth: 320 }).catch(() => ({}));
+    const batchCovers = await resolveCoversBatch(ents, { fetchJson, size: 'small', thumbWidth: 600, deadUrls, probeUrl, upstreamCache }).catch(() => ({}));
 
     const buildItem = (qid) => {
       const e = ents[qid];
@@ -1943,8 +1948,8 @@ export async function fetchHomeBundle({
   relLimit = 50,
   newBefore = '',
 } = {}) {
-  const fetchJson = async (url, timeoutMs = 10000) => {
-    const res = transport ? await transport(url, { timeoutMs }) : await fetch(url);
+  const fetchJson = async (url) => {
+    const res = transport ? await transport(url) : await fetch(url);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res.json();
   };

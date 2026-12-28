@@ -22,7 +22,6 @@ export function createTvdbCoverProvider({ transport, cache = null, getTvdbKey = 
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ apikey: apiKey }),
-      timeoutMs: 8000,
     });
     if (!res.ok) throw new Error(`TVDB login HTTP ${res.status}`);
     const json = await res.json();
@@ -44,7 +43,6 @@ export function createTvdbCoverProvider({ transport, cache = null, getTvdbKey = 
     const token = await getTvdbToken(apiKey);
     const res = await transport(`https://api4.thetvdb.com/v4/${kind}/${encodeURIComponent(id)}/extended`, {
       headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
-      timeoutMs: 8000,
     });
     if (!res.ok) return null;
     const json = await res.json();
@@ -76,7 +74,7 @@ export function createTvdbCoverProvider({ transport, cache = null, getTvdbKey = 
     let show = null;
     const tryJson = async (url) => {
       try {
-        const res = await transport(url, { timeoutMs: 5000 });
+        const res = await transport(url);
         if (!res.ok) return null;
         return await res.json();
       } catch {

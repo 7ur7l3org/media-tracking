@@ -4,7 +4,7 @@
 // so Home SSR skips known-404 URLs on subsequent loads with zero broken-image icon flash.
 
 import { createEdgeStore } from '../../lib/edge-store.js';
-import { recordDeadCoverUrls } from '../../lib/cover-dead.js';
+import { recordDeadCoverUrls } from '../../lib/upstream-cache.js';
 
 export async function onRequestPost(context) {
   try {
@@ -13,11 +13,11 @@ export async function onRequestPost(context) {
       ? body.urls
       : (typeof body?.url === 'string' ? [body.url] : []);
     if (!rawUrls.length) {
-      return Response.json({ ok: true, recorded: [], cleared: [] });
+      return Response.json({ ok: true, recorded: [], cleared: [], flush: { skipped: true } });
     }
     const store = createEdgeStore(context);
-    const { recorded, cleared } = await recordDeadCoverUrls(store, rawUrls, { probe: true });
-    return Response.json({ ok: true, recorded, cleared });
+    const { recorded, cleared, flush } = await recordDeadCoverUrls(store, rawUrls, { probe: true });
+    return Response.json({ ok: true, recorded, cleared, flush });
   } catch (err) {
     return Response.json({ ok: false, error: err?.message || String(err) }, { status: 400 });
   }

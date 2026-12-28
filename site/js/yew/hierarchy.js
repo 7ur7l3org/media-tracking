@@ -226,7 +226,7 @@ export function createHierarchyService({ sparql, transport = null, cache = null,
     if (edgeBase && transport) {
       try {
         const qs = `id=${encodeURIComponent(entityId)}${forceRefresh ? '&refresh=1' : '&nobg=1'}`;
-        const res = await transport(`${edgeBase}/hierarchy?${qs}`, { timeoutMs: 15000 });
+        const res = await transport(`${edgeBase}/hierarchy?${qs}`);
         if (res.ok) {
           const data = await res.json();
           if (data && data.entity === entityId && data.structure) {
@@ -309,7 +309,7 @@ export function createHierarchyService({ sparql, transport = null, cache = null,
     const enrichQids = Array.from(new Set([...collidingQids, ...ancQids, ...treeRoots, entityId]));
     if (enrichQids.length > 0) {
       const fetchFn = transport
-        ? (url) => transport(url, { timeoutMs: 10000 })
+        ? (url) => transport(url)
         : (typeof fetch === 'function' ? fetch : null);
       structure.disambig = await fetchDisambigMap(enrichQids, fetchFn);
     }
@@ -372,7 +372,7 @@ export function createHierarchyService({ sparql, transport = null, cache = null,
       const chunk = ids.slice(i, i + 50);
       const url = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${chunk.join('|')}&props=labels&format=json&origin=*`;
       try {
-        const res = await transportFn(url, { timeoutMs: 8000 });
+        const res = await transportFn(url);
         if (!res.ok) continue;
         const data = await res.json();
         for (const [id, ent] of Object.entries(data.entities || {})) {
@@ -554,7 +554,7 @@ export function createHierarchyService({ sparql, transport = null, cache = null,
     const edgeBase = typeof getEdgeBase === 'function' ? getEdgeBase() : null;
     if (edgeBase && transport) {
       try {
-        const res = await transport(`${edgeBase}/property-closure?ids=${encodeURIComponent(propertyIds.join(','))}`, { timeoutMs: 10000 });
+        const res = await transport(`${edgeBase}/property-closure?ids=${encodeURIComponent(propertyIds.join(','))}`);
         if (res.ok) {
           const data = await res.json();
           if (data && typeof data === 'object' && !data.error) return data;
