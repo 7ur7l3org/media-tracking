@@ -7,9 +7,19 @@
 
 const L1_ORIGIN = 'https://yew-edge-cache.internal/';
 
+const BOT_UA_RE = /GPTBot|OAI-SearchBot|ClaudeBot|anthropic-ai|CCBot|Bytespider|Googlebot|bingbot|Applebot|PetalBot|SemrushBot|AhrefsBot|DataForSeoBot|Amazonbot|Meta-ExternalAgent|crawler|spider|\bbot\b/i;
+
+function isCrawlerRequest(request) {
+  if (!request) return false;
+  if (request.cf?.verifiedBotCategory || request.cf?.botManagement?.verifiedBot) return true;
+  const ua = request.headers?.get?.('user-agent') || '';
+  return BOT_UA_RE.test(ua);
+}
+
 export function createEdgeStore(context) {
   const l1 = typeof caches !== 'undefined' ? caches.default : null;
   const kv = context?.env?.YEW_CACHE || null;
+  const crawlerReadOnlyKv = isCrawlerRequest(context?.request);
 
   const l1Req = (key) => new Request(`${L1_ORIGIN}${encodeURIComponent(key)}`, { method: 'GET' });
 
@@ -69,13 +79,15 @@ export function createEdgeStore(context) {
           .catch((err) => { result.l1Err = err?.message || String(err); })
       );
     }
-    if (kv && !l1Only) {
+    if (kv && !l1Only && !crawlerReadOnlyKv) {
       const opts = (kvTtlSec && kvTtlSec >= 60) ? { expirationTtl: kvTtlSec } : undefined;
       ops.push(
         kv.put(key, serialized, opts)
           .then(() => { result.kvOk = true; })
           .catch((err) => { result.kvErr = err?.message || String(err); })
       );
+    } else if (crawlerReadOnlyKv) {
+      result.kvSkipped = 'crawler';
     }
     await Promise.all(ops);
     return result;

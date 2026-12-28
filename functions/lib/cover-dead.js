@@ -66,7 +66,9 @@ async function headCheckImage(url) {
   }
 }
 
-async function loadRawProbeMap(store, { l1TtlSec = 60 } = {}) {
+export const COVER_PROBE_L1_TTL_SEC = 3600; // 1 hour in colo L1 (still updated immediately on flush/recordDead)
+
+async function loadRawProbeMap(store, { l1TtlSec = COVER_PROBE_L1_TTL_SEC } = {}) {
   if (!store?.getJson) return { map: {}, tier: 'NO-STORE' };
   const now = Date.now();
   try {
@@ -82,7 +84,7 @@ async function loadRawProbeMap(store, { l1TtlSec = 60 } = {}) {
 }
 
 export async function loadDeadCoverUrls(store) {
-  const { map } = await loadRawProbeMap(store, { l1TtlSec: 60 });
+  const { map } = await loadRawProbeMap(store, { l1TtlSec: COVER_PROBE_L1_TTL_SEC });
   const dead = new Set();
   for (const [u, entry] of Object.entries(map)) {
     if (!entry.ok) dead.add(u);
@@ -95,7 +97,7 @@ export async function loadDeadCoverUrls(store) {
  * helper + `deadUrls` Set + `flush()` writer (at most 1 KV write per request).
  */
 export async function createCoverProbeCache(store, { maxProbes = 20, headCheck = headCheckImage } = {}) {
-  const { map, tier: loadTier } = await loadRawProbeMap(store, { l1TtlSec: 60 });
+  const { map, tier: loadTier } = await loadRawProbeMap(store, { l1TtlSec: COVER_PROBE_L1_TTL_SEC });
   const loadedCount = Object.keys(map).length;
   const deadUrls = new Set();
   for (const [u, entry] of Object.entries(map)) {
@@ -149,7 +151,7 @@ export async function createCoverProbeCache(store, { maxProbes = 20, headCheck =
     dirty = false;
     const pruned = pruneProbeMap(map, Date.now());
     try {
-      lastFlush = (await store.putJson(COVER_PROBE_KV_KEY, pruned, { l1TtlSec: 60, kvTtlSec: 7 * 86400 })) || { ok: true };
+      lastFlush = (await store.putJson(COVER_PROBE_KV_KEY, pruned, { l1TtlSec: COVER_PROBE_L1_TTL_SEC, kvTtlSec: 7 * 86400 })) || { ok: true };
     } catch (err) {
       lastFlush = { err: err?.message || String(err) };
     }
@@ -210,7 +212,7 @@ export async function recordDeadCoverUrls(store, rawUrls, { probe = false } = {}
   }
 
   if (changed) {
-    await store.putJson(COVER_PROBE_KV_KEY, map, { l1TtlSec: 60, kvTtlSec: 7 * 86400 }).catch(() => {});
+    await store.putJson(COVER_PROBE_KV_KEY, map, { l1TtlSec: COVER_PROBE_L1_TTL_SEC, kvTtlSec: 7 * 86400 }).catch(() => {});
   }
   return { recorded, cleared };
 }
