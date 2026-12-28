@@ -1298,13 +1298,18 @@ export function createRepoCore({
         const branch = await git.currentBranch({ fs: pfs, dir }) || 'main';
         const pipe = getPipeLabels(login);
         pushStatus(`pushing settings (${shortOid})…`, false, null, `[settings] Pushing ${shortOid} to ${branch} via ${pipe.full}…`);
-        await git.push({
+        const tPush0 = Date.now();
+        const pushRes = await git.push({
           fs: pfs,
           ...httpOpts,
           dir,
           ref: branch,
           onAuth,
         });
+        emitDiag(`WORKER settings-push-res: ok=${pushRes?.ok} err=${pushRes?.error || 'none'} refs=${JSON.stringify(pushRes?.refs || {})} (${Date.now() - tPush0}ms)`);
+        if (pushRes && pushRes.ok === false) {
+          throw new Error(pushRes.error || `git.push rejected: ${JSON.stringify(pushRes.refs || pushRes)}`);
+        }
         lastSettingsSyncAt = Date.now();
         pushStatus(`settings pushed (${shortOid})`, false, 'green', `[settings] Settings pushed (${shortOid})`);
         return { ok: true, oid: shortOid, status: `Settings pushed (${shortOid})`, config, tvdbCovers: sortedCovers };
