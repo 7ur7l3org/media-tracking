@@ -136,6 +136,11 @@ function bootstrapReadOnlyShareFromUrl() {
       window.currentLogin = existingShare;
       document.documentElement.setAttribute("data-logged-in", "1");
       document.documentElement.setAttribute("data-readonly-share", "1");
+      if (!location.hash) {
+        try {
+          history.replaceState(history.state, "", `${location.pathname}${location.search}#pat=${encodeURIComponent(existingShare.token)}`);
+        } catch {}
+      }
     }
   } catch {}
 }
