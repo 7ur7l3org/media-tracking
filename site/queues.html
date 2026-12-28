@@ -10,45 +10,46 @@
   <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=DM+Mono:wght@300;400;500&display=block" rel="stylesheet">
   <!-- Load theme.js synchronously to set data-theme before CSS loads -->
   <meta name="color-scheme" content="set-by-theme-js">
-  <script src="js/theme.js"></script>
-  <link rel="stylesheet" href="styles.css?v=a2824ef2">
-  <!-- JS scripts -->
-  <script src="js/auth.js" defer></script>
-  <script src="js/git-sync.js" defer></script>
-  <script src="js/cache.js" defer></script>
-  <script type="module" src="js/yew/bridge.js?v=a2824ef2"></script>
-  <script src="js/backend.js" defer></script>
-  <script src="js/queues.js" defer></script>
+  <script src="/js/theme.js?v=b94ebcac"></script>
+  <link rel="stylesheet" href="/styles.css?v=b94ebcac">
+  <!-- JS scripts (root-relative so /queues/<owner>/<repo>/<queue> loads cleanly) -->
+  <script src="/js/auth.js" defer></script>
+  <script src="/js/git-sync.js" defer></script>
+  <script src="/js/cache.js" defer></script>
+  <script type="module" src="/js/yew/bridge.js?v=b94ebcac"></script>
+  <script src="/js/backend.js" defer></script>
+  <script src="/js/queues.js" defer></script>
 </head>
 <body>
   <header class="site-header">
-    <div class="site-title"><a href="./"><span class="site-brand">ueue🫵</span><span class="site-subtitle"> - Wikidata Media Tracker</span></a></div>
+    <div class="site-title"><a href="/"><span class="site-brand">ueue🫵</span><span class="site-subtitle"> - Wikidata Media Tracker</span></a></div>
     <span id="branchIndicator"></span>
     <div class="site-header-right">
       <nav class="site-nav">
         <span class="auth-only-nav">
-          <a href="./">Media</a>
+          <a href="/">Media</a>
           <span class="nav-sep">·</span>
-          <a href="queues.html" class="active">Queues</a>
+          <a href="/queues" class="active">Queues</a>
           <span class="nav-sep">·</span>
-          <a href="consumptions.html">Consumptions</a>
+          <a href="/consumptions">Consumptions</a>
           <span class="nav-sep">·</span>
         </span>
-        <a href="settings.html" class="nav-user-link" title="Sign in / Settings" aria-label="Account &amp; Settings"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></a>
+        <a href="/settings" class="nav-user-link" title="Sign in / Settings" aria-label="Account &amp; Settings"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></a>
       </nav>
     </div>
   </header>
 
-  <h1>Queue Votes</h1>
-  <div id="queuesDisplay"></div>
-  
+  <main class="queues-wrap">
+    <div id="queuesDisplay"><p class="small-id">Loading queues…</p></div>
+  </main>
+
   <!-- Container for Git Sync status messages -->
   <div id="gitSyncStatus" class="git-sync-status"></div>
 
   <!-- Footer showing authentication info and Git log -->
   <footer class="git-info">
     <div id="authFooter"></div>
-    <details id="gitLog" open>
+    <details id="gitLog">
       <summary>Git Operations Log</summary>
       <pre id="gitLogContent"></pre>
     </details>

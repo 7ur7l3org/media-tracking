@@ -108,6 +108,46 @@ export function formatEntityPath(qid, { slug = '', ordinals = [] } = {}) {
   return `/${head}${tail}`;
 }
 
+export function formatQueuePath({ owner = '', repo = '', queueName = '' } = {}) {
+  const q = String(queueName || '').trim();
+  if (!q) return '/queues';
+  const o = String(owner || '').trim();
+  const r = String(repo || '').trim();
+  if (o && r) {
+    return `/queues/${encodeURIComponent(o)}/${encodeURIComponent(r)}/${encodeURIComponent(q)}`;
+  }
+  return `/queues/${encodeURIComponent(q)}`;
+}
+
+export function parseQueueRoute(pathname = '/queues', search = '') {
+  const cleanPath = String(pathname || '/queues').replace(/\/+$/, '') || '/';
+  const params = new URLSearchParams(String(search || ''));
+  const safeDecode = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
+
+  if (cleanPath === '/queues' || cleanPath === '/queues.html') {
+    const q = (params.get('queue') || '').trim();
+    const repo = (params.get('repo') || '').trim();
+    if (q) {
+      return { kind: 'queue', owner: '', repo: '', repoSlug: repo, queueName: q, legacy: true };
+    }
+    return { kind: 'queues-index', repoSlug: repo };
+  }
+
+  if (cleanPath.startsWith('/queues/')) {
+    const segs = cleanPath.slice('/queues/'.length).split('/').filter(Boolean).map(safeDecode);
+    if (segs.length >= 3) {
+      const [owner, repo, ...rest] = segs;
+      const queueName = rest.join('/');
+      return { kind: 'queue', owner, repo, repoSlug: `${owner}__${repo}`, queueName, legacy: false };
+    }
+    if (segs.length === 1) {
+      const repo = (params.get('repo') || '').trim();
+      return { kind: 'queue', owner: '', repo: '', repoSlug: repo, queueName: segs[0], legacy: false };
+    }
+  }
+  return { kind: 'queues-index', repoSlug: '' };
+}
+
 export function parseRoute(pathname = '/', search = '') {
   const cleanPath = String(pathname || '/');
   const params = new URLSearchParams(String(search || ''));

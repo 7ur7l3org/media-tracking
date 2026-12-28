@@ -86,6 +86,7 @@ const checks = [
   ['Home SSR (/)', () => checkHtml('/', ['data-home-section="released"', 'data-home-section="trending"'])],
   ['Home SSR covers (/)', () => checkHomeCovers()],
   ['Entity SSR (/les-miserables-2012.Q28234)', () => checkHtml('/les-miserables-2012.Q28234', ['data-qid="Q28234"', 'id="propertiesSlot"', 'id="seriesSlot"'])],
+  ['Per-queue route (/queues/7ur7l3org/ueue-tracking-content-7ur/equeue)', () => checkHtml('/queues/7ur7l3org/ueue-tracking-content-7ur/equeue', ['id="queuesDisplay"', '/js/queues.js'])],
   ['Build info (/build-info.json)', () => checkHtml('/build-info.json', ['"fingerprint"', '"commit"'])],
 ];
 

@@ -443,3 +443,23 @@ Deno.test('cover-probe KV cache: single KV read + <=1 KV write, enforces subrequ
   assert(await pc2.probeUrl('https://live.metahub.space/poster/medium/tt99999999/img') === true, 'deferred URL should now be probed');
   assert(headCalls === 1, `expected 1 HEAD call for newly probed URL, got ${headCalls}`);
 });
+
+Deno.test('router parses and formats repo-scoped per-queue routes cleanly', async () => {
+  const { parseQueueRoute, formatQueuePath } = await import('../site/js/yew/router.js');
+
+  const idx = parseQueueRoute('/queues', '');
+  assert(idx.kind === 'queues-index', `expected queues-index: ${JSON.stringify(idx)}`);
+
+  const scoped = parseQueueRoute('/queues/7ur7l3org/ueue-tracking-content-7ur/equeue', '');
+  assert(
+    scoped.kind === 'queue' && scoped.owner === '7ur7l3org' && scoped.repo === 'ueue-tracking-content-7ur' &&
+    scoped.repoSlug === '7ur7l3org__ueue-tracking-content-7ur' && scoped.queueName === 'equeue',
+    `bad scoped queue route: ${JSON.stringify(scoped)}`
+  );
+
+  const formatted = formatQueuePath({ owner: '7ur7l3org', repo: 'ueue-tracking-content-7ur', queueName: 'watch later' });
+  assert(formatted === '/queues/7ur7l3org/ueue-tracking-content-7ur/watch%20later', `bad formatQueuePath: ${formatted}`);
+
+  const legacy = parseQueueRoute('/queues.html', '?queue=equeue&repo=7ur7l3org__ueue-tracking-content-7ur');
+  assert(legacy.kind === 'queue' && legacy.legacy === true && legacy.queueName === 'equeue' && legacy.repoSlug === '7ur7l3org__ueue-tracking-content-7ur', `bad legacy queue route: ${JSON.stringify(legacy)}`);
+});

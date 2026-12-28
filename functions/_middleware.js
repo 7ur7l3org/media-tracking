@@ -183,6 +183,14 @@ export async function onRequest(context) {
     return context.next();
   }
 
+  // Per-queue nested routes: /queues/<owner>/<repo>/<queue-name> (or /queues/<queue-name>)
+  if (url.pathname.startsWith('/queues/')) {
+    const assetRes = await context.env.ASSETS.fetch(new Request(new URL('/queues.html', url.origin)));
+    const headers = new Headers(assetRes.headers);
+    headers.set('Content-Type', 'text/html; charset=utf-8');
+    return new Response(assetRes.body, { status: assetRes.status, headers });
+  }
+
   const route = parseRoute(url.pathname, url.search);
 
   // Random / "I'm Feeling Lucky" route: /random (unscoped) or /random?scope=creative

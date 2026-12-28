@@ -410,7 +410,61 @@ export function createCoverArtService({ transport, cache = null, getTvdbKey = nu
     return null;
   }
 
-  return { resolveCover, getCachedCoverUrl, resolveTvdbThumb };
+  const memCovers = new Map();
+  function getMemoryCachedCover(qid) {
+    return qid ? (memCovers.get(qid) || null) : null;
+  }
+
+  async function hydrateCoverSlots(container, { shouldContinue = null } = {}) {
+    if (!container || typeof document === 'undefined' || typeof fetch !== 'function') return;
+    const slots = Array.from(container.querySelectorAll('[data-cover-qid]'));
+    const unique = Array.from(new Set(
+      slots.map((el) => el.getAttribute('data-cover-qid')).filter((q) => /^Q\d+$/.test(q || ''))
+    ));
+    if (!unique.length) return;
+    const okToPaint = () => (typeof shouldContinue === 'function' ? shouldContinue() : true);
+
+    const applyCover = (qid, url) => {
+      if (!url) return;
+      memCovers.set(qid, { url });
+      if (!okToPaint()) return;
+      container.querySelectorAll(`[data-cover-qid="${qid}"]`).forEach((slot) => {
+        if (slot.querySelector('img')) return;
+        const img = document.createElement('img');
+        img.src = url;
+        img.alt = '';
+        img.loading = 'lazy';
+        img.decoding = 'async';
+        img.addEventListener('error', () => { img.remove(); }, { once: true });
+        slot.appendChild(img);
+        slot.classList.add('has-img');
+      });
+    };
+
+    const missing = [];
+    for (const qid of unique) {
+      const mem = memCovers.get(qid);
+      if (mem?.url) applyCover(qid, mem.url);
+      else missing.push(qid);
+    }
+    if (!missing.length || !okToPaint()) return;
+
+    for (let i = 0; i < missing.length; i += 25) {
+      if (!okToPaint()) return;
+      const chunk = missing.slice(i, i + 25);
+      try {
+        const res = await fetch(`/api/yew/covers?ids=${encodeURIComponent(chunk.join(','))}`);
+        if (!res.ok) continue;
+        const json = await res.json();
+        const covers = json?.covers || {};
+        for (const qid of chunk) {
+          if (covers[qid]?.url) applyCover(qid, covers[qid].url);
+        }
+      } catch {}
+    }
+  }
+
+  return { resolveCover, getCachedCoverUrl, resolveTvdbThumb, getMemoryCachedCover, hydrateCoverSlots };
 }
 
 /**
