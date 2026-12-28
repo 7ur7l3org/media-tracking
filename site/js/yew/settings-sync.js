@@ -256,9 +256,7 @@ export function applyConfigToLocal(cfg) {
     if (Array.isArray(cfg.imports)) {
       setLocalImports(cfg.imports);
     }
-    if (Array.isArray(cfg.shares)) {
-      setLocalShares(cfg.shares);
-    }
+    setLocalShares(Array.isArray(cfg.shares) ? cfg.shares : []);
   } catch (err) {
     console.warn('Error applying synced ueue-config.json:', err);
   }
