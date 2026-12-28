@@ -94,6 +94,31 @@ export function getCachedAccountConfig() {
   return cachedConfig;
 }
 
+export function getSettingsDiff() {
+  const remote = cachedConfig;
+  const local = snapshotLocalSettings(remote || {});
+  if (!remote || typeof remote !== 'object') {
+    return { ready: false, changes: [] };
+  }
+  const changes = [];
+  const checkSection = (key, label) => {
+    const a = JSON.stringify(remote[key] ?? null);
+    const b = JSON.stringify(local[key] ?? null);
+    if (a !== b) {
+      changes.push({ key, label, remote: remote[key], local: local[key] });
+    }
+  };
+  checkSection('ui', 'UI preferences');
+  checkSection('pipe', 'Git transport / Wisp');
+  checkSection('tokens', 'API tokens');
+  checkSection('repos', 'Default tracking repo');
+  checkSection('imports', 'Mounted repositories');
+  checkSection('shares', 'Share links');
+  checkSection('favoriteArt', 'Favorite art');
+  checkSection('extensions', 'Extensions');
+  return { ready: true, changes };
+}
+
 export function getSyncedTvdbCover(qid) {
   return qid ? (cachedTvdbCovers[qid] || null) : null;
 }

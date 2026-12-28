@@ -10,7 +10,7 @@
   <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=DM+Mono:ital,wght@0,300;0,400;0,500;1,400&display=block" rel="stylesheet">
   <meta name="color-scheme" content="set-by-theme-js">
   <script src="js/theme.js"></script>
-  <link rel="stylesheet" href="styles.css?v=7154adf7">
+  <link rel="stylesheet" href="styles.css?v=9ebc55df">
   <script src="js/auth.js" defer></script>
   <script src="js/git-sync.js" defer></script>
   <script src="js/cache.js" defer></script>
@@ -152,7 +152,10 @@
     <h1 class="settings-page-title">Account &amp; Settings</h1>
 
     <div id="unsavedSettingsBanner" class="unsaved-banner">
-      <span><strong>● Local changes not pushed</strong> — active on this device only until you push to your settings repo.</span>
+      <div style="flex:1;min-width:220px;">
+        <div><strong>● Local changes not pushed</strong> — active on this device only until you push to your settings repo.</div>
+        <div id="unsavedDiffSummary" class="small-id" style="margin-top:0.25rem;opacity:0.9;"></div>
+      </div>
       <span style="display:inline-flex;gap:0.5rem;align-items:center;">
         <button type="button" id="bannerPushBtn" style="border-color:var(--accent);color:var(--accent);">Save &amp; Push Settings</button>
         <button type="button" id="bannerDiscardBtn" class="btn-ghost">Discard &amp; Pull</button>
@@ -368,6 +371,29 @@
       }
     }
 
+    function updateUnsavedDiffSummary() {
+      const el = document.getElementById('unsavedDiffSummary');
+      if (!el) return;
+      const diff = window.yew?.settingsSync?.getSettingsDiff?.();
+      if (!diff?.ready) {
+        el.textContent = 'Checking diff against settings repo…';
+        return;
+      }
+      if (!diff.changes.length) {
+        el.textContent = 'No differences from settings repo.';
+        return;
+      }
+      const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const redact = (k, v) => (k === 'pat' || k === 'tvdb') && typeof v === 'string' && v.length > 10
+        ? `${v.slice(0, 10)}…${v.slice(-4)}`
+        : v;
+      const labels = diff.changes.map(c => c.label).join(', ');
+      const detail = diff.changes.map(c =>
+        `${c.key}:\n  remote: ${JSON.stringify(c.remote ?? null, redact)}\n  local:  ${JSON.stringify(c.local ?? null, redact)}`
+      ).join('\n');
+      el.innerHTML = `Changed: <strong>${esc(labels)}</strong> <details style="display:inline;margin-left:0.35rem;"><summary style="cursor:pointer;display:inline;">show diff</summary><pre style="margin:0.4rem 0 0;white-space:pre-wrap;font-size:11px;">${esc(detail)}</pre></details>`;
+    }
+
     function markDirty(persist = true) {
       const badge = document.getElementById('settingsDirtyBadge');
       const banner = document.getElementById('unsavedSettingsBanner');
@@ -378,6 +404,7 @@
       if (banner) {
         banner.classList.toggle('visible', hasSettingsRepo && Boolean(window.yew?.settingsSync?.isSettingsDirty?.() || persist));
       }
+      if (hasSettingsRepo) updateUnsavedDiffSummary();
       if (!badge) return;
       if (hasSettingsRepo) {
         badge.textContent = lastCommitSummary
@@ -921,7 +948,7 @@
       });
       document.getElementById('settingsRefreshCaches').addEventListener('click', refreshCaches);
       document.getElementById('settingsReloadAssets').addEventListener('click', async () => {
-        const targets = ['/', '/settings.html', '/queues.html', '/consumptions.html', '/styles.css?v=7154adf7', '/build-info.json'];
+        const targets = ['/', '/settings.html', '/queues.html', '/consumptions.html', '/styles.css?v=9ebc55df', '/build-info.json'];
         try {
           const biRes = await fetch('build-info.json', { cache: 'reload' });
           if (biRes.ok) {
@@ -1094,6 +1121,14 @@
       if (login) window.currentLogin = login;
       refreshAuthorizedReposDropdown();
       if (login?.settingsRepo) {
+        await window.yew?.settingsSync?.syncSettingsRepo?.(login).catch(() => {});
+        // If dirty flag was set but local snapshot actually matches remote config, clear the phantom dirty flag
+        const diff = window.yew?.settingsSync?.getSettingsDiff?.();
+        if (diff?.ready && diff.changes.length === 0 && window.yew?.settingsSync?.isSettingsDirty?.()) {
+          window.yew.settingsSync.setSettingsDirty(false);
+        }
+        refreshControls();
+        renderSavedSharesUi();
         await refreshCommitBadge();
       } else {
         markDirty(false);
